@@ -1,0 +1,5 @@
+su
+shell
+cfgtool gettofile deftree /var/tmp_tree.xml
+ls -la /var/tmp_tree.xml
+head -c 1500 /var/tmp_tree.xml

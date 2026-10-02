@@ -1,0 +1,5 @@
+su
+shell
+nohup httpd -f -p 8899 -h /var >/dev/null 2>&1 &
+sleep 1
+netstat -na | grep 8899

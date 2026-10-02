@@ -1,0 +1,5 @@
+su
+shell
+zcat /mnt/jffs2/hw_ctree.xml | grep -o "EnableCWMP=\"[0-9]*\""
+zcat /mnt/jffs2/hw_ctree.xml | grep -o "PeriodicInformInterval=\"[0-9]*\""
+ls /mnt/jffs2/ | wc -l

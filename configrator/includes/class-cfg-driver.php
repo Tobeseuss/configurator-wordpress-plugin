@@ -1,0 +1,123 @@
+<?php
+/**
+ * رابط درایور مودم و کارخانه ساخت درایور بر اساس مدل شناسایی‌شده.
+ *
+ * @package configrator
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+interface Configrator_Driver_Interface {
+
+	/**
+	 * شناسایی مودم (مدل/فریمور/وایفای).
+	 *
+	 * @return array ['model'=>, 'hw'=>, 'sw'=>, 'driver'=>, 'wifi'=>bool|null, 'raw'=>string]
+	 */
+	public function detect();
+
+	/**
+	 * آماده‌سازی: دریافت کانفیگ، بکاپ، ویرایش، بارگذاری روی مودم.
+	 *
+	 * @param array $recipe رِسیپی تنظیمات.
+	 * @return array خلاصه گام‌ها و تغییرات.
+	 */
+	public function provision_prepare( $recipe );
+
+	/**
+	 * فلش نهایی و فرمان ریبوت.
+	 *
+	 * @return array
+	 */
+	public function provision_flash();
+
+	/**
+	 * راستی‌آزمایی پس از بوت مجدد.
+	 *
+	 * @param array $recipe رِسیپی.
+	 * @return array گزارش.
+	 */
+	public function provision_verify( $recipe );
+}
+
+class Configrator_Driver_Factory {
+
+	/**
+	 * اتصال تلنت و تشخیص مدل؛ ساخت درایور متناسب.
+	 *
+	 * @param string $host      IP مودم.
+	 * @param string $telnet_user نام کاربری تلنت.
+	 * @param string $telnet_pass رمز تلنت.
+	 * @param string $su_pass   رمز su (در صورت نیاز فریمور).
+	 * @return array ['driver'=>Configrator_Driver_Interface, 'info'=>array]
+	 * @throws RuntimeException
+	 */
+	public static function connect_and_detect( $host, $telnet_user, $telnet_pass, $su_pass = '' ) {
+		$telnet = new Configrator_Telnet_Client( $host );
+		try {
+			$telnet->connect();
+		} catch ( RuntimeException $e ) {
+			throw new RuntimeException( 'اتصال به مودم برقرار نشد: ' . $e->getMessage() );
+		}
+		try {
+			$telnet->login( $telnet_user, $telnet_pass );
+		} catch ( RuntimeException $e ) {
+			$telnet->close();
+			throw new RuntimeException( 'لاگین تلنت ناموفق: ' . $e->getMessage() );
+		}
+
+		// CLI هوآوی خانواده WAP: display deviceInfo همیشه موجود است.
+		$device_info = $telnet->run( 'display deviceInfo' );
+		$version     = $telnet->run( 'display version' );
+		$telnet->close();
+
+		$model = '';
+		if ( preg_match( '/ModelName\s*=\s*([A-Za-z0-9\-]+)/', $device_info, $m ) ) {
+			$model = $m[1];
+		}
+		if ( '' === $model && preg_match( '/ProductClass\s*=\s*([A-Za-z0-9\-]+)/', $device_info, $m ) ) {
+			$model = $m[1];
+		}
+		if ( '' === $model ) {
+			throw new RuntimeException( 'مدل مودم از پاسخ CLI استخراج نشد. خروجی: ' . wp_strip_all_tags( substr( $device_info, 0, 300 ) ) );
+		}
+
+		$hw = '';
+		$sw = '';
+		if ( preg_match( '/hardware version\s*=\s*(\S+)/i', $version, $m ) ) {
+			$hw = $m[1];
+		}
+		if ( preg_match( '/main software version\s*=\s*(\S+)/i', $version, $m ) ) {
+			$sw = $m[1];
+		}
+
+		$info = array(
+			'model'   => $model,
+			'hw'      => $hw,
+			'sw'      => $sw,
+			'wifi'    => null, // پس از دریافت درخت کانفیگ قطعی می‌شود.
+			'raw'     => $device_info . "\n" . $version,
+		);
+
+		$driver = self::make_for_model( $model );
+		return array(
+			'driver' => $driver,
+			'info'   => $info,
+		);
+	}
+
+	/**
+	 * انتخاب درایور بر اساس مدل. مدل‌های ناشناخته اما هم‌خانواده WAP هوآوی
+	 * به درایور HG8120C (پایه خانواده) سپرده می‌شوند؛ درایورهای آینده اینجا ثبت می‌شوند.
+	 *
+	 * @param string $model مدل.
+	 * @return Configrator_Driver_Interface
+	 */
+	public static function make_for_model( $model ) {
+		$model = strtoupper( (string) $model );
+		// فاز بعدی: HG8245H، HG8247U، ZTE، TP-Link و... .
+		return new Configrator_Driver_HG8120C();
+	}
+}

@@ -1,0 +1,4 @@
+su
+shell
+ps | grep -E "pppd|dhcpc"
+display wan layer all 2>/dev/null | grep -E "Vlan:|ServiceType|acInterface" | head -20

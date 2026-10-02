@@ -1,0 +1,8 @@
+su
+shell
+cfgtoolc gettofile deftree /var/ft.xml
+ls -la /var/ft.xml /mnt/jffs2/hw_default_ctree.xml
+echo B1
+psi
+echo B2
+udm

@@ -1,0 +1,6 @@
+su
+shell
+Broadband
+cfgtool
+aescrypt2
+ls /mnt/jffs2

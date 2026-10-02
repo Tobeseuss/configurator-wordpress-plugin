@@ -1,0 +1,7 @@
+su
+Broadband display
+display access mode
+display wanmac
+shell
+help
+ls /

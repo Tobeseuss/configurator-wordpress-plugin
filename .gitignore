@@ -1,0 +1,15 @@
+# PHP پرتابل و ابزارهای دانلودی
+tools/php/
+tools/php.zip
+
+# توکن گیت‌هاب — هرگز به ریپو پوش نشود
+tools/github-token.txt
+
+# لاگ‌های محلی و موقت
+research/telnet_session.log
+*.log
+logs/
+
+# سیستم
+Thumbs.db
+.DS_Store

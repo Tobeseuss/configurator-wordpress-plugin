@@ -1,0 +1,4 @@
+su
+shell
+tftp -p -l /bin/cfgtool -r cfgtool 192.168.100.56
+echo X1

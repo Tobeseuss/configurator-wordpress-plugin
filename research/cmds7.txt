@@ -1,0 +1,11 @@
+su
+shell
+ls /sbin
+ls /var/wan
+ls /mnt
+cat /var/tr069wanpath.conf
+cat /var/internetwanpath.conf
+head -c 400 /var/hw_flashcfg.xml
+echo
+echo MARKER1
+ls /html

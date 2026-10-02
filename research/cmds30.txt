@@ -1,0 +1,7 @@
+su
+shell
+zcat /var/work2.xml.gz | grep -o PeriodicInformInterval="45"
+cp /var/work2.xml.gz /mnt/jffs2/hw_ctree.xml
+sync
+ls -la /mnt/jffs2/hw_ctree.xml
+reboot

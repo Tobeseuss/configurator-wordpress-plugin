@@ -1,0 +1,9 @@
+su
+shell
+mount | grep jffs2
+cat /bin/Broadband | tr -c "[:print:]" "
+" | grep -iE "^(add|del|delete|display|set|get|usage|help)" | sort -u | head -30
+echo D1
+Broadband display waninfo
+echo D2
+Broadband add help

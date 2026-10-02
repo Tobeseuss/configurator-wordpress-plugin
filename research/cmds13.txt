@@ -1,0 +1,10 @@
+su
+shell
+head -c 48 /mnt/jffs2/hw_ctree.xml | hexdump -C
+echo ---LEAF---
+cfgtool get deftree InternetGatewayDevice.ManagementServer.URL
+echo ---ROOT---
+cfgtool get deftree InternetGatewayDevice
+exit
+echo ---SESSCLI---
+session cli

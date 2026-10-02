@@ -1,0 +1,11 @@
+su
+shell
+zcat /mnt/jffs2/hw_ctree.xml > /var/check3.xml
+grep -o "EnableCWMP=\"[0-9]*\"" /var/check3.xml
+grep -o "PeriodicInformInterval=\"[0-9]*\"" /var/check3.xml
+echo RESTORE_NOW
+zcat /mnt/jffs2/hw_ctree_cfg_bak.gz | sed "s/PeriodicInformInterval=\"45\"/PeriodicInformInterval=\"30\"/" | gzip > /mnt/jffs2/hw_ctree.xml
+sync
+zcat /mnt/jffs2/hw_ctree.xml | grep -o "EnableCWMP=\"[0-9]*\""
+zcat /mnt/jffs2/hw_ctree.xml | grep -o "PeriodicInformInterval=\"[0-9]*\""
+reboot

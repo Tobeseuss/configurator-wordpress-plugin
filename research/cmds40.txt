@@ -1,0 +1,8 @@
+su
+shell
+mount | grep -i jffs2
+ls /mnt/jffs2/ | head -30
+cat /mnt/jffs2/hw_boardinfo 2>/dev/null | head -c 200
+echo DIAG1
+logread 2>/dev/null | tail -20
+echo DIAG2

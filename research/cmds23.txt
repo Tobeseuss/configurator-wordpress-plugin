@@ -1,0 +1,6 @@
+su
+shell
+cfgtool get /var/ct.xml InternetGatewayDevice.ManagementServer URL
+echo C1
+cfgtool get /var/ct.xml InternetGatewayDevice.ManagementServer
+ps | grep cfg

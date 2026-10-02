@@ -1,0 +1,8 @@
+su
+shell
+ls -la /mnt/jffs2/hw_ctree.xml
+head -c 32 /mnt/jffs2/hw_ctree.xml | hexdump -C
+aescrypt2 1 /mnt/jffs2/hw_ctree.xml /var/dec.xml
+ls -la /var/dec.xml
+grep -o PeriodicInformInterval="[0-9]*" /var/dec.xml
+grep -o "URL=http[^ ]*" /var/dec.xml

@@ -1,0 +1,6 @@
+su
+shell
+zcat /mnt/jffs2/hw_ctree.xml > /var/ct.xml
+wc -c /var/ct.xml
+grep -c ManagementServer /var/ct.xml
+head -c 900 /var/ct.xml

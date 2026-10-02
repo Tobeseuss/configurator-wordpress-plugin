@@ -1,0 +1,6 @@
+su
+shell
+zcat /mnt/jffs2/hw_ctree.xml > /var/final_check.xml
+grep -o "PeriodicInformInterval=\"[0-9]*\"" /var/final_check.xml
+grep -o "EnableCWMP=\"[0-9]*\"" /var/final_check.xml
+wc -c /var/final_check.xml

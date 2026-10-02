@@ -1,0 +1,59 @@
+/* Configrator — استایل صفحه ابزار (RTL) */
+.cfg-tool {
+	background: #fff;
+	border: 1px solid #e2e6ea;
+	border-radius: 12px;
+	padding: 20px 24px;
+	max-width: 780px;
+	margin: 20px auto;
+	font-size: 14px;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, .05);
+}
+
+.cfg-tool h3 { margin: 0 0 6px; font-size: 18px; }
+.cfg-hint { color: #6b7280; font-size: 13px; margin: 4px 0 14px; }
+.cfg-sec { border-bottom: 2px solid #eef1f4; padding-bottom: 6px; margin-top: 22px; }
+
+.cfg-row { display: flex; align-items: center; gap: 10px; margin: 14px 0; flex-wrap: wrap; }
+.cfg-row label { font-weight: 600; }
+#cfg-host {
+	border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px;
+	width: 170px; font-family: inherit; direction: ltr; text-align: left;
+}
+
+.cfg-btn {
+	background: #f3f4f6; color: #111827; border: 1px solid #d1d5db;
+	border-radius: 8px; padding: 9px 20px; cursor: pointer; font-family: inherit; font-size: 14px;
+	transition: background .15s ease;
+}
+.cfg-btn:hover:not(:disabled) { background: #e5e7eb; }
+.cfg-btn:disabled { opacity: .5; cursor: not-allowed; }
+.cfg-btn.cfg-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.cfg-btn.cfg-primary:hover:not(:disabled) { background: #1d4ed8; }
+
+.cfg-card {
+	border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 16px;
+	margin: 12px 0; background: #f9fafb;
+}
+.cfg-card.cfg-ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; font-weight: 600; }
+.cfg-card.cfg-err { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+.cfg-card.cfg-wifi { background: #eff6ff; border-color: #bfdbfe; }
+.cfg-hidden { display: none; }
+.cfg-kv { margin: 4px 0; }
+.cfg-k { color: #6b7280; }
+
+.cfg-steps { list-style: none; padding: 0; margin: 10px 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.cfg-steps li {
+	padding: 6px 14px; border-radius: 999px; background: #f3f4f6; color: #6b7280;
+	font-size: 12px; border: 1px solid #e5e7eb;
+}
+.cfg-steps li.active { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+.cfg-steps li.done { background: #d1fae5; color: #065f46; border-color: #6ee7b7; }
+.cfg-steps li.fail { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+
+.cfg-log {
+	background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 12px 14px;
+	font-family: monospace; font-size: 12px; max-height: 220px; overflow-y: auto;
+	direction: rtl; text-align: right;
+}
+.cfg-log div { margin: 2px 0; }

@@ -1,0 +1,6 @@
+su
+shell
+aescrypt2 1 /mnt/jffs2/hw_ctree.xml /var/dec.xml
+ls -la /var/dec.xml
+head -c 120 /var/dec.xml
+echo DEC_DONE

@@ -1,0 +1,4 @@
+su
+shell
+dmesg | grep -iE "ubi|jffs|erase|format" | tail -15
+echo DMESG_DONE

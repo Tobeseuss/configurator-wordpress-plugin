@@ -1,0 +1,6 @@
+su
+shell
+ls -la /bin/cfgtool*
+cat /bin/cfgtools | head -50
+echo ---C---
+cat /bin/cfgtoolc | head -50

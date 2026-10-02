@@ -1,0 +1,6 @@
+su
+shell
+zcat /mnt/jffs2/hw_ctree.xml > /var/postcheck.xml
+grep -o "EnableCWMP=\"[0-9]*\"" /var/postcheck.xml
+grep -o "PeriodicInformInterval=\"[0-9]*\"" /var/postcheck.xml
+head -c 16 /mnt/jffs2/hw_ctree.xml | hexdump -C

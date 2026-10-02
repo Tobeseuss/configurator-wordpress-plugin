@@ -1,0 +1,9 @@
+su
+shell
+zcat /mnt/jffs2/hw_ctree.xml > /var/work.xml
+wc -c /var/work.xml
+sed 's/PeriodicInformInterval="30"/PeriodicInformInterval="45"/' /var/work.xml > /var/work2.xml
+grep -c PeriodicInformInterval /var/work2.xml
+cp /mnt/jffs2/hw_ctree.xml /var/ctree_boot_backup
+gzip -f /var/work2.xml
+wc -c /var/work2.xml.gz

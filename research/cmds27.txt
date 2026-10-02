@@ -1,0 +1,9 @@
+su
+shell
+cfgtool get /var/ct.xml InternetGatewayDevice.ManagementServer URL
+cat /var/cfgtool_ret
+echo E1
+cfgtool get deftree InternetGatewayDevice.ManagementServer.URL
+cat /var/cfgtool_ret
+echo E2
+tftp -p -l /bin/Bbspcmd -r Bbspcmd 192.168.100.56

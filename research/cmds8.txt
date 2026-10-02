@@ -1,0 +1,7 @@
+su
+shell
+ls /bin
+ls /usr/bin
+ls /mnt/jffs2
+exit
+Broadband ?

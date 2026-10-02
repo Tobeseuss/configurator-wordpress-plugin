@@ -1,0 +1,4 @@
+su
+shell
+cfgtool get deftree InternetGatewayDevice.ManagementServer
+cfgtool get deftree InternetGatewayDevice.WANDevice.1.WANConnectionDevice

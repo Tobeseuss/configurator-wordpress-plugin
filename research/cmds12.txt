@@ -1,0 +1,6 @@
+su
+shell
+aescrypt2 1 /mnt/jffs2/hw_ctree.xml /var/ctree_dec.xml
+ls -la /var/ctree_dec.xml
+head -c 1200 /var/ctree_dec.xml
+echo ENDDEC

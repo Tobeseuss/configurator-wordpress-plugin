@@ -1,0 +1,9 @@
+su
+shell
+cfgtool get deftree InternetGatewayDevice.ManagementServer URL
+echo T1
+cfgtool get deftree InternetGatewayDevice.ManagementServer.PeriodicInformInterval
+echo T2
+cfgtool batch deftree /var/ct.xml
+echo T3
+ls /usr/bin/bin

@@ -1,0 +1,3 @@
+su
+shell
+busybox 2>&1 | head -40

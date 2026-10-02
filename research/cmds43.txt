@@ -1,0 +1,5 @@
+su
+shell
+mount | grep ubi0_13
+ls /mnt/jffs2/ | wc -l
+ls /mnt/jffs2/ | grep -E "ctree|boardinfo"

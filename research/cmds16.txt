@@ -1,0 +1,4 @@
+su
+shell
+nc 192.168.100.56 9999 < /var/ct.xml
+echo NCDONE

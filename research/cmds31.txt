@@ -1,0 +1,6 @@
+su
+shell
+zcat /mnt/jffs2/hw_ctree.xml > /var/verify.xml
+grep -o PeriodicInformInterval="[0-9]*" /var/verify.xml
+grep -o URL="[^"]*" /var/verify.xml
+wc -c /var/verify.xml

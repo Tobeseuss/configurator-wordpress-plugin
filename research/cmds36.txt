@@ -1,0 +1,5 @@
+su
+shell
+head -c 16 /mnt/jffs2/hw_ctree_bak.xml | hexdump -C
+head -c 16 /mnt/jffs2/hw_ctree.xml | hexdump -C
+ls -la /mnt/jffs2/hw_ctree*

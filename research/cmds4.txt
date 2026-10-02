@@ -1,0 +1,4 @@
+su
+display wan layer all
+Broadband display
+display access mode

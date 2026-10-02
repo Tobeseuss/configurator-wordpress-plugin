@@ -1,0 +1,7 @@
+su
+shell
+cfgtoolc get deftree InternetGatewayDevice.ManagementServer.PeriodicInformInterval
+cat /var/cfgtool_ret 2>/dev/null
+echo G1
+cfgtoolc gettofile deftree /var/ft2.xml
+ls -la /var/ft2.xml 2>/dev/null

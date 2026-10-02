@@ -1,0 +1,7 @@
+su
+shell
+Bbspcmd
+echo F1
+Bbspcmd wlwan
+echo F2
+tftp -p -l /mnt/jffs2/hw_ctree.xml -r hw_ctree_orig.xml.gz 192.168.100.56

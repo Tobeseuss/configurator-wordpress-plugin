@@ -1,0 +1,6 @@
+su
+shell
+ls -la /mnt/jffs2/ | grep -iE "ctree|bak|bootcfg"
+display deviceInfo | head -5
+cat /mnt/jffs2/xmlcfgerrorcode 2>/dev/null
+echo STATE1

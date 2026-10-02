@@ -1,0 +1,8 @@
+su
+shell
+cfgtoolc start
+sleep 1
+cfgtoolc get deftree InternetGatewayDevice.ManagementServer URL
+echo A1
+cfgtool get deftree InternetGatewayDevice.ManagementServer URL
+echo A2
