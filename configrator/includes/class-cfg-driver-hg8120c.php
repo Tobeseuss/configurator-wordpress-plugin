@@ -45,17 +45,18 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 	 * ساخت درایور از تنظیمات ذخیره‌شده.
 	 *
 	 * @param string $host IP مودم.
+	 * @param array  $ctx  زمینه اضافی (مثلاً log_id).
 	 * @return self
 	 */
-	public static function from_settings( $host ) {
+	public static function from_settings( $host, $ctx = array() ) {
 		$s = Configrator_Settings::all();
-		return new self( $host, array(
+		return new self( $host, array_merge( array(
 			'telnet_user' => $s['telnet_user'],
 			'telnet_pass' => $s['telnet_pass'],
 			'su_pass'     => $s['su_pass'],
 			'wp_ip'       => $s['wp_lan_ip'],
 			'tftp_port'   => (int) $s['tftp_port'],
-		) );
+		), $ctx ) );
 	}
 
 	public function detect() {
@@ -87,6 +88,17 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 	}
 
 	/**
+	 * خواندن کانفیگ فعلی مودم به‌صورت XML (برای شناسایی مدل/مقادیر).
+	 *
+	 * @return string XML رمزگشایی‌شده.
+	 * @throws RuntimeException
+	 */
+	public function read_config_xml() {
+		$tmp = rtrim( (string) ( $this->ctx['tmp_dir'] ?? sys_get_temp_dir() ), '/\\' ) . '/configrator-read-' . gmdate( 'Ymd-His' ) . '-' . wp_generate_password( 4, false, false ) . '.xml.gz';
+		return $this->pull_config_tree( $tmp );
+	}
+
+	/**
 	 * باز کردن CLI و ورود تا سطح شل (برای عملیات فایل).
 	 *
 	 * @return Configrator_Telnet_Client
@@ -94,6 +106,7 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 	 */
 	private function open_shell() {
 		$telnet = new Configrator_Telnet_Client( $this->host );
+		$telnet->set_logger( $this->ctx['log_id'] ?? '' );
 		$telnet->connect();
 		$telnet->login( $this->ctx['telnet_user'], $this->ctx['telnet_pass'] );
 		if ( ! $telnet->enter_shell( $this->ctx['su_pass'] ) ) {
@@ -105,6 +118,7 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 
 	private function open_cli() {
 		$telnet = new Configrator_Telnet_Client( $this->host );
+		$telnet->set_logger( $this->ctx['log_id'] ?? '' );
 		$telnet->connect();
 		$telnet->login( $this->ctx['telnet_user'], $this->ctx['telnet_pass'] );
 		return $telnet;
@@ -267,8 +281,11 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 			'interval'  => isset( $recipe['inform_interval'] ) ? (int) $recipe['inform_interval'] : 0,
 		) );
 
-		// WANها.
+		// WANها — یا فهرست استاندارد از پروفایل یا ساخت از کلیدهای تخت تنظیمات.
 		$wans = array();
+		if ( isset( $recipe['wans'] ) && is_array( $recipe['wans'] ) ) {
+			$wans = $recipe['wans'];
+		}
 		if ( ! empty( $recipe['wan_internet_enable'] ) ) {
 			$wans[] = array(
 				'service' => 'INTERNET', 'type' => 'ppp',

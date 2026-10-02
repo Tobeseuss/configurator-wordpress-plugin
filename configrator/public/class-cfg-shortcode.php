@@ -55,22 +55,30 @@ class Configrator_Shortcode {
 		<div class="cfg-tool" dir="rtl" id="cfg-tool">
 			<div class="cfg-head">
 				<h3>ابزار پیکربندی مودم فیبر نوری</h3>
-				<p class="cfg-hint">مودم را با کابل LAN به این سیستم متصل کنید، سپس مراحل را اجرا کنید.</p>
+				<p class="cfg-hint">تمام مراحل روی همین شبکه و بدون نیاز به اینترنت انجام می‌شود. مودم را با کابل LAN به این سیستم متصل کنید.</p>
 			</div>
 
 			<div class="cfg-row">
 				<label for="cfg-host">آدرس مودم:</label>
 				<input type="text" id="cfg-host" value="<?php echo esc_attr( $s['default_modem_ip'] ); ?>">
+				<button type="button" class="cfg-btn" id="cfg-ping">تست اتصال</button>
 				<button type="button" class="cfg-btn" id="cfg-detect">۱. شناسایی مودم</button>
 			</div>
+			<div id="cfg-ping-result" class="cfg-ping cfg-hidden"></div>
 
 			<div id="cfg-detect-result" class="cfg-card cfg-hidden"></div>
 
+			<div class="cfg-row" id="cfg-profile-row" style="display:none">
+				<label for="cfg-profile">پروفایل تنظیمات:</label>
+				<select id="cfg-profile" class="cfg-profile-select"></select>
+			</div>
+
 			<div class="cfg-row">
-				<button type="button" class="cfg-btn cfg-primary" id="cfg-apply" disabled>۲. انجام تنظیمات یارایی پیش‌فرض</button>
+				<button type="button" class="cfg-btn cfg-primary" id="cfg-apply" disabled>۲. انجام تنظیمات (بر اساس پروفایل انتخابی)</button>
 			</div>
 
 			<div id="cfg-progress" class="cfg-hidden">
+				<div class="cfg-progress"><div class="cfg-progress-bar" id="cfg-progress-bar"></div></div>
 				<ul class="cfg-steps">
 					<li data-step="prepare">دریافت و ویرایش کانفیگ</li>
 					<li data-step="flash">فلش و راه‌اندازی مجدد</li>

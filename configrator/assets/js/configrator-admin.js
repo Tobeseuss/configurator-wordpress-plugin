@@ -1,0 +1,535 @@
+/**
+ * Configrator — پنل مدیریت: مدل‌های مودم، پروفایل‌های تنظیمات، لاگ‌ها.
+ * همه تعامل‌ها از طریق REST (configrator/v1) با X-WP-Nonce.
+ */
+(function () {
+	'use strict';
+
+	var C = window.ConfigratorAdminCfg || {};
+	var $ = function (sel, root) { return (root || document).querySelector(sel); };
+
+	function el(tag, cls, text) {
+		var e = document.createElement(tag);
+		if (cls) e.className = cls;
+		if (text !== undefined && text !== null) e.textContent = text;
+		return e;
+	}
+
+	async function api(path, body, method) {
+		var opts = {
+			method: method || 'GET',
+			headers: { 'X-WP-Nonce': C.nonce, 'Content-Type': 'application/json' },
+			credentials: 'same-origin'
+		};
+		if (body) opts.body = JSON.stringify(body);
+		var res = await fetch(C.rest + path, opts);
+		var json = await res.json();
+		if (json && json.code && !json.ok) throw new Error(json.message || 'خطای ناشناخته');
+		return json;
+	}
+
+	function progressShow(box, on) {
+		box.classList.toggle('cfg-hidden', !on);
+		var bar = box.querySelector('.cfg-progress-bar');
+		if (on) { bar.style.width = '5%'; }
+	}
+	function progressSet(box, pct) {
+		var bar = box.querySelector('.cfg-progress-bar');
+		if (bar) bar.style.width = Math.max(5, Math.min(100, pct)) + '%';
+	}
+	function logLine(box, text) {
+		box.classList.remove('cfg-hidden');
+		box.appendChild(el('div', null, text));
+		box.scrollTop = box.scrollHeight;
+	}
+
+	/* ================= صفحه مدل‌های مودم ================= */
+
+	function initModelsPage() {
+		var btn = $('#cfg-disc-run');
+		var hostInp = $('#cfg-disc-host');
+		var prog = $('#cfg-disc-progress');
+		var log = $('#cfg-disc-log');
+		var result = $('#cfg-disc-result');
+		if (!btn) return;
+
+		// شبیه‌سازی پیشرفت تا دریافت پاسخ (عملیات چند ثانیه طول می‌کشد).
+		var fakeTimer = null;
+		function fakeStart() {
+			var pct = 5;
+			fakeTimer = setInterval(function () { pct = Math.min(90, pct + 4); progressSet(prog, pct); }, 700);
+		}
+		function fakeStop(pct) {
+			clearInterval(fakeTimer);
+			progressSet(prog, pct || 100);
+			setTimeout(function () { progressShow(prog, false); }, 900);
+		}
+
+		btn.addEventListener('click', async function () {
+			btn.disabled = true;
+			result.classList.add('cfg-hidden');
+			result.innerHTML = '';
+			log.innerHTML = '';
+			progressShow(prog, true);
+			fakeStart();
+			logLine(log, 'در حال شناسایی مودم ' + hostInp.value + ' ... (ورود تلنت، خواندن درخت کانفیگ، تحلیل ساختار)');
+			try {
+				var res = await api('/discover', { host: hostInp.value }, 'POST');
+				var d = res.discovery;
+				logLine(log, 'مدل: ' + d.info.model + ' | فریمور: ' + (d.info.sw || '—') + ' | وایفای: ' + (d.info.wifi ? 'دارد' : 'ندارد'));
+				logLine(log, 'کانفیگ: ' + d.config.main + ' (بکاپ خوانا: ' + d.config.backup + ')');
+				logLine(log, 'گروه‌های تنظیمات شناسایی‌شده: ' + d.schema.groups.map(function (g) { return g.title; }).join('، '));
+				logLine(log, 'انجام شد — فرم زیر را بررسی و ذخیره کنید.');
+				fakeStop(100);
+				renderDiscoverForm(d);
+			} catch (e) {
+				logLine(log, 'خطا: ' + e.message);
+				fakeStop(30);
+			} finally {
+				btn.disabled = false;
+			}
+		});
+
+		function renderDiscoverForm(d) {
+			result.classList.remove('cfg-hidden');
+			result.innerHTML = '';
+			var card = el('div', 'cfg-card');
+			card.appendChild(el('h2', null, 'نتیجه شناسایی — بررسی و ذخیره مدل'));
+			var grid = el('div', 'cfg-form-grid');
+
+			function field(labelText, input) {
+				var wrap = el('div', 'cfg-field');
+				var lbl = el('label', null, labelText);
+				wrap.appendChild(lbl);
+				wrap.appendChild(input);
+				return wrap;
+			}
+			function inputText(id, val, readonly) {
+				var i = el('input', 'cfg-input');
+				i.type = 'text'; i.id = id; i.value = val || '';
+				if (readonly) i.readOnly = true;
+				return i;
+			}
+
+			grid.appendChild(field('برند (مثلاً Zoltrix، هوآوی، TP-Link...)', inputText('cfg-m-brand', d.suggested.brand)));
+			grid.appendChild(field('مدل پایه (از CLI خوانده شد)', inputText('cfg-m-base', d.suggested.base_model, true)));
+			grid.appendChild(field('نام نمایشی', inputText('cfg-m-display', d.suggested.display_name)));
+			grid.appendChild(field('فریمور شناسایی‌شده', inputText('cfg-m-sw', d.info.sw || '', true)));
+			var wifiSel = el('select', 'cfg-input');
+			[['', 'خودکار (از کانفیگ)'], ['1', 'وایفای‌دار'], ['0', 'بدون وایفای']].forEach(function (o) {
+				var op = el('option', null, o[1]); op.value = o[0];
+				if (String(d.suggested.wifi) === o[0]) op.selected = true;
+				wifiSel.appendChild(op);
+			});
+			grid.appendChild(field('وایفای', wifiSel));
+			card.appendChild(grid);
+
+			var hiddenEngine = inputText('cfg-m-engine', d.suggested.engine, true); hiddenEngine.style.display = 'none';
+			card.appendChild(hiddenEngine);
+			var hiddenMain = inputText('cfg-m-main', d.config.main, true); hiddenMain.style.display = 'none';
+			card.appendChild(hiddenMain);
+			var hiddenBak = inputText('cfg-m-bak', d.config.backup, true); hiddenBak.style.display = 'none';
+			card.appendChild(hiddenBak);
+
+			// پیش‌نمایش گروه‌های تنظیمات.
+			var groupsBox = el('div', 'cfg-groups-preview');
+			d.schema.groups.forEach(function (g) {
+				var gEl = el('div', 'cfg-group');
+				gEl.appendChild(el('strong', null, g.title));
+				if (g.description) gEl.appendChild(el('div', 'cfg-hint', g.description));
+				var ul = el('ul');
+				(g.fields || []).forEach(function (f) {
+					var val = f.value === '' ? '—' : (f.type === 'secret' ? '【مخفی】' : f.value);
+					ul.appendChild(el('li', null, f.label + ': ' + val));
+				});
+				gEl.appendChild(ul);
+				groupsBox.appendChild(gEl);
+			});
+			card.appendChild(el('div', null, 'تنظیمات قابل تعریف در پروفایل‌های این مدل (مقادیر فعلی مودم به‌عنوان پیش‌فرض ثبت می‌شود):'));
+			card.appendChild(groupsBox);
+
+			// مستندات تولیدشده.
+			var docsDetails = el('details');
+			docsDetails.appendChild(el('summary', null, 'مستندات فنی این مدل (تولید خودکار — در صفحه پروفایل هم قابل مشاهده است)'));
+			var pre = el('pre', 'cfg-docs', d.docs);
+			docsDetails.appendChild(pre);
+			card.appendChild(docsDetails);
+
+			var saveBtn = el('button', 'cfg-btn cfg-primary', 'ذخیره مدل');
+			saveBtn.type = 'button';
+			saveBtn.addEventListener('click', async function () {
+				saveBtn.disabled = true;
+				try {
+					await api('/models', {
+						brand: $('#cfg-m-brand', card).value,
+						base_model: $('#cfg-m-base', card).value,
+						display_name: $('#cfg-m-display', card).value,
+						wifi: '' === wifiSel.value ? null : Number(wifiSel.value),
+						engine: $('#cfg-m-engine', card).value,
+						config_main: $('#cfg-m-main', card).value,
+						config_backup: $('#cfg-m-bak', card).value,
+						sw_hint: $('#cfg-m-sw', card).value,
+						schema: d.schema,
+						docs: d.docs
+					}, 'POST');
+					logLine(log, 'مدل ذخیره شد.');
+					loadModelsList();
+					saveBtn.disabled = false;
+				} catch (e2) {
+					alert('ذخیره ناموفق: ' + e2.message);
+					saveBtn.disabled = false;
+				}
+			});
+			card.appendChild(saveBtn);
+			result.appendChild(card);
+		}
+
+		async function loadModelsList() {
+			var box = $('#cfg-models-list');
+			try {
+				var res = await api('/models');
+				box.innerHTML = '';
+				if (!res.models.length) {
+					box.appendChild(el('p', 'cfg-hint', 'هنوز مدلی ثبت نشده است. مودم را وصل کنید و از بالا «شناسایی خودکار» بزنید.'));
+					return;
+				}
+				var table = el('table', 'widefat striped');
+				table.innerHTML = '<thead><tr><th>نام نمایشی</th><th>برند</th><th>مدل پایه</th><th>فریمور</th><th>وایفای</th><th>عملیات</th></tr></thead>';
+				var tbody = el('tbody');
+				res.models.forEach(function (m) {
+					var tr = el('tr');
+					[m.display_name, m.brand, m.base_model, m.sw_hint, (m.wifi === '1' ? 'دارد' : (m.wifi === '0' ? 'ندارد' : 'خودکار'))].forEach(function (v) {
+						tr.appendChild(el('td', null, String(v || '—')));
+					});
+					var td = el('td');
+					var docsBtn = el('button', 'cfg-btn', 'مستندات');
+					docsBtn.type = 'button';
+					docsBtn.addEventListener('click', function () { showModelDocs(m); });
+					td.appendChild(docsBtn);
+					var delBtn = el('button', 'cfg-btn cfg-danger', 'حذف');
+					delBtn.type = 'button';
+					delBtn.style.marginRight = '6px';
+					delBtn.addEventListener('click', async function () {
+						if (!confirm('حذف مدل «' + m.display_name + '» و همه پروفایل‌هایش؟')) return;
+						await api('/models/' + m.id, null, 'DELETE');
+						loadModelsList();
+					});
+					td.appendChild(delBtn);
+					tr.appendChild(td);
+					tbody.appendChild(tr);
+				});
+				table.appendChild(tbody);
+				box.appendChild(table);
+			} catch (e) {
+				box.innerHTML = '';
+				box.appendChild(el('p', 'cfg-err', 'خطا در بارگذاری مدل‌ها: ' + e.message));
+			}
+		}
+
+		function showModelDocs(m) {
+			var overlay = el('div', 'cfg-overlay');
+			var box = el('div', 'cfg-modal');
+			box.appendChild(el('h2', null, 'مستندات ' + m.display_name));
+			var pre = el('pre', 'cfg-docs', m.docs || 'مستنداتی ثبت نشده است.');
+			box.appendChild(pre);
+			var schema = m.schema_json ? JSON.parse(m.schema_json) : null;
+			if (schema && schema.groups) {
+				box.appendChild(el('h3', null, 'اسکیمای تنظیمات قابل تعریف در پروفایل‌ها'));
+				schema.groups.forEach(function (g) {
+					var gEl = el('div', 'cfg-group');
+					gEl.appendChild(el('strong', null, g.title));
+					var ul = el('ul');
+					(g.fields || []).forEach(function (f) {
+						ul.appendChild(el('li', null, f.label + ' — نوع: ' + f.type + (f.hint ? ' — ' + f.hint : '')));
+					});
+					gEl.appendChild(ul);
+					box.appendChild(gEl);
+				});
+			}
+			var close = el('button', 'cfg-btn', 'بستن');
+			close.type = 'button';
+			close.addEventListener('click', function () { document.body.removeChild(overlay); });
+			box.appendChild(close);
+			overlay.appendChild(box);
+			document.body.appendChild(overlay);
+			overlay.addEventListener('click', function (ev) { if (ev.target === overlay) document.body.removeChild(overlay); });
+		}
+
+		loadModelsList();
+	}
+
+	/* ================= صفحه پروفایل‌ها ================= */
+
+	var profileCtx = { models: [], currentModel: null, editing: null };
+
+	function initProfilesPage() {
+		if (!$('#cfg-profiles-page')) return;
+		var sel = $('#cfg-prof-model');
+		$('#cfg-prof-new').addEventListener('click', function () {
+			if (!profileCtx.currentModel) { alert('ابتدا مدل را انتخاب کنید.'); return; }
+			openEditor(null);
+		});
+		api('/models').then(function (res) {
+			profileCtx.models = res.models || [];
+			sel.innerHTML = '';
+			if (!profileCtx.models.length) {
+				sel.appendChild(el('option', null, '— ابتدا از صفحه «مدل‌های مودم» مدلی ثبت کنید —'));
+				return;
+			}
+			profileCtx.models.forEach(function (m) {
+				var op = el('option', null, m.display_name);
+				op.value = m.id;
+				sel.appendChild(op);
+			});
+			loadProfileList();
+		});
+		sel.addEventListener('change', loadProfileList);
+	}
+
+	async function loadProfileList() {
+		var mid = Number($('#cfg-prof-model').value || 0);
+		profileCtx.currentModel = profileCtx.models.find(function (m) { return m.id === mid; }) || null;
+		var box = $('#cfg-prof-list');
+		box.innerHTML = '';
+		$('#cfg-prof-editor').classList.add('cfg-hidden');
+		if (!mid) return;
+		var res = await api('/profiles?model_id=' + mid);
+		if (!res.profiles.length) {
+			box.appendChild(el('p', 'cfg-hint', 'برای این مدل هنوز پروفایلی ثبت نشده است.'));
+			return;
+		}
+		var table = el('table', 'widefat striped');
+		table.innerHTML = '<thead><tr><th>نام پروفایل</th><th>پیش‌فرض</th><th>عملیات</th></tr></thead>';
+		var tbody = el('tbody');
+		res.profiles.forEach(function (p) {
+			var tr = el('tr');
+			tr.appendChild(el('td', null, p.name));
+			tr.appendChild(el('td', null, p.is_default ? '✓' : '—'));
+			var td = el('td');
+			var edit = el('button', 'cfg-btn', 'ویرایش');
+			edit.type = 'button';
+			edit.addEventListener('click', function () { openEditor(p); });
+			td.appendChild(edit);
+			var del = el('button', 'cfg-btn cfg-danger', 'حذف');
+			del.type = 'button';
+			del.style.marginRight = '6px';
+			del.addEventListener('click', async function () {
+				if (!confirm('حذف پروفایل «' + p.name + '»؟')) return;
+				await api('/profiles/' + p.id, null, 'DELETE');
+				loadProfileList();
+			});
+			td.appendChild(del);
+			tr.appendChild(td);
+			tbody.appendChild(tr);
+		});
+		table.appendChild(tbody);
+		box.appendChild(table);
+	}
+
+	function fieldInput(f, value) {
+		var val = (value !== undefined && value !== null && value !== '') ? value : (f.value || '');
+		if ('secret' === f.type && value === undefined) val = f.value || '';
+		var inp;
+		if ('bool' === f.type) {
+			inp = el('input'); inp.type = 'checkbox'; inp.value = '1';
+			inp.checked = ('1' === String(val) || val === true);
+		} else if ('select' === f.type) {
+			inp = el('select');
+			(f.options || []).forEach(function (o) {
+				var op = el('option', null, o); op.value = o;
+				if (String(val) === String(o)) op.selected = true;
+				inp.appendChild(op);
+			});
+		} else if ('number' === f.type) {
+			inp = el('input'); inp.type = 'number'; inp.value = val;
+		} else {
+			inp = el('input'); inp.type = 'text'; inp.value = val;
+			if ('secret' === f.type) { inp.type = 'password'; inp.autocomplete = 'new-password'; }
+		}
+		inp.className = 'cfg-input';
+		inp.dataset.fieldId = f.id;
+		inp.dataset.fieldType = f.type;
+		return inp;
+	}
+
+	function collectForm(schema, root, existing) {
+		var data = existing ? JSON.parse(JSON.stringify(existing)) : {};
+		root.querySelectorAll('[data-field-id]').forEach(function (inp) {
+			var key = inp.dataset.groupId + '.' + inp.dataset.fieldId;
+			if ('checkbox' === inp.type) {
+				data[key] = inp.checked ? '1' : '0';
+			} else {
+				data[key] = inp.value;
+			}
+		});
+		return data;
+	}
+
+	function openEditor(profile) {
+		var model = profileCtx.currentModel;
+		var schema = model && model.schema_json ? JSON.parse(model.schema_json) : null;
+		var editor = $('#cfg-prof-editor');
+		editor.innerHTML = '';
+		if (!schema || !schema.groups) {
+			editor.appendChild(el('p', 'cfg-err', 'این مدل اسکیمای تنظیمات ندارد. ابتدا آن را با «شناسایی خودکار» بازسازی کنید.'));
+			editor.classList.remove('cfg-hidden');
+			return;
+		}
+		profileCtx.editing = profile;
+		var existing = profile && profile.data_json ? JSON.parse(profile.data_json) : {};
+		var card = el('div', 'cfg-card');
+
+		var head = el('h2', null, profile ? 'ویرایش پروفایل: ' + profile.name : 'پروفایل جدید برای ' + model.display_name);
+		card.appendChild(head);
+
+		var nameRow = el('div', 'cfg-row');
+		nameRow.appendChild(el('label', null, 'نام پروفایل:'));
+		var nameInp = el('input', 'cfg-input'); nameInp.type = 'text'; nameInp.id = 'cfg-prof-name';
+		nameInp.value = profile ? profile.name : '';
+		nameInp.placeholder = 'مثلاً: تنظیمات پیش‌فرض، مرکز ۱، مرکز ۲';
+		nameRow.appendChild(nameInp);
+		var defWrap = el('label'); defWrap.style.marginRight = '14px';
+		var defChk = el('input'); defChk.type = 'checkbox'; defChk.id = 'cfg-prof-default'; defChk.value = '1';
+		defChk.checked = profile && profile.is_default;
+		defWrap.appendChild(defChk);
+		defWrap.appendChild(el('span', null, ' پروفایل پیش‌فرض این مدل'));
+		nameRow.appendChild(defWrap);
+		card.appendChild(nameRow);
+
+		// فرم داینامیک از اسکیما (مقادیر پیش‌فرض = مقادیر خوانده‌شده از مودم در زمان تعریف مدل).
+		schema.groups.forEach(function (g) {
+			var gEl = el('div', 'cfg-group');
+			gEl.appendChild(el('strong', null, g.title));
+			if (g.applies_if === 'wifi' && model.wifi === '0') {
+				gEl.appendChild(el('div', 'cfg-hint', 'این مدل وایفای ندارد — این گروه در عملیات اعمال نمی‌شود.'));
+			}
+			if (g.description) gEl.appendChild(el('div', 'cfg-hint', g.description));
+			(g.fields || []).forEach(function (f) {
+				var row = el('div', 'cfg-field-row');
+				var lbl = el('label', null, f.label);
+				if (f.hint) lbl.title = f.hint;
+				row.appendChild(lbl);
+				var curVal = existing[g.id + '.' + f.id];
+				var inp = fieldInput(f, curVal);
+				inp.dataset.groupId = g.id;
+				row.appendChild(inp);
+				if (f.hint) row.appendChild(el('span', 'cfg-hint', f.hint));
+				gEl.appendChild(row);
+			});
+			card.appendChild(gEl);
+		});
+
+		var actions = el('div', 'cfg-row');
+		var save = el('button', 'cfg-btn cfg-primary', 'ذخیره پروفایل');
+		save.type = 'button';
+		var auto = el('button', 'cfg-btn', 'شناسایی خودکار تنظیمات از مودم متصل');
+		auto.type = 'button';
+		auto.title = 'مودم همین مدل را به این سیستم وصل کنید؛ مقادیر فعلی مودم خوانده و در فرم قرار می‌گیرد.';
+		var cancel = el('button', 'cfg-btn', 'انصراف');
+		cancel.type = 'button';
+		actions.appendChild(save);
+		actions.appendChild(auto);
+		actions.appendChild(cancel);
+		card.appendChild(actions);
+
+		var prog = el('div', 'cfg-progress cfg-hidden'); prog.innerHTML = '<div class="cfg-progress-bar"></div>';
+		card.appendChild(prog);
+		var log = el('div', 'cfg-log cfg-hidden');
+		card.appendChild(log);
+
+		cancel.addEventListener('click', function () { editor.classList.add('cfg-hidden'); });
+
+		// شناسایی خودکار: خواندن مقادیر فعلی مودم متصل و پر کردن فرم.
+		auto.addEventListener('click', async function () {
+			auto.disabled = true;
+			progressShow(prog, true);
+			progressSet(prog, 40);
+			var hostInput = document.getElementById('cfg-autodisc-host');
+			logLine(log, 'در حال خواندن تنظیمات فعلی مودم متصل (' + (hostInput ? hostInput.value : '') + ')...');
+			try {
+				var res = await api('/discover', { host: hostInput ? hostInput.value : '' }, 'POST');
+				var d = res.discovery;
+				// مقادیر خوانده‌شده را در فیلدهای همان گروه‌ها بریز.
+				d.schema.groups.forEach(function (g) {
+					(g.fields || []).forEach(function (f) {
+						var inp = editor.querySelector('[data-group-id="' + g.id + '"][data-field-id="' + f.id + '"]');
+						if (!inp) return;
+						if ('checkbox' === inp.type) inp.checked = ('1' === String(f.value));
+						else inp.value = f.value || '';
+					});
+				});
+				logLine(log, 'تنظیمات فعلی مودم (' + d.info.model + ') در فرم قرار گرفت. برای ذخیره، «ذخیره پروفایل» را بزنید.');
+				progressSet(prog, 100);
+				setTimeout(function () { progressShow(prog, false); }, 800);
+			} catch (e) {
+				logLine(log, 'خطا: ' + e.message);
+				progressSet(prog, 30);
+				setTimeout(function () { progressShow(prog, false); }, 800);
+			} finally {
+				auto.disabled = false;
+			}
+		});
+
+		save.addEventListener('click', async function () {
+			var name = nameInp.value.trim();
+			if (!name) { alert('نام پروفایل را وارد کنید.'); return; }
+			save.disabled = true;
+			try {
+				await api('/profiles', {
+					id: profile ? profile.id : 0,
+					model_id: model.id,
+					name: name,
+					is_default: defChk.checked ? 1 : 0,
+					data: collectForm(schema, editor, existing)
+				}, 'POST');
+				editor.classList.add('cfg-hidden');
+				loadProfileList();
+			} catch (e) {
+				alert('ذخیره ناموفق: ' + e.message);
+			} finally {
+				save.disabled = false;
+			}
+		});
+
+		editor.appendChild(card);
+		editor.classList.remove('cfg-hidden');
+		editor.scrollIntoView({ behavior: 'smooth' });
+	}
+
+	/* ================= صفحه لاگ‌ها ================= */
+
+	function initLogsPage() {
+		var sel = $('#cfg-log-select');
+		var box = $('#cfg-log-content');
+		if (!sel) return;
+		async function load() {
+			var res = await api('/logs');
+			sel.innerHTML = '';
+			if (!res.logs.length) {
+				sel.appendChild(el('option', null, 'لاگی موجود نیست'));
+				box.textContent = 'هنوز عملیاتی ثبت نشده است.';
+				return;
+			}
+			res.logs.forEach(function (l) {
+				var op = el('option', null, l.id + ' (' + Math.round(l.size / 1024) + 'KB)');
+				op.value = l.id;
+				sel.appendChild(op);
+			});
+			await show(sel.value || res.logs[0].id);
+		}
+		async function show(id) {
+			if (!id) return;
+			var res = await api('/logs?id=' + encodeURIComponent(id));
+			box.textContent = res.content || '—';
+		}
+		sel.addEventListener('change', function () { show(sel.value); });
+		$('#cfg-log-refresh').addEventListener('click', load);
+		load();
+	}
+
+	document.addEventListener('DOMContentLoaded', function () {
+		initModelsPage();
+		initProfilesPage();
+		initLogsPage();
+	});
+})();

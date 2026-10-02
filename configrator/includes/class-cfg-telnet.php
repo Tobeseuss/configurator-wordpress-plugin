@@ -50,6 +50,18 @@ class Configrator_Telnet_Client {
 	/** @var string آخرین داده خام دریافتی (دیباگ) */
 	private $last_raw = '';
 
+	/** @var string شناسه لاگر فعال (اختیاری) */
+	private $log_id = '';
+
+	/**
+	 * اتصال به لاگر عملیات (مکالمه تلنت در فایل لاگ ثبت می‌شود).
+	 *
+	 * @param string $log_id شناسه لاگ.
+	 */
+	public function set_logger( $log_id ) {
+		$this->log_id = (string) $log_id;
+	}
+
 	public function __construct( $host, $port = 23 ) {
 		$this->host = $host;
 		$this->port = (int) $port;
@@ -128,7 +140,11 @@ class Configrator_Telnet_Client {
 			$last_data  = microtime( true );
 			$this->last_raw .= $chunk;
 		}
-		return $this->negotiate( $this->last_raw );
+		$clean = $this->negotiate( $this->last_raw );
+		if ( '' !== $clean && '' !== $this->log_id ) {
+			Configrator_Logger::add( $this->log_id, '<RX ' . mb_substr( $clean, 0, 1200 ), 'rx' );
+		}
+		return $clean;
 	}
 
 	/**
@@ -160,6 +176,9 @@ class Configrator_Telnet_Client {
 	public function send_line( $line = '' ) {
 		if ( ! $this->is_connected() ) {
 			throw new RuntimeException( 'telnet: not connected' );
+		}
+		if ( '' !== $this->log_id ) {
+			Configrator_Logger::add( $this->log_id, 'TX> ' . $line, 'tx' );
 		}
 		fwrite( $this->stream, $line . "\r\n" );
 	}

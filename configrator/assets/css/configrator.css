@@ -41,6 +41,14 @@
 .cfg-hidden { display: none; }
 .cfg-kv { margin: 4px 0; }
 .cfg-k { color: #6b7280; }
+.cfg-profile-select {
+	border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; font-family: inherit; min-width: 260px;
+}
+.cfg-ping {
+	border-radius: 8px; padding: 10px 14px; margin: 8px 0; font-size: 13px; border: 1px solid transparent;
+}
+.cfg-ping-ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+.cfg-ping-fail { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
 
 .cfg-steps { list-style: none; padding: 0; margin: 10px 0; display: flex; gap: 8px; flex-wrap: wrap; }
 .cfg-steps li {
@@ -57,3 +65,42 @@
 	direction: rtl; text-align: right;
 }
 .cfg-log div { margin: 2px 0; }
+
+/* --- پنل مدیریت --- */
+.cfg-admin .cfg-input {
+	border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 11px;
+	font-family: inherit; min-width: 180px;
+}
+.cfg-progress {
+	height: 10px; background: #e5e7eb; border-radius: 999px; overflow: hidden; margin: 10px 0;
+}
+.cfg-progress-bar {
+	height: 100%; width: 0; background: linear-gradient(90deg, #2563eb, #06b6d4);
+	border-radius: 999px; transition: width .5s ease;
+}
+.cfg-group {
+	border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: #fafafa;
+}
+.cfg-group strong { display: block; margin-bottom: 6px; }
+.cfg-field-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
+.cfg-field-row label { min-width: 260px; font-weight: 500; }
+.cfg-field-row .cfg-hint { color: #9ca3af; font-size: 11px; }
+.cfg-groups-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+.cfg-docs {
+	background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 8px;
+	white-space: pre-wrap; direction: rtl; text-align: right; max-height: 480px; overflow: auto; font-size: 12px;
+}
+.cfg-btn.cfg-danger { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
+.cfg-err { color: #991b1b; }
+.cfg-overlay {
+	position: fixed; inset: 0; background: rgba(15, 23, 42, .55); z-index: 100000;
+	display: flex; align-items: center; justify-content: center;
+}
+.cfg-modal {
+	background: #fff; border-radius: 14px; padding: 22px 26px; max-width: 860px; width: 92%;
+	max-height: 86vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,.3);
+}
+.cfg-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.cfg-field { display: flex; flex-direction: column; gap: 4px; }
+.cfg-field label { font-weight: 600; font-size: 12px; }
+.cfg-kv { margin: 4px 0; }
