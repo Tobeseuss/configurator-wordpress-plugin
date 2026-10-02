@@ -69,6 +69,10 @@ class Configrator_Settings {
 
 			// امنیت.
 			'allow_tool_users'  => 'read',        // حداقل قابلیت برای استفاده از صفحه ابزار.
+
+			// بکاپ‌ها و ایمنی.
+			'backup_retention_hours' => 72,       // نگهداری باندل‌های بکاپ روی سرور (ساعت).
+			'fw_backup_enable'  => 1,             // بکاپ فریمور (یک‌بار به‌ازای هر نسخه).
 		);
 	}
 
@@ -98,7 +102,7 @@ class Configrator_Settings {
 			$val = $in[ $key ];
 			if ( is_int( $default ) ) {
 				$out[ $key ] = absint( $val );
-			} elseif ( 'acs_enable' === $key || 'wan_internet_enable' === $key || 'wan_voip_enable' === $key || 'wan_tr069_enable' === $key || 'wifi_apply' === $key || 'web_fingerprint' === $key ) {
+			} elseif ( 'acs_enable' === $key || 'wan_internet_enable' === $key || 'wan_voip_enable' === $key || 'wan_tr069_enable' === $key || 'wifi_apply' === $key || 'web_fingerprint' === $key || 'fw_backup_enable' === $key ) {
 				$out[ $key ] = empty( $val ) ? 0 : 1;
 			} else {
 				$out[ $key ] = sanitize_text_field( (string) $val );

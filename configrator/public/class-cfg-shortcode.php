@@ -30,6 +30,7 @@ class Configrator_Shortcode {
 
 		$s = Configrator_Settings::all();
 		$auto_ip = '' !== $s['wp_lan_ip'] ? $s['wp_lan_ip'] : ( isset( $_SERVER['SERVER_ADDR'] ) ? $_SERVER['SERVER_ADDR'] : '' );
+		$is_admin = current_user_can( 'manage_options' );
 
 		wp_localize_script( 'configrator', 'ConfigratorCfg', array(
 			'rest'      => esc_url_raw( rest_url( 'configrator/v1' ) ),
@@ -37,6 +38,7 @@ class Configrator_Shortcode {
 			'defaultIp' => $s['default_modem_ip'],
 			'wpIp'      => $auto_ip,
 			'rebootTimeout' => (int) $s['reboot_timeout'],
+			'isAdmin'   => $is_admin ? 1 : 0,
 			'i18n'      => array(
 				'detecting'   => 'در حال شناسایی مودم...',
 				'preparing'   => 'در حال دریافت و ویرایش کانفیگ...',
@@ -67,6 +69,12 @@ class Configrator_Shortcode {
 			<div id="cfg-ping-result" class="cfg-ping cfg-hidden"></div>
 
 			<div id="cfg-detect-result" class="cfg-card cfg-hidden"></div>
+
+			<div class="cfg-row" id="cfg-model-row" style="display:none">
+				<label for="cfg-model-manual">مدل مودم (انتخاب دستی — فقط مدیرکل):</label>
+				<select id="cfg-model-manual" class="cfg-profile-select"></select>
+				<span class="cfg-hint">برای کاربران عادی مدل همیشه خودکار از مودم شناسایی می‌شود.</span>
+			</div>
 
 			<div class="cfg-row" id="cfg-profile-row" style="display:none">
 				<label for="cfg-profile">پروفایل تنظیمات:</label>

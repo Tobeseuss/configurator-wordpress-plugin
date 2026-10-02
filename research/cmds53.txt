@@ -1,0 +1,5 @@
+display swm bootstate
+su
+shell
+dd if=/dev/mtd12 bs=65536 count=16 2>&1 | tail -3
+echo MTD12-OK

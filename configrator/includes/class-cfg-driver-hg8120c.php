@@ -99,29 +99,41 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 	}
 
 	/**
-	 * باز کردن CLI و ورود تا سطح شل (برای عملیات فایل).
+	 * باز کردن نشست تلنت با تلاش مجدد — اسلات تلنت مودم بعد از بستن نشست قبلی
+	 * (مخصوصاً نشست‌های طولانی) بلافاصله آزاد نمی‌شود.
 	 *
+	 * @param bool $shell بعد از لاگین، وارد شل (su/shell) هم بشو.
 	 * @return Configrator_Telnet_Client
 	 * @throws RuntimeException
 	 */
-	private function open_shell() {
-		$telnet = new Configrator_Telnet_Client( $this->host );
-		$telnet->set_logger( $this->ctx['log_id'] ?? '' );
-		$telnet->connect();
-		$telnet->login( $this->ctx['telnet_user'], $this->ctx['telnet_pass'] );
-		if ( ! $telnet->enter_shell( $this->ctx['su_pass'] ) ) {
-			$telnet->close();
-			throw new RuntimeException( 'ورود به شل مودم (su/shell) ناموفق بود' );
+	private function open_session( $shell = false ) {
+		$last = '';
+		for ( $i = 1; $i <= 4; $i++ ) {
+			$t = null;
+			try {
+				$t = new Configrator_Telnet_Client( $this->host );
+				$t->set_logger( $this->ctx['log_id'] ?? '' );
+				$t->connect();
+				$t->login( $this->ctx['telnet_user'], $this->ctx['telnet_pass'] );
+				if ( $shell && ! $t->enter_shell( $this->ctx['su_pass'] ) ) {
+					throw new RuntimeException( 'ورود به شل (su/shell) ناموفق بود' );
+				}
+				return $t;
+			} catch ( RuntimeException $e ) {
+				$last = $e->getMessage();
+				if ( $t ) { $t->close(); }
+				if ( $i < 4 ) { sleep( 8 ); }
+			}
 		}
-		return $telnet;
+		throw new RuntimeException( 'اتصال تلنت ناموفق بود: ' . $last );
+	}
+
+	private function open_shell() {
+		return $this->open_session( true );
 	}
 
 	private function open_cli() {
-		$telnet = new Configrator_Telnet_Client( $this->host );
-		$telnet->set_logger( $this->ctx['log_id'] ?? '' );
-		$telnet->connect();
-		$telnet->login( $this->ctx['telnet_user'], $this->ctx['telnet_pass'] );
-		return $telnet;
+		return $this->open_session( false );
 	}
 
 	/**
@@ -154,13 +166,28 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 
 	/**
 	 * دریافت یک فایل gzip از فلش مودم و رمزگشایی آن.
-	 *
-	 * @param string $flash_file مسیر فایل روی مودم.
-	 * @param string $dest_path  مسیر ذخیره gzip سمت PHP.
-	 * @return string XML.
-	 * @throws RuntimeException
 	 */
 	private function pull_flash_file( $flash_file, $dest_path ) {
+		$this->pull_flash_file_raw( $flash_file, $dest_path );
+		$raw = file_get_contents( $dest_path );
+		if ( 2 > strlen( $raw ) || "\x1f\x8b" !== substr( $raw, 0, 2 ) ) {
+			throw new RuntimeException( 'فایل ' . $flash_file . ' در قالب دودویی دستگاه است (gzip نیست)' );
+		}
+		$xml = gzdecode( $raw );
+		if ( false === $xml ) {
+			throw new RuntimeException( 'فایل ' . $flash_file . ' gzip معتبر نیست' );
+		}
+		return $xml;
+	}
+
+	/**
+	 * دریافت خام (بدون فرض gzip) یک فایل از فلش مودم به سمت PHP.
+	 *
+	 * @param string $flash_file مسیر فایل روی مودم.
+	 * @param string $dest_path  مسیر ذخیره سمت PHP.
+	 * @throws RuntimeException
+	 */
+	private function pull_flash_file_raw( $flash_file, $dest_path ) {
 		$wp_ip = $this->ctx['wp_ip'];
 		if ( '' === $wp_ip ) {
 			throw new RuntimeException( 'IP ماشین وردپرس در تنظیمات خالی است (برای انتقال TFTP لازم است)' );
@@ -169,36 +196,20 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 		$tftp->bind( $this->ctx['tftp_port'] );
 
 		$telnet = $this->open_shell();
-		$remote_name = 'ctree_' . wp_generate_password( 8, false, false ) . '.xml';
+		$remote_name = 'cfg_' . wp_generate_password( 8, false, false ) . '.bin';
 		// دستور بدون انتظار برای پرامپت — انتقال موازی سرویس می‌شود.
 		$telnet->send_line( "tftp -p -l {$flash_file} -r {$remote_name} {$wp_ip} " . $this->ctx['tftp_port'] );
 
-		$ok = false;
-		$end = microtime( true ) + 25;
-		while ( microtime( true ) < $end ) {
-			$tftp->transfer( 3.0, 'recv', $dest_path, $remote_name );
-			if ( $tftp->is_done() ) {
-				$ok = true;
-				break;
-			}
-			if ( '' !== $tftp->get_error() && '' === $tftp->get_peer() ) {
-				continue; // هنوز درخواستی نرسیده؛ منتظر می‌مانیم.
-			}
-		}
+		// یک انتقال با مهلت کامل (فراخوانی‌های مکرر وضعیت را reset می‌کنند).
+		$ok = $tftp->transfer( 60.0, 'recv', $dest_path, $remote_name );
 		// منتظر پایان خروجی تلنت (پرامپت) می‌مانیم.
 		$telnet->read( 2.0, 0.5 );
 		$telnet->close();
 		$tftp->stop();
 
-		if ( ! $ok || ! file_exists( $dest_path ) || filesize( $dest_path ) < 512 ) {
+		if ( ! $ok || ! file_exists( $dest_path ) || filesize( $dest_path ) < 16 ) {
 			throw new RuntimeException( 'انتقال TFTP ناموفق: ' . ( $tftp->get_error() ? $tftp->get_error() : 'فایل ناقص' ) );
 		}
-
-		$xml = gzdecode( file_get_contents( $dest_path ) );
-		if ( false === $xml ) {
-			throw new RuntimeException( 'فایل ' . $flash_file . ' gzip معتبر نیست' );
-		}
-		return $xml;
 	}
 
 	/**
@@ -216,13 +227,7 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 
 		$remote_name = 'ctree_new_' . wp_generate_password( 8, false, false ) . '.xml.gz';
 		$telnet->send_line( "tftp -g -l /var/cfg_new.xml.gz -r {$remote_name} {$wp_ip} " . $this->ctx['tftp_port'] );
-		$end = microtime( true ) + 25;
-		while ( microtime( true ) < $end ) {
-			$tftp->transfer( 3.0, 'send', $gz_path, $remote_name );
-			if ( $tftp->is_done() ) {
-				break;
-			}
-		}
+		$ok = $tftp->transfer( 60.0, 'send', $gz_path, $remote_name );
 		$out = $telnet->read( 3.0, 0.6 );
 		if ( ! $tftp->is_done() ) {
 			$telnet->close();
@@ -254,11 +259,30 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 		$steps = array();
 		$tmp   = $this->ctx['tmp_dir'];
 
+		// اطلاعات دستگاه (برای باندل بکاپ و گزارش).
+		$deviceinfo = '';
+		try {
+			$di        = $this->detect();
+			$deviceinfo = $di['raw'];
+		} catch ( RuntimeException $e ) {
+			$deviceinfo = 'device info unavailable: ' . $e->getMessage();
+		}
+
 		$steps[] = 'دریافت درخت کانفیگ از مودم (TFTP)...';
 		$stamp   = gmdate( 'Ymd-His' );
 		$gz_path = rtrim( $tmp, '/\\' ) . "/configrator-ctree-{$stamp}.xml.gz";
 		$xml     = $this->pull_config_tree( $gz_path );
 		$steps[] = 'درخت کانفیگ دریافت شد (' . number_format( strlen( $xml ) ) . ' بایت)';
+
+		// بکاپ هویت سخت‌افزاری (hw_boardinfo).
+		$boardinfo_path = rtrim( $tmp, '/\\' ) . "/configrator-boardinfo-{$stamp}.bin";
+		try {
+			$this->pull_flash_file_raw( '/mnt/jffs2/hw_boardinfo', $boardinfo_path );
+			$steps[] = 'بکاپ hw_boardinfo دریافت شد';
+		} catch ( RuntimeException $e ) {
+			$boardinfo_path = '';
+			$steps[]        = 'بکاپ hw_boardinfo ناموفق بود (غیربحرانی): ' . $e->getMessage();
+		}
 
 		// بکاپ ماندگار در uploads.
 		Configrator_Plugin::ensure_storage_dirs();
@@ -336,13 +360,159 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 
 		$this->stage_and_flash( $new_gz, $steps );
 
+		// بکاپ فریمور (dedup بر اساس نسخه) — پس از اعمال تغییرات و قبل از ریبوت.
+		$fw_info = null;
+		if ( ! empty( $recipe['fw_backup_enable'] ) && preg_match( '/main software version\s*=\s*(\S+)/i', $deviceinfo, $m_sw ) ) {
+			$model_sw = array( 'HG8120C', '' );
+			if ( preg_match( '/ModelName\s*=\s*([A-Za-z0-9\-]+)/', $deviceinfo, $m_model ) ) {
+				$model_sw[0] = $m_model[1];
+			}
+			try {
+				$fw_info = $this->backup_firmware( $steps, $model_sw[0], $m_sw[1] );
+			} catch ( RuntimeException $e ) {
+				$steps[] = 'بکاپ فریمور ناموفق بود (غیربحرانی، عملیات ادامه دارد): ' . $e->getMessage();
+			}
+		}
+
 		return array(
-			'steps'    => $steps,
-			'backup'   => $this->backup_path,
-			'wifi'     => $wifi_info,
-			'pre_wans' => $mod->list_wans(),
-			'pre_tr069' => $mod->get_management_server(),
+			'steps'        => $steps,
+			'backup'       => $this->backup_path,
+			'wifi'         => $wifi_info,
+			'pre_wans'     => $mod->list_wans(),
+			'pre_tr069'    => $mod->get_management_server(),
+			'deviceinfo'   => $deviceinfo,
+			'boardinfo'    => $boardinfo_path,
+			'config_xml'   => $xml,
+			'config_gz'    => $gz_path,
+			'fw'           => $fw_info,
 		);
+	}
+
+	/**
+	 * بکاپ فریمور: دامپ پارتیشن‌های فلش با dd+gzip و انتقال به سرور.
+	 *
+	 * ایمنی حیاتی (تست عملی): خواندن rootfs «فعال» (بانکی که سیستم از آن اجرا
+	 * می‌شود) باعث هنگ مودم و ریبوت watchdog می‌شود. بنابراین بانک فعال از
+	 * `display swm bootstate` تشخیص داده شده و rootfs فعال بکاپ نمی‌گیرد؛
+	 * بقیه پارتیشن‌ها (کِرنل‌ها، ubootها، پارامترها و rootfs غیرفعال) بکاپ می‌گیرند.
+	 * یک‌بار به‌ازای هر نسخه فریمور dedup می‌شود.
+	 *
+	 * @param string $model مدل (از detect قبلی — نشست همزمان باز نمی‌کنیم).
+	 * @param string $sw    نسخه فریمور.
+	 * @param array  $steps لاگ گام‌ها (ارجاع).
+	 * @return array ['fwid'=>, 'skipped'=>bool]
+	 * @throws RuntimeException
+	 */
+	public function backup_firmware( &$steps, $model = '', $sw = '' ) {
+	// یک نشست واحد: WAP> (bootstate) → su → shell (mtd).
+	// اسلات تلنت مودم بعد از بستن نشست قبلی بلافاصله آزاد نمی‌شود → تلاش مجدد.
+	$telnet = null;
+	$last_err = '';
+	for ( $i = 1; $i <= 3; $i++ ) {
+		try {
+			$t = new Configrator_Telnet_Client( $this->host );
+			$t->set_logger( $this->ctx['log_id'] ?? '' );
+			$t->connect();
+			$t->login( $this->ctx['telnet_user'], $this->ctx['telnet_pass'] );
+			$telnet = $t;
+			break;
+		} catch ( RuntimeException $e ) {
+			$last_err = $e->getMessage();
+			if ( $telnet ) { $telnet->close(); $telnet = null; }
+			if ( $i < 3 ) { sleep( 5 ); }
+		}
+	}
+	if ( ! $telnet ) {
+		throw new RuntimeException( 'اتصال تلنت برای بکاپ فریمور ناموفق بود: ' . $last_err );
+	}
+	$boot_txt   = $telnet->run( 'display swm bootstate', 20.0 );
+	$active_is_a = ( ! preg_match( '/RunArea:\s*2/', $boot_txt ) ); // پیش‌فرض و حالت مبهم: بانک A فعال فرض می‌شود.
+		if ( ! $telnet->enter_shell( $this->ctx['su_pass'] ) ) {
+			throw new RuntimeException( 'ورود به شل برای بکاپ فریمور ناموفق بود' );
+		}
+
+		$mtd_txt = $telnet->run( 'cat /proc/mtd', 20.0 );
+		if ( ! preg_match( '/"(\w+)"/', $mtd_txt ) ) {
+			throw new RuntimeException( 'خواندن جدول پارتیشن‌ها (/proc/mtd) ناموفق بود' );
+		}
+		$skip_names = array( 'ubifs', 'file_system', 'reserved', 'rootfsa', 'rootfsb' );
+		$active_name = $active_is_a ? 'rootfsa' : 'rootfsb';
+		$parts = array();
+		foreach ( explode( "\n", $mtd_txt ) as $line ) {
+			if ( preg_match( '/^(mtd\d+):\s*([0-9a-f]+)\s+\S+\s+"([^"]+)"/i', trim( $line ), $m ) ) {
+				$name = strtolower( $m[3] );
+				if ( in_array( $name, $skip_names, true ) ) {
+					continue;
+				}
+				$parts[] = array( 'dev' => $m[1], 'name' => $m[3], 'size' => hexdec( $m[2] ) );
+			}
+		}
+		// rootfs غیرفعال را اضافه کن (خواندنش امن است).
+		foreach ( explode( "\n", $mtd_txt ) as $line ) {
+			if ( preg_match( '/^(mtd\d+):\s*([0-9a-f]+)\s+\S+\s+"(rootfs[AB])"/i', trim( $line ), $m ) ) {
+				if ( strtolower( $m[3] ) !== $active_name ) {
+					$parts[] = array( 'dev' => $m[1], 'name' => $m[3], 'size' => hexdec( $m[2] ), 'rootfs_inactive' => true );
+				}
+			}
+		}
+		$steps[] = 'پارتیشن‌های بکاپ فریمور: ' . implode( '، ', array_column( $parts, 'name' ) ) . ' (rootfs فعال «' . ( $active_is_a ? 'rootfsA' : 'rootfsB' ) . '» به‌دلیل خطر هنگ بکاپ نمی‌گیرد)';
+
+		// مدل/نسخه باید از قبل (نشست detect بسته‌شده) پاس داده شود — باز کردن نشست
+		// همزمان تلنت در این مودم باعث قطع نشست جاری می‌شود.
+		if ( '' === $model || '' === $sw ) {
+			throw new RuntimeException( 'backup_firmware: model/sw خالی است' );
+		}
+		$fwid = Configrator_Backup::fw_id( $model, $sw );
+		if ( Configrator_Backup::fw_exists( $fwid ) ) {
+			$steps[] = 'آرشیو فریمور برای این نسخه (' . $sw . ') از قبل کامل است — رد شد';
+			return array( 'fwid' => $fwid, 'skipped' => true );
+		}
+		// اگر آرشیو ناقص از اجرای قبلی مانده، از نو شروع می‌کنیم.
+		@unlink( Configrator_Backup::fw_archive_path( $fwid ) );
+
+		$tmp = rtrim( (string) ( $this->ctx['tmp_dir'] ?? sys_get_temp_dir() ), '/\\' );
+		$wp_ip = $this->ctx['wp_ip'];
+		if ( '' === $wp_ip ) {
+			throw new RuntimeException( 'IP ماشین وردپرس برای انتقال بکاپ فریمور خالی است' );
+		}
+
+		foreach ( $parts as $p ) {
+			$dest_gz = $tmp . '/cfg-fw-' . $p['name'] . '.gz';
+			@unlink( $dest_gz );
+			// دامپ + فشرده‌سازی روی خود مودم.
+			$telnet->run( 'dd if=/dev/' . $p['dev'] . ' bs=65536 2>/dev/null | gzip > /var/fw_part.gz', 600.0 );
+			// انتقال از مودم به سرور با نام تصادفی.
+			$tftp = new Configrator_Tftp();
+			$tftp->bind( $this->ctx['tftp_port'] );
+			$remote_name = 'fw_' . wp_generate_password( 8, false, false ) . '.gz';
+			$telnet->send_line( "tftp -p -l /var/fw_part.gz -r {$remote_name} {$wp_ip} " . $this->ctx['tftp_port'] );
+			$ok = $tftp->transfer( 300.0, 'recv', $dest_gz, $remote_name );
+			$telnet->read( 2.0, 0.5 );
+			$tftp->stop();
+			if ( ! $ok ) {
+				throw new RuntimeException( 'انتقال پارتیشن ' . $p['name'] . ' ناموفق بود: ' . $tftp->get_error() );
+			}
+			Configrator_Backup::fw_add_file( $fwid, $p['dev'] . '-' . $p['name'] . '.gz', $dest_gz );
+			@unlink( $dest_gz );
+			$steps[] = 'پارتیشن ' . $p['name'] . ' بکاپ گرفته شد (' . number_format( filesize( Configrator_Backup::fw_archive_path( $fwid ) ) ) . ' بایت تجمعی)';
+		}
+		Configrator_Backup::fw_finalize( $fwid, $model, $sw, $mtd_txt );
+		$steps[] = 'آرشیو فریمور کامل شد: firmware/' . $fwid . '.zip';
+		return array( 'fwid' => $fwid, 'skipped' => false );
+	}
+
+	/**
+	 * بازگردانی کانفیگ از یک فایل gzip آماده (باندل/آپلودی) — بدون ریبوت.
+	 * قبل از فراخوانی، متدrestore باید بکاپ وضعیت فعلی را گرفته باشد.
+	 *
+	 * @param string $gz_path مسیر فایل gzip کانفیگ سمت PHP.
+	 * @param array  $steps   لاگ گام‌ها (ارجاع).
+	 * @throws RuntimeException
+	 */
+	public function restore_config( $gz_path, &$steps ) {
+		$pre = array();
+		$this->stage_and_flash( $gz_path, $pre );
+		$steps = array_merge( $steps, $pre );
 	}
 
 	public function provision_flash() {

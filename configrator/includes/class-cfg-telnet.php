@@ -321,6 +321,6 @@ class Configrator_Telnet_Client {
 
 	private function clip( $s, $len = 300 ) {
 		$s = trim( preg_replace( '/\s+/', ' ', $s ) );
-		return mb_substr( $s, 0, $len );
+		return function_exists( 'mb_substr' ) ? mb_substr( $s, 0, $len ) : substr( $s, 0, $len );
 	}
 }

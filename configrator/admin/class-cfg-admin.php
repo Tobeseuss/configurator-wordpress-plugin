@@ -16,14 +16,90 @@ class Configrator_Admin {
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'add_menu' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue' ) );
+		add_action( 'admin_post_configrator_download_bundle', array( __CLASS__, 'handle_download_bundle' ) );
+		add_action( 'admin_post_configrator_download_all', array( __CLASS__, 'handle_download_all' ) );
+		add_action( 'admin_post_configrator_download_firmware', array( __CLASS__, 'handle_download_firmware' ) );
+		add_action( 'admin_post_configrator_upload_backup', array( __CLASS__, 'handle_upload_backup' ) );
 	}
 
 	public static function add_menu() {
 		add_menu_page( 'Configrator', 'Configrator', 'manage_options', 'configrator', array( __CLASS__, 'render_models' ), 'dashicons-networking', 58 );
 		add_submenu_page( 'configrator', 'مدل‌های مودم', 'مدل‌های مودم', 'manage_options', 'configrator', array( __CLASS__, 'render_models' ) );
 		add_submenu_page( 'configrator', 'پروفایل‌های تنظیمات', 'پروفایل‌های تنظیمات', 'manage_options', 'configrator-profiles', array( __CLASS__, 'render_profiles' ) );
+		add_submenu_page( 'configrator', 'بکاپ‌ها و بازیابی', 'بکاپ‌ها و بازیابی', 'manage_options', 'configrator-backups', array( __CLASS__, 'render_backups' ) );
 		add_submenu_page( 'configrator', 'لاگ‌های عملیات', 'لاگ‌های عملیات', 'manage_options', 'configrator-logs', array( __CLASS__, 'render_logs' ) );
 		add_submenu_page( 'configrator', 'تنظیمات Configrator', 'تنظیمات', 'manage_options', 'configrator-settings', array( __CLASS__, 'render_settings' ) );
+	}
+
+	/* ---------------- دانلود/آپلود بکاپ (admin-post) ---------------- */
+
+	private static function guard_backup_action( $nonce_action ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( 'دسترسی مجاز نیست' );
+		}
+		if ( ! isset( $_GET['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( $_GET['_wpnonce'] ), $nonce_action ) ) {
+			wp_die( 'nonce نامعتبر است' );
+		}
+	}
+
+	private static function stream_file( $path, $download_name ) {
+		if ( ! is_file( $path ) ) {
+			wp_die( 'فایل یافت نشد' );
+		}
+		nocache_headers();
+		header( 'Content-Type: application/zip' );
+		header( 'Content-Disposition: attachment; filename="' . $download_name . '"' );
+		header( 'Content-Length: ' . filesize( $path ) );
+		readfile( $path );
+		exit;
+	}
+
+	public static function handle_download_bundle() {
+		self::guard_backup_action( 'cfg_backup_dl' );
+		$id = preg_replace( '/[^a-z0-9\-]/i', '', isset( $_GET['id'] ) ? sanitize_text_field( $_GET['id'] ) : '' );
+		self::stream_file( Configrator_Backup::dir() . '/' . $id . '.zip', $id . '.zip' );
+	}
+
+	public static function handle_download_all() {
+		self::guard_backup_action( 'cfg_backup_dl' );
+		if ( ! class_exists( 'ZipArchive' ) ) {
+			wp_die( 'افزونه zip در PHP فعال نیست' );
+		}
+		$tmp = sys_get_temp_dir() . '/configrator-all-' . wp_generate_password( 6, false, false ) . '.zip';
+		$zip = new ZipArchive();
+		if ( true !== $zip->open( $tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
+			wp_die( 'ساخت zip ناموفق بود' );
+		}
+		foreach ( Configrator_Backup::list_bundles() as $b ) {
+			$zip->addFile( Configrator_Backup::dir() . '/' . $b['id'] . '.zip', $b['id'] . '.zip' );
+		}
+		$zip->close();
+		self::stream_file( $tmp, 'configrator-backups-' . gmdate( 'Ymd-His' ) . '.zip' );
+	}
+
+	public static function handle_download_firmware() {
+		self::guard_backup_action( 'cfg_backup_dl' );
+		$fwid = preg_replace( '/[^a-z0-9\-]/i', '', isset( $_GET['fwid'] ) ? sanitize_text_field( $_GET['fwid'] ) : '' );
+		self::stream_file( Configrator_Backup::fw_archive_path( $fwid ), 'firmware-' . $fwid . '.zip' );
+	}
+
+	public static function handle_upload_backup() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( 'دسترسی مجاز نیست' );
+		}
+		$back = admin_url( 'admin.php?page=configrator-backups' );
+		try {
+			check_admin_referer( 'cfg_backup_upload' );
+			if ( empty( $_FILES['backupzip'] ) || ! is_uploaded_file( $_FILES['backupzip']['tmp_name'] ) ) {
+				throw new RuntimeException( 'فایلی آپلود نشد' );
+			}
+			$res = Configrator_Backup::save_uploaded( $_FILES['backupzip']['tmp_name'], sanitize_file_name( $_FILES['backupzip']['name'] ) );
+			Configrator_Plugin::log( 'backup uploaded: ' . $res['id'] );
+			wp_safe_redirect( add_query_arg( 'cfg_uploaded', $res['id'], $back ) );
+		} catch ( RuntimeException $e ) {
+			wp_safe_redirect( add_query_arg( 'cfg_upload_error', rawurlencode( $e->getMessage() ), $back ) );
+		}
+		exit;
 	}
 
 	public static function enqueue( $hook ) {
@@ -36,6 +112,9 @@ class Configrator_Admin {
 			'rest'  => esc_url_raw( rest_url( 'configrator/v1' ) ),
 			'nonce' => wp_create_nonce( 'wp_rest' ),
 			'page'  => isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : 'configrator',
+		) );
+		wp_localize_script( 'configrator-admin', 'ConfigratorAdminUrls', array(
+			'admin' => esc_url_raw( admin_url( 'admin-post.php' ) ),
 		) );
 	}
 
@@ -101,6 +180,58 @@ class Configrator_Admin {
 	}
 
 	/**
+	 * صفحه بکاپ‌ها و بازیابی.
+	 */
+	public static function render_backups() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$dl_nonce = wp_create_nonce( 'cfg_backup_dl' );
+		$notice   = '';
+		if ( isset( $_GET['cfg_uploaded'] ) ) {
+			$notice = '<div class="notice notice-success"><p>بکاپ با شناسه <strong>' . esc_html( sanitize_text_field( $_GET['cfg_uploaded'] ) ) . '</strong> آپلود و ثبت شد.</p></div>';
+		} elseif ( isset( $_GET['cfg_upload_error'] ) ) {
+			$notice = '<div class="notice notice-error"><p>خطای آپلود: ' . esc_html( sanitize_text_field( rawurldecode( $_GET['cfg_upload_error'] ) ) ) . '</p></div>';
+		}
+		?>
+		<div class="wrap cfg-admin" dir="rtl" id="cfg-backups-page" data-dlnonce="<?php echo esc_attr( $dl_nonce ); ?>">
+			<h1>بکاپ‌ها و بازیابی</h1>
+			<?php echo $notice; // phpcs:ignore ?>
+			<p class="cfg-hint">بعد از هر عملیات، یک باندل zip (کانفیگ XML، فایل بارگذاری‌شده، hw_boardinfo، مشخصات دستگاه و جدول پارتیشن‌ها) ساخته می‌شود. باندل‌ها <?php echo esc_html( Configrator_Settings::get( 'backup_retention_hours' ) ); ?> ساعت نگهداری می‌شوند (قابل تغییر در تنظیمات). آرشیو فریمور به‌ازای هر نسخه، جداگانه و بدون انقضا ذخیره می‌شود.</p>
+
+			<div class="cfg-card">
+				<h2 style="margin-top:0">آپلود بکاپ برای بازیابی</h2>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data">
+					<input type="hidden" name="action" value="configrator_upload_backup">
+					<?php wp_nonce_field( 'cfg_backup_upload' ); ?>
+					<input type="file" name="backupzip" accept=".zip" required>
+					<button type="submit" class="cfg-btn">آپلود</button>
+				</form>
+			</div>
+
+			<div class="cfg-card">
+				<h2 style="margin-top:0">بازگردانی از باندل</h2>
+				<div class="cfg-row">
+					<label>آدرس مودم مقصد:</label>
+					<input type="text" id="cfg-restore-host" class="cfg-input" value="<?php echo esc_attr( Configrator_Settings::get( 'default_modem_ip' ) ); ?>">
+				</div>
+				<p class="cfg-hint">قبل از بازگردانی، وضعیت فعلی مودم به‌صورت باندل جداگانه بکاپ گرفته می‌شود (بازیابیِ خودش هم قابل برگشت است)؛ سپس کانفیگ باندل اعمال و مودم ریبوت می‌شود. مدل مودم همیشه خودکار از مودم شناسایی می‌شود.</p>
+			</div>
+
+			<h2>باندل‌های بکاپ</h2>
+			<div class="cfg-row">
+				<a class="cfg-btn" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=configrator_download_all' ), 'cfg_backup_dl' ) ); ?>">دانلود همه (zip)</a>
+				<button type="button" class="cfg-btn" id="cfg-bk-refresh">به‌روزرسانی فهرست</button>
+			</div>
+			<div id="cfg-bk-list"><p>در حال بارگذاری…</p></div>
+
+			<h2>آرشیو فریمور</h2>
+			<div id="cfg-fw-list"><p>در حال بارگذاری…</p></div>
+		</div>
+		<?php
+	}
+
+	/**
 	 * صفحه لاگ‌ها.
 	 */
 	public static function render_logs() {
@@ -154,6 +285,16 @@ class Configrator_Admin {
 						<td><input type="number" min="1024" max="65535" name="<?php echo esc_attr( Configrator_Settings::OPTION_KEY ); ?>[tftp_port]" value="<?php echo esc_attr( $s['tftp_port'] ); ?>" class="small-text"></td></tr>
 					<tr><th>حداکثر انتظار برای ریبوت (ثانیه)</th>
 						<td><input type="number" min="60" max="600" name="<?php echo esc_attr( Configrator_Settings::OPTION_KEY ); ?>[reboot_timeout]" value="<?php echo esc_attr( $s['reboot_timeout'] ); ?>" class="small-text"></td></tr>
+				</table>
+
+				<h2 class="cfg-sec">بکاپ‌ها و ایمنی</h2>
+				<table class="form-table" role="presentation">
+					<tr><th>مدت نگهداری بکاپ‌ها روی سرور</th>
+						<td><input type="number" min="1" max="720" name="<?php echo esc_attr( Configrator_Settings::OPTION_KEY ); ?>[backup_retention_hours]" value="<?php echo esc_attr( $s['backup_retention_hours'] ); ?>" class="small-text"> ساعت
+							<p class="description">پیش‌فرض ۷۲ ساعت. بعد از این مدت، باندل‌های بکاپ خودکار حذف می‌شوند (آرشیوهای فریمور مشمول حذف زمانی نمی‌شوند).</p></td></tr>
+					<tr><th>بکاپ فریمور</th>
+						<td><label><input type="checkbox" name="<?php echo esc_attr( Configrator_Settings::OPTION_KEY ); ?>[fw_backup_enable]" value="1" <?php checked( $s['fw_backup_enable'], 1 ); ?>> قبل از اعمال تنظیمات، از پارتیشن‌های فریمور بکاپ بگیر</label>
+							<p class="description">یک‌بار به‌ازای هر نسخه فریمور ذخیره می‌شود (dedup). فریمور هرگز توسط پلاگین تغییر نمی‌کند؛ این بکاپ برای امکان بازسازی کامل در سطح فلش است.</p></td></tr>
 				</table>
 
 				<h2 class="cfg-sec">TR-069 پیش‌فرض (یارا) — وقتی پروفایل انتخاب نشود استفاده می‌شود</h2>

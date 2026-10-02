@@ -1,0 +1,5 @@
+su
+shell
+cat /proc/mtd
+dd if=/dev/zero bs=1 count=1 2>/dev/null && echo DD-OK
+ls -la /dev/mtd* 2>/dev/null | head -10

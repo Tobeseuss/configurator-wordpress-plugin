@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# ساخت Release گیت‌هاب برای Configrator.
+# استفاده: tools/release.sh <version> "<عنوان>" <فایل-yادداشت.md>
+# پیش‌نیاز: توکن در tools/github-token.txt، تغییرات کامیت و پوش شده باشند.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+VERSION="${1:?version مثل 0.3.0}"
+TITLE="${2:-Configrator v$VERSION}"
+NOTES_FILE="${3:-/dev/null}"
+TOKEN=$(cat tools/github-token.txt | tr -d '\r\n')
+REPO="Tobeseuss/configurator-wordpress-plugin"
+
+# ۱) ساخت zip پلاگین
+rm -f "configrator-v${VERSION}.zip"
+(cd configrator && zip -qr "../configrator-v${VERSION}.zip" . -x "*.DS_Store")
+
+# ۲) ساخت release
+PAYLOAD=$(cat <<EOF
+{"tag_name":"v${VERSION}","target_commitish":"main","name":"${TITLE}","body":$(python -c "import json,sys;print(json.dumps(open(sys.argv[1],encoding='utf-8').read()))" "$NOTES_FILE"),"draft":false,"prerelease":false}
+EOF
+)
+RESP=$(curl -s -X POST -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
+  "https://api.github.com/repos/${REPO}/releases" -d "${PAYLOAD}")
+RELEASE_ID=$(echo "$RESP" | grep -oE '"id": [0-9]+' | head -1 | grep -oE '[0-9]+')
+if [ -z "$RELEASE_ID" ]; then
+  echo "release create failed:"; echo "$RESP" | head -5; exit 1
+fi
+echo "release id: ${RELEASE_ID}"
+
+# ۳) آپلود zip به release
+UPLOAD_URL="https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=configrator-v${VERSION}.zip"
+curl -s -X POST -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/zip" \
+  --data-binary "@configrator-v${VERSION}.zip" "$UPLOAD_URL" | grep -oE '"(name|state)": *"[^"]*"' | head -2
+
+echo "done: https://github.com/${REPO}/releases/tag/v${VERSION}"

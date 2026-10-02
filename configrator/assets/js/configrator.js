@@ -109,26 +109,56 @@
 		}
 	}
 
-	/* --- انتخاب پروفایل بر اساس مدل شناسایی‌شده --- */
+	/* --- انتخاب پروفایل بر اساس مدل (مدیرکل: انتخاب دستی مدل ممکن است) --- */
+	var toolmetaModels = [];
+
+	async function loadToolmeta() {
+		if (!ConfigratorCfg.isAdmin) return;
+		try {
+			var res = await api('/toolmeta', null, 'GET');
+			toolmetaModels = res.models || [];
+			var row = $('cfg-model-row');
+			var sel = $('cfg-model-manual');
+			row.style.display = 'flex';
+			sel.innerHTML = '';
+			var auto = el('option', null, 'شناسایی خودکار (توصیه‌شده)');
+			auto.value = '0';
+			sel.appendChild(auto);
+			toolmetaModels.forEach(function (m) {
+				var op = el('option', null, m.display_name);
+				op.value = m.id;
+				sel.appendChild(op);
+			});
+			sel.addEventListener('change', function () {
+				var mid = Number(sel.value || 0);
+				if (!mid) { showProfiles(state.modelId, state.detectedProfiles || []); return; }
+				var m = toolmetaModels.find(function (x) { return x.id === mid; });
+				showProfiles(mid, m ? m.profiles : []);
+			});
+		} catch (e) { /* مدیر نیست یا خطا — بدون انتخاب دستی ادامه می‌دهیم */ }
+	}
+
 	function showProfiles(modelId, profiles) {
 		state.modelId = modelId || 0;
-		state.profiles = profiles || [];
+		state.detectedProfiles = profiles || [];
 		var row = $('cfg-profile-row');
 		var sel = $('cfg-profile');
 		sel.innerHTML = '';
-		if (!state.modelId || !state.profiles.length) {
+		// اگر مدیر مدل را دستی انتخاب کرده، پروفایل‌های همان مدل نمایش داده شود.
+		var manual = ConfigratorCfg.isAdmin ? Number(($('cfg-model-manual') || {}).value || 0) : 0;
+		var list = manual ? (toolmetaModels.find(function (m) { return m.id === manual; }) || { profiles: [] }).profiles : (profiles || []);
+		if (!manual && !state.modelId || !list.length) {
 			row.style.display = 'none';
 			return;
 		}
 		row.style.display = 'flex';
 		sel.appendChild(el('option', null, 'تنظیمات پیش‌فرض سراسری (پروفایل انتخاب نشده)')).value = '0';
-		state.profiles.forEach(function (p) {
+		list.forEach(function (p) {
 			var op = el('option', null, p.name + (p.is_default ? ' (پیش‌فرض)' : ''));
 			op.value = p.id;
 			sel.appendChild(op);
 		});
-		// انتخاب پروفایل پیش‌فرض مدل.
-		var def = state.profiles.find(function (p) { return p.is_default; });
+		var def = list.find(function (p) { return p.is_default; });
 		if (def) sel.value = String(def.id);
 	}
 
@@ -233,6 +263,7 @@
 		var btnPing = $('cfg-ping');
 		var btnApply = $('cfg-apply');
 		if (!btnDetect) return;
+		loadToolmeta();
 		btnPing.addEventListener('click', function () {
 			btnPing.disabled = true;
 			runPing().finally(function () { btnPing.disabled = false; });

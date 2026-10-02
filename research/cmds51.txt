@@ -1,0 +1,8 @@
+su
+shell
+dd if=/dev/mtd9 of=/var/t1.bin bs=65536 count=1
+echo DD1
+dd if=/dev/mtdblock9 of=/var/t2.bin bs=65536 count=1 2>&1
+echo DD2
+ls /dev/ | grep -i mtdblock | head -6
+echo DD3

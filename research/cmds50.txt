@@ -1,0 +1,6 @@
+su
+shell
+ls -la /var/fw_probe_*.gz
+ps | grep -E "dd|gzip" | head -5
+cat /var/fw_probe_mtd11.gz 2>/dev/null | wc -c
+echo PROBE2-DONE

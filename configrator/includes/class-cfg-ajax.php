@@ -58,7 +58,7 @@ class Configrator_Ajax {
 				'profile_id' => array( 'required' => false, 'sanitize_callback' => 'absint' ),
 			) ),
 		) ) );
-		register_rest_route( 'configrator/v1', '/toolmeta', array_merge( $common, array(
+		register_rest_route( 'configrator/v1', '/toolmeta', array_merge( $admin, array(
 			'methods'  => 'GET',
 			'callback' => array( __CLASS__, 'route_toolmeta' ),
 		) ) );
@@ -89,6 +89,23 @@ class Configrator_Ajax {
 		register_rest_route( 'configrator/v1', '/logs', array_merge( $admin, array(
 			'methods'  => 'GET',
 			'callback' => array( __CLASS__, 'route_logs' ),
+		) ) );
+		register_rest_route( 'configrator/v1', '/backups', array_merge( $admin, array(
+			'methods'  => 'GET',
+			'callback' => array( __CLASS__, 'route_backups' ),
+		) ) );
+		register_rest_route( 'configrator/v1', '/backups/delete', array_merge( $admin, array(
+			'methods'  => 'POST',
+			'callback' => array( __CLASS__, 'route_backup_delete' ),
+			'args'     => array( 'id' => array( 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ) ),
+		) ) );
+		register_rest_route( 'configrator/v1', '/backups/restore', array_merge( $admin, array(
+			'methods'  => 'POST',
+			'callback' => array( __CLASS__, 'route_backup_restore' ),
+			'args'     => array(
+				'id'   => array( 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ),
+				'host' => array( 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ),
+			),
 		) ) );
 	}
 
@@ -257,12 +274,43 @@ class Configrator_Ajax {
 			'profile_id' => (int) $req->get_param( 'profile_id' ),
 		) );
 		try {
-			$host   = self::normalize_host( $req->get_param( 'host' ) );
-			$recipe = self::build_recipe( (int) $req->get_param( 'profile_id' ) );
-			$driver = self::make_driver( $host, $log_id );
-			$result = $driver->provision_prepare( $recipe );
-			Configrator_Logger::finish( $log_id, 'OK', 'profile=' . ( $recipe['profile_name'] ?? 'settings' ) );
-			Configrator_Plugin::log( "prepare {$host}: profile=" . ( $recipe['profile_name'] ?? 'settings' ) );
+			$host = self::normalize_host( $req->get_param( 'host' ) );
+			// شناسایی خودکار مدل قبل از هر تغییری (مدل همیشه از خود مودم خوانده می‌شود).
+			$pair = Configrator_Driver_Factory::connect_and_detect(
+				$host,
+				Configrator_Settings::get( 'telnet_user' ),
+				Configrator_Settings::get( 'telnet_pass' ),
+				Configrator_Settings::get( 'su_pass' ),
+				$log_id
+			);
+			Configrator_Logger::add( $log_id, 'model: ' . $pair['info']['model'] );
+
+			$recipe           = self::build_recipe( (int) $req->get_param( 'profile_id' ) );
+			$recipe['fw_backup_enable'] = (bool) Configrator_Settings::get( 'fw_backup_enable' );
+			$driver           = $pair['driver'];
+			$result           = $driver->provision_prepare( $recipe );
+
+			// ساخت باندل بکاپ (zip) با کل محتوای ایمنی.
+			$bundle = null;
+			try {
+				$bundle = Configrator_Backup::create_bundle( array(
+					'host'          => $host,
+					'model'         => $pair['info']['model'],
+					'sw'            => $pair['info']['sw'],
+					'op'            => 'prepare',
+					'profile'       => $recipe['profile_name'] ?? 'settings',
+					'config_xml'    => $result['config_xml'] ?? '',
+					'config_gz_path'=> $result['config_gz'] ?? '',
+					'boardinfo_path'=> $result['boardinfo'] ?? '',
+					'deviceinfo_txt'=> $result['deviceinfo'] ?? '',
+				) );
+				$result['bundle_id'] = $bundle['id'];
+			} catch ( RuntimeException $e ) {
+				$result['steps'][] = 'ساخت باندل zip ناموفق بود: ' . $e->getMessage();
+			}
+
+			Configrator_Logger::finish( $log_id, 'OK', 'profile=' . ( $recipe['profile_name'] ?? 'settings' ) . ' bundle=' . ( $bundle['id'] ?? '-' ) );
+			Configrator_Plugin::log( "prepare {$host}: profile=" . ( $recipe['profile_name'] ?? 'settings' ) . ' bundle=' . ( $bundle['id'] ?? '-' ) );
 			return rest_ensure_response( array( 'ok' => true, 'host' => $host, 'result' => $result, 'log_id' => $log_id ) );
 		} catch ( RuntimeException $e ) {
 			return self::err( 'prepare', $e, $log_id );
@@ -299,7 +347,7 @@ class Configrator_Ajax {
 	}
 
 	/**
-	 * متادیتای صفحه ابزار برای کاربران عادی: مدل‌ها + پروفایل‌های هر مدل.
+	 * متادیتای مدل‌ها/پروفایل‌ها — فقط مدیرکل (قفل شناسایی خودکار مدل برای کاربران عادی).
 	 */
 	public static function route_toolmeta() {
 		$models = Configrator_DB::get_models();
@@ -418,5 +466,84 @@ class Configrator_Ajax {
 		$logs    = Configrator_Logger::list_logs();
 		$content = '' !== $id ? Configrator_Logger::read( $id ) : null;
 		return rest_ensure_response( array( 'ok' => true, 'logs' => $logs, 'content' => $content, 'selected' => $id ) );
+	}
+
+	/* ---------------- بکاپ‌ها و بازیابی ---------------- */
+
+	public static function route_backups() {
+		return rest_ensure_response( array(
+			'ok'       => true,
+			'bundles'  => Configrator_Backup::list_bundles(),
+			'firmware' => Configrator_Backup::fw_list(),
+			'retention' => (int) Configrator_Settings::get( 'backup_retention_hours' ),
+		) );
+	}
+
+	public static function route_backup_delete( WP_REST_Request $req ) {
+		$id = sanitize_text_field( $req->get_param( 'id' ) );
+		Configrator_Backup::delete( $id );
+		Configrator_Plugin::log( "backup deleted: {$id}" );
+		return rest_ensure_response( array( 'ok' => true ) );
+	}
+
+	/**
+	 * بازگردانی کانفیگ از باندل: اول بکاپ وضعیت فعلی مودم (تا بازیابی خودش قابل
+	 * برگشت باشد)، سپس بارگذاری کانفیگ باندل و ریبوت.
+	 */
+	public static function route_backup_restore( WP_REST_Request $req ) {
+		$log_id = Configrator_Logger::start( 'restore', array(
+			'host' => $req->get_param( 'host' ),
+			'bundle' => $req->get_param( 'id' ),
+		) );
+		$steps = array();
+		try {
+			$host = self::normalize_host( $req->get_param( 'host' ) );
+			$id   = sanitize_text_field( $req->get_param( 'id' ) );
+
+			// استخراج کانفیگ از باندل.
+			$tmp   = rtrim( (string) sys_get_temp_dir(), '/\\' );
+			$gz    = $tmp . '/configrator-restore-' . wp_generate_password( 6, false, false ) . '.xml.gz';
+			if ( ! Configrator_Backup::extract_entry( $id, 'hw_ctree.xml.gz', $gz ) ) {
+				throw new RuntimeException( 'استخراج hw_ctree.xml.gz از باندل ناموفق بود' );
+			}
+			$xml   = gzdecode( file_get_contents( $gz ) );
+			if ( false === $xml || false === strpos( $xml, '<InternetGatewayDevice' ) ) {
+				throw new RuntimeException( 'کانفیگ داخل باندل معتبر نیست' );
+			}
+
+			$s = Configrator_Settings::all();
+			$driver = Configrator_Driver_HG8120C::from_settings( $host, array( 'log_id' => $log_id ) );
+
+			// گام ایمنی: بکاپ وضعیت فعلی مودم قبل از بازگردانی.
+			$steps[] = 'بکاپ وضعیت فعلی مودم قبل از بازگردانی...';
+			$pre = $driver->provision_prepare( array(
+				'acs_enable' => false, 'wan_internet_enable' => false, 'wan_voip_enable' => false,
+				'wan_tr069_enable' => false, 'wifi_apply' => false, 'fw_backup_enable' => false,
+				'inform_interval' => 0,
+			) );
+			$steps = array_merge( $steps, $pre['steps'] );
+			$pre_bundle = null;
+			try {
+				$pre_bundle = Configrator_Backup::create_bundle( array(
+					'host' => $host, 'model' => $req->get_param( 'model' ) ?? '', 'sw' => '', 'op' => 'pre-restore',
+					'config_xml' => $pre['config_xml'] ?? '', 'config_gz_path' => $pre['config_gz'] ?? '',
+					'boardinfo_path' => $pre['boardinfo'] ?? '', 'deviceinfo_txt' => $pre['deviceinfo'] ?? '',
+				) );
+				$steps[] = 'باندل وضعیت فعلی: ' . $pre_bundle['id'];
+			} catch ( RuntimeException $e ) {
+				$steps[] = 'ساخت باندل پیش از بازگردانی ناموفق: ' . $e->getMessage();
+			}
+
+			// بازگردانی کانفیگ باندل + ریبوت.
+			$steps[] = 'بارگذاری کانفیگ باندل ' . $id . ' روی مودم...';
+			$driver->restore_config( $gz, $steps );
+			$fl = $driver->provision_flash();
+			$steps[] = $fl['message'];
+			Configrator_Logger::finish( $log_id, $fl['ok'] ? 'OK' : 'FAIL', 'pre_bundle=' . ( $pre_bundle['id'] ?? '-' ) );
+			Configrator_Plugin::log( "restore {$host}: bundle={$id} pre_bundle=" . ( $pre_bundle['id'] ?? '-' ) );
+			return rest_ensure_response( array( 'ok' => true, 'steps' => $steps, 'log_id' => $log_id ) );
+		} catch ( RuntimeException $e ) {
+			return self::err( 'restore', $e, $log_id );
+		}
 	}
 }

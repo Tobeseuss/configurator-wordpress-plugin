@@ -1,0 +1,8 @@
+su
+shell
+cat /proc/uptime
+dd if=/dev/mtd9 bs=65536 2>/dev/null | gzip > /var/t3.gz
+echo RC=$?
+ls -la /var/t3.gz
+ls /var/ | head -5
+echo PIPE-TEST-DONE

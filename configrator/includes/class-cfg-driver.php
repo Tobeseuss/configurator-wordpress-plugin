@@ -54,8 +54,9 @@ class Configrator_Driver_Factory {
 	 * @return array ['driver'=>Configrator_Driver_Interface, 'info'=>array]
 	 * @throws RuntimeException
 	 */
-	public static function connect_and_detect( $host, $telnet_user, $telnet_pass, $su_pass = '' ) {
+	public static function connect_and_detect( $host, $telnet_user, $telnet_pass, $su_pass = '', $log_id = '' ) {
 		$telnet = new Configrator_Telnet_Client( $host );
+		$telnet->set_logger( $log_id );
 		try {
 			$telnet->connect();
 		} catch ( RuntimeException $e ) {
@@ -101,7 +102,7 @@ class Configrator_Driver_Factory {
 			'raw'     => $device_info . "\n" . $version,
 		);
 
-		$driver = self::make_for_model( $model );
+		$driver = self::make_for_model( $model, $host, array( 'log_id' => $log_id ) );
 		return array(
 			'driver' => $driver,
 			'info'   => $info,
@@ -113,11 +114,13 @@ class Configrator_Driver_Factory {
 	 * به درایور HG8120C (پایه خانواده) سپرده می‌شوند؛ درایورهای آینده اینجا ثبت می‌شوند.
 	 *
 	 * @param string $model مدل.
+	 * @param string $host  IP مودم.
+	 * @param array  $ctx   زمینه (log_id و...).
 	 * @return Configrator_Driver_Interface
 	 */
-	public static function make_for_model( $model ) {
+	public static function make_for_model( $model, $host = '', $ctx = array() ) {
 		$model = strtoupper( (string) $model );
 		// فاز بعدی: HG8245H، HG8247U، ZTE، TP-Link و... .
-		return new Configrator_Driver_HG8120C();
+		return new Configrator_Driver_HG8120C( $host, $ctx );
 	}
 }

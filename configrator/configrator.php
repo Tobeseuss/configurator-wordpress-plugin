@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CONFIGRATOR_VERSION', '0.2.0' );
+define( 'CONFIGRATOR_VERSION', '0.3.0' );
 define( 'CONFIGRATOR_FILE', __FILE__ );
 define( 'CONFIGRATOR_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CONFIGRATOR_URL', plugin_dir_url( __FILE__ ) );
@@ -23,6 +23,7 @@ define( 'CONFIGRATOR_URL', plugin_dir_url( __FILE__ ) );
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-settings.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-logger.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-db.php';
+require_once CONFIGRATOR_DIR . 'includes/class-cfg-backup.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-discovery.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-telnet.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-tftp.php';
@@ -67,6 +68,7 @@ final class Configrator_Plugin {
 	public function bootstrap_db() {
 		Configrator_DB::ensure();
 		Configrator_Discovery::seed_default_models();
+		Configrator_Backup::prune( (int) Configrator_Settings::get( 'backup_retention_hours' ) );
 		if ( ! get_transient( 'configrator_prune_done' ) ) {
 			Configrator_Logger::prune( 30 );
 			set_transient( 'configrator_prune_done', 1, DAY_IN_SECONDS );

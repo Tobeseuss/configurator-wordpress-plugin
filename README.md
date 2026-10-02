@@ -23,13 +23,14 @@ configrator/                    ← پلاگین وردپرس (نصب مستقی
 │   ├── class-cfg-settings.php  ← تنظیمات سراسری (wp_options)
 │   ├── class-cfg-db.php        ← جداول مدل‌ها و پروفایل‌ها + تبدیل پروفایل→رِسیپی
 │   ├── class-cfg-logger.php    ← لاگ پیشرفته هر عملیات (TX/RX تلنت + خطاها)
+│   ├── class-cfg-backup.php    ← باندل بکاپ zip (۷۲h قابل تنظیم) + آرشیو فریمور + prune
 │   ├── class-cfg-discovery.php ← شناسایی خودکار مدل + ساخت اسکیما و مستندات فارسی
 │   ├── class-cfg-telnet.php    ← کلاینت تلنت هوآوی (IAC، لاگین، su/shell، stty -echo)
 │   ├── class-cfg-tftp.php      ← سرور TFTP درون‌درخواستی (WRQ/RRQ)
 │   ├── class-cfg-xmlmod.php    ← موتور ویرایش درخت کانفیگ (TR-069/WAN/WiFi)
 │   ├── class-cfg-driver.php    ← رابط درایور + کارخانه انتخاب درایور بر اساس مدل
-│   ├── class-cfg-driver-hg8120c.php ← درایور HG8120C (خانواده WAP Dopra)
-│   └── class-cfg-ajax.php      ← همه مسیرهای REST (detect/ping/prepare/flash/verify/discover/models/profiles/logs/toolmeta)
+│   ├── class-cfg-driver-hg8120c.php ← درایور HG8120C (خانواده WAP Dopra) + بکاپ فریمور + بازگردانی
+│   └── class-cfg-ajax.php      ← همه مسیرهای REST (detect/ping/prepare/flash/verify/discover/models/profiles/backups/logs/toolmeta)
 ├── admin/                      ← پنل: مدل‌های مودم، پروفایل‌ها، لاگ‌ها، تنظیمات
 ├── public/                     ← شورت‌کد [configrator_tool]
 └── assets/                     ← CSS (RTL) + JS ابزار و پنل

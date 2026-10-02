@@ -1,0 +1,4 @@
+display timeout
+set timeout 300
+display timeout
+logout

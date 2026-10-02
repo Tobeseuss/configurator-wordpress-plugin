@@ -527,9 +527,139 @@
 		load();
 	}
 
+	/* ================= صفحه بکاپ‌ها و بازیابی ================= */
+
+	function initBackupsPage() {
+		if (!$('#cfg-backups-page')) return;
+		var page = $('#cfg-backups-page');
+		var dlNonce = page.dataset.dlnonce || '';
+		var adminPost = (window.ConfigratorAdminUrls && window.ConfigratorAdminUrls.admin) || '/wp-admin/admin-post.php';
+
+		function dlUrl(action, params) {
+			var u = new URL(adminPost, location.href);
+			u.searchParams.set('action', action);
+			Object.keys(params || {}).forEach(function (k) { u.searchParams.set(k, params[k]); });
+			u.searchParams.set('_wpnonce', dlNonce);
+			return u.toString();
+		}
+
+		async function load() {
+			var listBox = $('#cfg-bk-list');
+			var fwBox = $('#cfg-fw-list');
+			listBox.innerHTML = '<p>در حال بارگذاری…</p>';
+			try {
+				var res = await api('/backups');
+				// باندل‌ها.
+				listBox.innerHTML = '';
+				if (!res.bundles.length) {
+					listBox.appendChild(el('p', 'cfg-hint', 'هنوز باندلی ساخته نشده است. با اولین عملیات پیکربندی، باندل بکاپ ساخته می‌شود.'));
+				} else {
+					var t = el('table', 'widefat striped');
+					t.innerHTML = '<thead><tr><th>شناسه</th><th>میزبان</th><th>مدل</th><th>عملیات</th><th>تاریخ</th><th>حجم</th><th>عملیات</th></tr></thead>';
+					var tb = el('tbody');
+					res.bundles.forEach(function (b) {
+						var m = b.meta || {};
+						var tr = el('tr');
+						[b.id, m.host || '—', m.model || '—', m.op || '—', m.created || '—', Math.round(b.size / 1024) + 'KB'].forEach(function (v) {
+							tr.appendChild(el('td', null, String(v)));
+						});
+						var td = el('td');
+						var dl = el('a', 'cfg-btn', 'دانلود');
+						dl.href = dlUrl('configrator_download_bundle', { id: b.id });
+						td.appendChild(dl);
+						var rs = el('button', 'cfg-btn cfg-primary', 'بازگردانی');
+						rs.type = 'button';
+						rs.style.marginRight = '6px';
+						rs.addEventListener('click', function () { doRestore(b, rs); });
+						td.appendChild(rs);
+						var del = el('button', 'cfg-btn cfg-danger', 'حذف');
+						del.type = 'button';
+						del.style.marginRight = '6px';
+						del.addEventListener('click', async function () {
+							if (!confirm('حذف باندل ' + b.id + '؟')) return;
+							await api('/backups/delete', { id: b.id }, 'POST');
+							load();
+						});
+						td.appendChild(del);
+						tr.appendChild(td);
+						tb.appendChild(tr);
+					});
+					t.appendChild(tb);
+					listBox.appendChild(t);
+				}
+				// فریمورها.
+				fwBox.innerHTML = '';
+				if (!res.firmware.length) {
+					fwBox.appendChild(el('p', 'cfg-hint', 'آرشیو فریموری ثبت نشده است (با اولین عملیات با بکاپ فریمور فعال ساخته می‌شود).'));
+				} else {
+					var ft = el('table', 'widefat striped');
+					ft.innerHTML = '<thead><tr><th>شناسه (مدل-نسخه)</th><th>حجم</th><th>تاریخ</th><th>عملیات</th></tr></thead>';
+					var ftb = el('tbody');
+					res.firmware.forEach(function (f) {
+						var tr = el('tr');
+						[f.fwid, Math.round(f.size / 1024 / 1024 * 10) / 10 + 'MB', new Date(f.mtime * 1000).toLocaleString()].forEach(function (v) {
+							tr.appendChild(el('td', null, String(v)));
+						});
+						var td = el('td');
+						var dl = el('a', 'cfg-btn', 'دانلود');
+						dl.href = dlUrl('configrator_download_firmware', { fwid: f.fwid });
+						td.appendChild(dl);
+						tr.appendChild(td);
+						ftb.appendChild(tr);
+					});
+					ft.appendChild(ftb);
+					fwBox.appendChild(ft);
+				}
+			} catch (e) {
+				listBox.innerHTML = '';
+				listBox.appendChild(el('p', 'cfg-err', 'خطا: ' + e.message));
+			}
+		}
+
+		async function doRestore(bundle, btn) {
+			var host = ($('#cfg-restore-host') || {}).value || '';
+			if (!host) { alert('آدرس مودم مقصد را وارد کنید.'); return; }
+			if (!confirm('بازگردانی باندل ' + bundle.id + ' روی مودم ' + host + '؟\nمودم ریبوت می‌شود. وضعیت فعلی قبل از بازگردانی بکاپ گرفته می‌شود.')) return;
+			btn.disabled = true;
+			var prog = el('div', 'cfg-progress'); prog.innerHTML = '<div class="cfg-progress-bar"></div>';
+			var log = el('div', 'cfg-log');
+			btn.parentNode.parentNode.appendChild(prog);
+			btn.parentNode.parentNode.appendChild(log);
+			var pct = 10;
+			var timer = setInterval(function () { pct = Math.min(88, pct + 3); prog.firstChild.style.width = pct + '%'; }, 1500);
+			try {
+				var res = await api('/backups/restore', { id: bundle.id, host: host }, 'POST');
+				(res.steps || []).forEach(function (s) { log.appendChild(el('div', null, s)); });
+				prog.firstChild.style.width = '60%';
+				log.appendChild(el('div', null, 'در انتظار بالا آمدن مودم...'));
+				var back = false;
+				for (var i = 0; i < 40; i++) {
+					await new Promise(function (r) { setTimeout(r, 8000); });
+					try {
+						var d = await api('/detect', { host: host });
+						if (d.ok) { back = true; break; }
+					} catch (e2) { /* هنوز پایین است */ }
+				}
+				clearInterval(timer);
+				prog.firstChild.style.width = '100%';
+				log.appendChild(el('div', null, back ? 'مودم بالا آمد — بازگردانی کامل شد.' : 'مودم در مهلت مقرر بالا نیامد — لاگ عملیات را بررسی کنید.'));
+			} catch (e) {
+				clearInterval(timer);
+				log.appendChild(el('div', null, 'خطا: ' + e.message));
+				prog.firstChild.style.width = '30%';
+			} finally {
+				btn.disabled = false;
+			}
+		}
+
+		$('#cfg-bk-refresh').addEventListener('click', load);
+		load();
+	}
+
 	document.addEventListener('DOMContentLoaded', function () {
 		initModelsPage();
 		initProfilesPage();
 		initLogsPage();
+		initBackupsPage();
 	});
 })();
