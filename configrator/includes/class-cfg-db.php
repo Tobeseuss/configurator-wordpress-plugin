@@ -14,8 +14,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class Configrator_DB {
 
-	const MODELS_TABLE   = 'configrator_models';
-	const PROFILES_TABLE = 'configrator_profiles';
+	const MODELS_TABLE        = 'configrator_models';
+	const PROFILES_TABLE      = 'configrator_profiles';
+	const API_KEYS_TABLE      = 'configrator_api_keys';
+	const USER_PROFILES_TABLE = 'configrator_user_profiles';
 
 	/**
 	 * ساخت جداول در صورت نبود (dbDelta).
@@ -26,6 +28,8 @@ class Configrator_DB {
 		$charset = $wpdb->get_charset_collate();
 		$models  = $wpdb->prefix . self::MODELS_TABLE;
 		$prof    = $wpdb->prefix . self::PROFILES_TABLE;
+		$keys    = $wpdb->prefix . self::API_KEYS_TABLE;
+		$uprof   = $wpdb->prefix . self::USER_PROFILES_TABLE;
 
 		$sql1 = "CREATE TABLE {$models} (
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -58,8 +62,38 @@ class Configrator_DB {
 			PRIMARY KEY  (id)
 		) {$charset};";
 
+		$sql3 = "CREATE TABLE {$keys} (
+			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			user_id BIGINT UNSIGNED NOT NULL,
+			key_hash VARCHAR(64) NOT NULL,
+			key_prefix VARCHAR(20) NOT NULL DEFAULT '',
+			note VARCHAR(191) NOT NULL DEFAULT '',
+			status VARCHAR(20) NOT NULL DEFAULT 'active',
+			created_at DATETIME NULL,
+			last_used_at DATETIME NULL,
+			last_ip VARCHAR(45) NOT NULL DEFAULT '',
+			UNIQUE KEY key_hash (key_hash),
+			KEY user_id (user_id),
+			PRIMARY KEY  (id)
+		) {$charset};";
+
+		$sql4 = "CREATE TABLE {$uprof} (
+			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			user_id BIGINT UNSIGNED NOT NULL,
+			model_id BIGINT UNSIGNED NOT NULL,
+			name VARCHAR(191) NOT NULL DEFAULT '',
+			is_default TINYINT NOT NULL DEFAULT 0,
+			data_json LONGTEXT NULL,
+			created_at DATETIME NULL,
+			updated_at DATETIME NULL,
+			KEY user_model (user_id, model_id),
+			PRIMARY KEY  (id)
+		) {$charset};";
+
 		dbDelta( $sql1 );
 		dbDelta( $sql2 );
+		dbDelta( $sql3 );
+		dbDelta( $sql4 );
 	}
 
 	/**
@@ -67,9 +101,17 @@ class Configrator_DB {
 	 */
 	public static function ensure() {
 		global $wpdb;
-		$models = $wpdb->prefix . self::MODELS_TABLE;
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $models ) ) !== $models ) {
-			self::install();
+		$need = array(
+			$wpdb->prefix . self::MODELS_TABLE,
+			$wpdb->prefix . self::PROFILES_TABLE,
+			$wpdb->prefix . self::API_KEYS_TABLE,
+			$wpdb->prefix . self::USER_PROFILES_TABLE,
+		);
+		foreach ( $need as $t ) {
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) ) !== $t ) {
+				self::install();
+				return;
+			}
 		}
 	}
 
@@ -199,6 +241,123 @@ class Configrator_DB {
 	public static function delete_profile( $id ) {
 		global $wpdb;
 		$wpdb->delete( self::profiles_table(), array( 'id' => (int) $id ) );
+	}
+
+	/* ---------------- کلیدهای API ---------------- */
+
+	private static function keys_table() {
+		global $wpdb;
+		return $wpdb->prefix . self::API_KEYS_TABLE;
+	}
+
+	/**
+	 * ساخت کلید جدید برای کاربر. کلید کامل فقط یک‌بار برگردانده می‌شود.
+	 *
+	 * @param int    $user_id شناسه کاربر.
+	 * @param string $note    توضیح دلخواه.
+	 * @return array ['id'=>, 'key'=>(فقط همین بار), 'prefix'=>]
+	 */
+	public static function create_api_key( $user_id, $note = '' ) {
+		global $wpdb;
+		$t     = self::keys_table();
+		$raw   = 'cfgk_' . bin2hex( random_bytes( 20 ) );
+		$now   = current_time( 'mysql' );
+		$wpdb->insert( $t, array(
+			'user_id'    => (int) $user_id,
+			'key_hash'   => hash( 'sha256', $raw ),
+			'key_prefix' => substr( $raw, 0, 12 ) . '…',
+			'note'       => sanitize_text_field( $note ),
+			'status'     => 'active',
+			'created_at' => $now,
+		) );
+		return array( 'id' => (int) $wpdb->insert_id, 'key' => $raw, 'prefix' => substr( $raw, 0, 12 ) . '…' );
+	}
+
+	public static function list_api_keys() {
+		global $wpdb;
+		$t = self::keys_table();
+		return $wpdb->get_results( "SELECT k.id, k.user_id, u.user_login, k.key_prefix, k.note, k.status, k.created_at, k.last_used_at, k.last_ip
+			FROM {$t} k LEFT JOIN {$wpdb->users} u ON u.ID = k.user_id ORDER BY k.id DESC", ARRAY_A );
+	}
+
+	public static function revoke_api_key( $id ) {
+		global $wpdb;
+		$wpdb->update( self::keys_table(), array( 'status' => 'revoked' ), array( 'id' => (int) $id ) );
+	}
+
+	public static function delete_api_key( $id ) {
+		global $wpdb;
+		$wpdb->delete( self::keys_table(), array( 'id' => (int) $id ) );
+	}
+
+	/**
+	 * احراز هویت کلید: برگرداندن ردیف کلید فعال یا null.
+	 *
+	 * @param string $raw_key کلید خام.
+	 * @return array|null
+	 */
+	public static function find_api_key( $raw_key ) {
+		global $wpdb;
+		if ( '' === trim( (string) $raw_key ) ) {
+			return null;
+		}
+		$t   = self::keys_table();
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE key_hash = %s AND status = 'active' LIMIT 1", hash( 'sha256', trim( $raw_key ) ) ), ARRAY_A );
+		if ( $row ) {
+			$wpdb->update( $t, array( 'last_used_at' => current_time( 'mysql' ), 'last_ip' => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( $_SERVER['REMOTE_ADDR'] ) : '' ), array( 'id' => (int) $row['id'] ) );
+		}
+		return $row;
+	}
+
+	/* ---------------- پروفایل‌های اختصاصی کاربر ---------------- */
+
+	private static function user_profiles_table() {
+		global $wpdb;
+		return $wpdb->prefix . self::USER_PROFILES_TABLE;
+	}
+
+	public static function save_user_profile( $data ) {
+		global $wpdb;
+		$t   = self::user_profiles_table();
+		$now = current_time( 'mysql' );
+		$row = array(
+			'user_id'    => (int) ( $data['user_id'] ?? 0 ),
+			'model_id'   => (int) ( $data['model_id'] ?? 0 ),
+			'name'       => sanitize_text_field( $data['name'] ?? 'بدون نام' ),
+			'is_default' => empty( $data['is_default'] ) ? 0 : 1,
+			'data_json'  => wp_json_encode( $data['data'] ?? new stdClass(), JSON_UNESCAPED_UNICODE ),
+			'updated_at' => $now,
+		);
+		if ( ! empty( $row['is_default'] ) ) {
+			$wpdb->query( $wpdb->prepare( "UPDATE {$t} SET is_default = 0 WHERE user_id = %d AND model_id = %d", $row['user_id'], $row['model_id'] ) );
+		}
+		if ( ! empty( $data['id'] ) ) {
+			$wpdb->update( $t, $row, array( 'id' => (int) $data['id'] ) );
+			return (int) $data['id'];
+		}
+		$row['created_at'] = $now;
+		$wpdb->insert( $t, $row );
+		return (int) $wpdb->insert_id;
+	}
+
+	public static function get_user_profiles( $user_id, $model_id = 0 ) {
+		global $wpdb;
+		$t = self::user_profiles_table();
+		if ( $model_id > 0 ) {
+			return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE user_id = %d AND model_id = %d ORDER BY is_default DESC, name ASC", (int) $user_id, (int) $model_id ), ARRAY_A );
+		}
+		return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} WHERE user_id = %d ORDER BY model_id, is_default DESC, name ASC", (int) $user_id ), ARRAY_A );
+	}
+
+	public static function get_user_profile( $id ) {
+		global $wpdb;
+		$t = self::user_profiles_table();
+		return $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE id = %d", (int) $id ), ARRAY_A );
+	}
+
+	public static function delete_user_profile( $id ) {
+		global $wpdb;
+		$wpdb->delete( self::user_profiles_table(), array( 'id' => (int) $id ) );
 	}
 
 	/**

@@ -107,6 +107,26 @@ class Configrator_Ajax {
 				'host' => array( 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ),
 			),
 		) ) );
+
+		// کلیدهای API (مدیر).
+		register_rest_route( 'configrator/v1', '/api-keys', array_merge( $admin, array(
+			'methods'  => array( 'GET', 'POST' ),
+			'callback' => array( __CLASS__, 'route_api_keys' ),
+		) ) );
+		register_rest_route( 'configrator/v1', '/api-keys/(?P<id>\d+)', array_merge( $admin, array(
+			'methods'  => 'DELETE',
+			'callback' => array( __CLASS__, 'route_api_key_delete' ),
+		) ) );
+
+		// پروفایل‌های اختصاصی کاربر (مدیر).
+		register_rest_route( 'configrator/v1', '/user-profiles', array_merge( $admin, array(
+			'methods'  => array( 'GET', 'POST' ),
+			'callback' => array( __CLASS__, 'route_user_profiles' ),
+		) ) );
+		register_rest_route( 'configrator/v1', '/user-profiles/(?P<id>\d+)', array_merge( $admin, array(
+			'methods'  => array( 'GET', 'DELETE' ),
+			'callback' => array( __CLASS__, 'route_user_profile_single' ),
+		) ) );
 	}
 
 	/* ---------------- مجوزها ---------------- */
@@ -147,11 +167,21 @@ class Configrator_Ajax {
 		if ( $profile_id > 0 ) {
 			$profile = Configrator_DB::get_profile( $profile_id );
 			$model   = $profile ? Configrator_DB::get_model( $profile['model_id'] ) : null;
+			$name    = $profile ? $profile['name'] : '';
+			if ( ! $profile ) {
+				// ممکن است پروفایل اختصاصی کاربر باشد.
+				$up = Configrator_DB::get_user_profile( $profile_id );
+				if ( $up ) {
+					$profile = array( 'model_id' => $up['model_id'], 'data_json' => $up['data_json'] );
+					$model   = Configrator_DB::get_model( (int) $up['model_id'] );
+					$name    = $up['name'];
+				}
+			}
 			if ( $profile && $model ) {
-				$recipe = Configrator_DB::recipe_from_profile( $model, $profile );
+				$recipe = Configrator_DB::recipe_from_profile( $model, array( 'data_json' => $profile['data_json'] ) );
 				if ( ! empty( $recipe ) ) {
 					$recipe['profile_id']   = (int) $profile_id;
-					$recipe['profile_name'] = $profile['name'];
+					$recipe['profile_name'] = $name;
 					return $recipe;
 				}
 			}
@@ -210,14 +240,18 @@ class Configrator_Ajax {
 			Configrator_Logger::finish( $log_id, 'OK' );
 			Configrator_Plugin::log( "detect {$host}: model={$info['model']} sw={$info['sw']}" );
 
-			// تطبیق با مدل‌های ثبت‌شده + پروفایل‌های موجود.
+			// تطبیق با مدل‌های ثبت‌شده + پروفایل‌های موجود (عمومی + اختصاصی همین کاربر).
 			$model    = Configrator_DB::get_model_by_base( $info['model'] );
 			$profiles = array();
+			$user_profiles = array();
 			$model_id = 0;
 			if ( $model ) {
 				$model_id = (int) $model['id'];
 				foreach ( Configrator_DB::get_profiles( $model_id ) as $p ) {
-					$profiles[] = array( 'id' => (int) $p['id'], 'name' => $p['name'], 'is_default' => (int) $p['is_default'] );
+					$profiles[] = array( 'id' => (int) $p['id'], 'name' => $p['name'], 'is_default' => (int) $p['is_default'], 'scope' => 'global' );
+				}
+				foreach ( Configrator_DB::get_user_profiles( get_current_user_id(), $model_id ) as $p ) {
+					$user_profiles[] = array( 'id' => (int) $p['id'], 'name' => $p['name'], 'is_default' => (int) $p['is_default'], 'scope' => 'user' );
 				}
 			}
 			return rest_ensure_response( array(
@@ -226,6 +260,7 @@ class Configrator_Ajax {
 				'info'      => $info,
 				'model_id'  => $model_id,
 				'profiles'  => $profiles,
+				'user_profiles' => $user_profiles,
 				'log_id'    => $log_id,
 			) );
 		} catch ( RuntimeException $e ) {
@@ -466,6 +501,62 @@ class Configrator_Ajax {
 		$logs    = Configrator_Logger::list_logs();
 		$content = '' !== $id ? Configrator_Logger::read( $id ) : null;
 		return rest_ensure_response( array( 'ok' => true, 'logs' => $logs, 'content' => $content, 'selected' => $id ) );
+	}
+
+	/* ---------------- کلیدهای API و پروفایل کاربران ---------------- */
+
+	public static function route_api_keys( WP_REST_Request $req ) {
+		if ( 'POST' === $req->get_method() ) {
+			$data = $req->get_json_params();
+			if ( ! is_array( $data ) || empty( $data['user_id'] ) ) {
+				return new WP_Error( 'configrator_keys', 'user_id الزامی است', array( 'status' => 200 ) );
+			}
+			$created = Configrator_DB::create_api_key( (int) $data['user_id'], (string) ( $data['note'] ?? '' ) );
+			Configrator_Plugin::log( "api key created: id={$created['id']} user={$data['user_id']}" );
+			return rest_ensure_response( array( 'ok' => true, 'created' => $created ) );
+		}
+		return rest_ensure_response( array( 'ok' => true, 'keys' => Configrator_DB::list_api_keys() ) );
+	}
+
+	public static function route_api_key_delete( WP_REST_Request $req ) {
+		$id = (int) $req->get_param( 'id' );
+		if ( $req->get_param( 'revoke' ) ) {
+			Configrator_DB::revoke_api_key( $id );
+			Configrator_Plugin::log( "api key revoked: id={$id}" );
+		} else {
+			Configrator_DB::delete_api_key( $id );
+			Configrator_Plugin::log( "api key deleted: id={$id}" );
+		}
+		return rest_ensure_response( array( 'ok' => true ) );
+	}
+
+	public static function route_user_profiles( WP_REST_Request $req ) {
+		if ( 'POST' === $req->get_method() ) {
+			$data = $req->get_json_params();
+			if ( ! is_array( $data ) || empty( $data['user_id'] ) || empty( $data['model_id'] ) || empty( $data['name'] ) ) {
+				return new WP_Error( 'configrator_uprof', 'user_id، model_id و نام الزامی است', array( 'status' => 200 ) );
+			}
+			$id = Configrator_DB::save_user_profile( $data );
+			Configrator_Plugin::log( "user profile saved: id={$id} user={$data['user_id']} model={$data['model_id']}" );
+			return rest_ensure_response( array( 'ok' => true, 'id' => $id ) );
+		}
+		$user_id = (int) $req->get_param( 'user_id' );
+		if ( $user_id <= 0 ) {
+			return new WP_Error( 'configrator_uprof', 'user_id الزامی است', array( 'status' => 200 ) );
+		}
+		return rest_ensure_response( array( 'ok' => true, 'profiles' => Configrator_DB::get_user_profiles( $user_id ) ) );
+	}
+
+	public static function route_user_profile_single( WP_REST_Request $req ) {
+		$id = (int) $req->get_param( 'id' );
+		if ( 'DELETE' === $req->get_method() ) {
+			Configrator_DB::delete_user_profile( $id );
+			Configrator_Plugin::log( "user profile deleted: id={$id}" );
+			return rest_ensure_response( array( 'ok' => true ) );
+		}
+		$p = Configrator_DB::get_user_profile( $id );
+		return $p ? rest_ensure_response( array( 'ok' => true, 'profile' => $p ) )
+			: new WP_Error( 'configrator_uprof', 'یافت نشد', array( 'status' => 200 ) );
 	}
 
 	/* ---------------- بکاپ‌ها و بازیابی ---------------- */

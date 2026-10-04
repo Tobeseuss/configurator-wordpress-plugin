@@ -24,11 +24,12 @@ class Configrator_Admin {
 
 	public static function add_menu() {
 		add_menu_page( 'Configrator', 'Configrator', 'manage_options', 'configrator', array( __CLASS__, 'render_models' ), 'dashicons-networking', 58 );
-		add_submenu_page( 'configrator', 'مدل‌های مودم', 'مدل‌های مودم', 'manage_options', 'configrator', array( __CLASS__, 'render_models' ) );
-		add_submenu_page( 'configrator', 'پروفایل‌های تنظیمات', 'پروفایل‌های تنظیمات', 'manage_options', 'configrator-profiles', array( __CLASS__, 'render_profiles' ) );
-		add_submenu_page( 'configrator', 'بکاپ‌ها و بازیابی', 'بکاپ‌ها و بازیابی', 'manage_options', 'configrator-backups', array( __CLASS__, 'render_backups' ) );
-		add_submenu_page( 'configrator', 'لاگ‌های عملیات', 'لاگ‌های عملیات', 'manage_options', 'configrator-logs', array( __CLASS__, 'render_logs' ) );
-		add_submenu_page( 'configrator', 'تنظیمات Configrator', 'تنظیمات', 'manage_options', 'configrator-settings', array( __CLASS__, 'render_settings' ) );
+		add_submenu_page( 'configrator', Configrator_I18n::t( 'models_title' ), Configrator_I18n::t( 'models_title' ), 'manage_options', 'configrator', array( __CLASS__, 'render_models' ) );
+		add_submenu_page( 'configrator', Configrator_I18n::t( 'profiles_title' ), Configrator_I18n::t( 'profiles_title' ), 'manage_options', 'configrator-profiles', array( __CLASS__, 'render_profiles' ) );
+		add_submenu_page( 'configrator', Configrator_I18n::t( 'backups_title' ), Configrator_I18n::t( 'backups_title' ), 'manage_options', 'configrator-backups', array( __CLASS__, 'render_backups' ) );
+		add_submenu_page( 'configrator', Configrator_I18n::t( 'users_title' ), Configrator_I18n::t( 'users_title' ), 'manage_options', 'configrator-users', array( __CLASS__, 'render_users' ) );
+		add_submenu_page( 'configrator', Configrator_I18n::t( 'logs_title' ), Configrator_I18n::t( 'logs_title' ), 'manage_options', 'configrator-logs', array( __CLASS__, 'render_logs' ) );
+		add_submenu_page( 'configrator', Configrator_I18n::t( 'menu_settings' ), Configrator_I18n::t( 'menu_settings' ), 'manage_options', 'configrator-settings', array( __CLASS__, 'render_settings' ) );
 	}
 
 	/* ---------------- دانلود/آپلود بکاپ (admin-post) ---------------- */
@@ -112,6 +113,9 @@ class Configrator_Admin {
 			'rest'  => esc_url_raw( rest_url( 'configrator/v1' ) ),
 			'nonce' => wp_create_nonce( 'wp_rest' ),
 			'page'  => isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : 'configrator',
+			'i18n'  => Configrator_I18n::js_dict(),
+			'dir'   => Configrator_I18n::dir(),
+			'lang'  => Configrator_I18n::lang(),
 		) );
 		wp_localize_script( 'configrator-admin', 'ConfigratorAdminUrls', array(
 			'admin' => esc_url_raw( admin_url( 'admin-post.php' ) ),
@@ -127,15 +131,15 @@ class Configrator_Admin {
 		}
 		?>
 		<div class="wrap cfg-admin" dir="rtl" id="cfg-models-page">
-			<h1>مدل‌های مودم</h1>
+			<h1><?php Configrator_I18n::e( 'models_title' ); ?></h1>
 			<p class="cfg-hint">برای هر مدل مودم، ساختار دسترسی، محل فایل تنظیمات و اسکیمای تنظیماتِ قابل اعمال اینجا ثبت می‌شود. مدل‌ها را می‌توانید با اتصال همان مودم به این سیستم و کلیک «شناسایی خودکار» بسازید.</p>
 
 			<div class="cfg-card">
-				<h2 style="margin-top:0">شناسایی خودکار مدل متصل</h2>
+				<h2 style="margin-top:0"><?php Configrator_I18n::e( 'auto_discover' ); ?></h2>
 				<div class="cfg-row">
 					<label>آدرس مودم متصل به این سیستم:</label>
 					<input type="text" id="cfg-disc-host" class="cfg-input" value="<?php echo esc_attr( Configrator_Settings::get( 'default_modem_ip' ) ); ?>">
-					<button type="button" class="cfg-btn cfg-primary" id="cfg-disc-run">شناسایی خودکار مودم</button>
+					<button type="button" class="cfg-btn cfg-primary" id="cfg-disc-run"><?php Configrator_I18n::e( 'auto_discover' ); ?></button>
 				</div>
 				<div id="cfg-disc-progress" class="cfg-progress cfg-hidden"><div class="cfg-progress-bar"></div></div>
 				<div id="cfg-disc-log" class="cfg-log cfg-hidden"></div>
@@ -158,14 +162,14 @@ class Configrator_Admin {
 		}
 		?>
 		<div class="wrap cfg-admin" dir="rtl" id="cfg-profiles-page">
-			<h1>پروفایل‌های تنظیمات</h1>
+			<h1><?php Configrator_I18n::e( 'profiles_title' ); ?></h1>
 			<p class="cfg-hint">برای هر مدل مودم می‌توانید چند پروفایل تعریف کنید (مثلاً «تنظیمات پیش‌فرض»، «مرکز ۱»، «مرکز ۲»). مقادیر پیش‌فرض هر فیلد از خود مودم آمده و در صفحه ابزار، تکنسین پروفایل موردنظر را انتخاب می‌کند.</p>
 
 			<div class="cfg-card">
 				<div class="cfg-row">
 					<label>مدل مودم:</label>
 					<select id="cfg-prof-model" class="cfg-input"></select>
-					<button type="button" class="cfg-btn" id="cfg-prof-new">پروفایل جدید</button>
+					<button type="button" class="cfg-btn" id="cfg-prof-new"><?php Configrator_I18n::e( 'add_user_profile' ); ?></button>
 				</div>
 				<div class="cfg-row">
 					<label>آدرس مودم متصل به این سیستم (برای شناسایی خودکار):</label>
@@ -195,7 +199,7 @@ class Configrator_Admin {
 		}
 		?>
 		<div class="wrap cfg-admin" dir="rtl" id="cfg-backups-page" data-dlnonce="<?php echo esc_attr( $dl_nonce ); ?>">
-			<h1>بکاپ‌ها و بازیابی</h1>
+			<h1><?php Configrator_I18n::e( 'backups_title' ); ?></h1>
 			<?php echo $notice; // phpcs:ignore ?>
 			<p class="cfg-hint">بعد از هر عملیات، یک باندل zip (کانفیگ XML، فایل بارگذاری‌شده، hw_boardinfo، مشخصات دستگاه و جدول پارتیشن‌ها) ساخته می‌شود. باندل‌ها <?php echo esc_html( Configrator_Settings::get( 'backup_retention_hours' ) ); ?> ساعت نگهداری می‌شوند (قابل تغییر در تنظیمات). آرشیو فریمور به‌ازای هر نسخه، جداگانه و بدون انقضا ذخیره می‌شود.</p>
 
@@ -220,13 +224,53 @@ class Configrator_Admin {
 
 			<h2>باندل‌های بکاپ</h2>
 			<div class="cfg-row">
-				<a class="cfg-btn" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=configrator_download_all' ), 'cfg_backup_dl' ) ); ?>">دانلود همه (zip)</a>
-				<button type="button" class="cfg-btn" id="cfg-bk-refresh">به‌روزرسانی فهرست</button>
+				<a class="cfg-btn" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=configrator_download_all' ), 'cfg_backup_dl' ) ); ?>"><?php Configrator_I18n::e( 'download' ); ?> (zip)</a>
+				<button type="button" class="cfg-btn" id="cfg-bk-refresh"><?php Configrator_I18n::e( 'refresh' ); ?></button>
 			</div>
 			<div id="cfg-bk-list"><p>در حال بارگذاری…</p></div>
 
 			<h2>آرشیو فریمور</h2>
 			<div id="cfg-fw-list"><p>در حال بارگذاری…</p></div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * صفحه کاربران و کلیدهای API + پروفایل اختصاصی هر کاربر.
+	 */
+	public static function render_users() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		?>
+		<div class="wrap cfg-admin" dir="<?php echo esc_attr( Configrator_I18n::dir() ); ?>" id="cfg-users-page">
+			<h1><?php Configrator_I18n::e( 'users_title' ); ?></h1>
+			<p class="cfg-hint"><?php Configrator_I18n::e( 'users_hint' ); ?></p>
+
+			<div class="cfg-card">
+				<h2 style="margin-top:0"><?php Configrator_I18n::e( 'create_key' ); ?></h2>
+				<div class="cfg-row">
+					<select id="cfg-key-user" class="cfg-input" style="min-width:220px"></select>
+					<input type="text" id="cfg-key-note" class="cfg-input" placeholder="<?php Configrator_I18n::e( 'key_note' ); ?>">
+					<button type="button" class="cfg-btn cfg-primary" id="cfg-key-create"><?php Configrator_I18n::e( 'create_key' ); ?></button>
+				</div>
+				<div id="cfg-key-new" class="cfg-card cfg-ok cfg-hidden"></div>
+			</div>
+
+			<h2><?php Configrator_I18n::e( 'key_prefix' ); ?>s</h2>
+			<div id="cfg-keys-list"><p><?php Configrator_I18n::e( 'loading' ); ?></p></div>
+
+			<h2 style="margin-top:28px"><?php Configrator_I18n::e( 'assignments_title' ); ?></h2>
+			<p class="cfg-hint"><?php Configrator_I18n::e( 'assignments_hint' ); ?></p>
+			<div class="cfg-card">
+				<div class="cfg-row">
+					<label><?php Configrator_I18n::e( 'select_user' ); ?>:</label>
+					<select id="cfg-up-user" class="cfg-input" style="min-width:220px"></select>
+					<button type="button" class="cfg-btn" id="cfg-up-new"><?php Configrator_I18n::e( 'add_user_profile' ); ?></button>
+				</div>
+			</div>
+			<div id="cfg-up-list"></div>
+			<div id="cfg-up-editor" class="cfg-hidden"></div>
 		</div>
 		<?php
 	}
@@ -240,11 +284,11 @@ class Configrator_Admin {
 		}
 		?>
 		<div class="wrap cfg-admin" dir="rtl" id="cfg-logs-page">
-			<h1>لاگ‌های عملیات</h1>
+			<h1><?php Configrator_I18n::e( 'logs_title' ); ?></h1>
 			<p class="cfg-hint">کل مکالمه تلنت، گام‌ها و خطاهای هر عملیات اینجا ذخیره می‌شود. هنگام بروز مشکل، لاگ عملیات مربوطه را باز کرده و محتوای آن را ارسال کنید. (لاگ‌های قدیمی‌تر از ۳۰ روز خودکار حذف می‌شوند)</p>
 			<div class="cfg-row">
 				<select id="cfg-log-select" class="cfg-input" style="min-width:340px"></select>
-				<button type="button" class="cfg-btn" id="cfg-log-refresh">به‌روزرسانی</button>
+				<button type="button" class="cfg-btn" id="cfg-log-refresh"><?php Configrator_I18n::e( 'refresh' ); ?></button>
 			</div>
 			<pre id="cfg-log-content" class="cfg-log" style="max-height:520px">لاگی انتخاب نشده است.</pre>
 		</div>

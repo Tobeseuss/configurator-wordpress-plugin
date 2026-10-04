@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>کتابچه جامع تلنت — Zoltrix/Huawei HG8120C</title>
+<style>
+body{font-family:Tahoma,Vazirmatn,sans-serif;background:#f5f7fa;color:#1f2937;margin:0;padding:24px;line-height:2;font-size:15px}
+.wrap{max-width:980px;margin:0 auto}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 22px;margin:14px 0}
+h1{color:#1d4ed8;font-size:26px}h2{color:#111827;border-bottom:2px solid #eef1f4;padding-bottom:6px;font-size:20px}h3{font-size:16px}
+code,pre{font-family:Consolas,'Courier New',monospace;direction:ltr;text-align:left;unicode-bidi:embed}
+pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.7}
+code{background:#eef2ff;padding:2px 6px;border-radius:4px}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #e5e7eb;padding:8px}
+th{background:#f3f4f6}
+.warn{background:#fef2f2;border-color:#fecaca}
+.ok{background:#ecfdf5;border-color:#a7f3d0}
+.note{background:#eff6ff;border-color:#bfdbfe}
+.toc a{display:block;padding:3px 0;color:#1d4ed8;text-decoration:none}
+.toc a:hover{text-decoration:underline}
+.badge{display:inline-block;background:#dbeafe;color:#1e40af;border-radius:999px;padding:1px 10px;font-size:12px;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>کتابچه جامع آموزش تلنت مودم Zoltrix / Huawei HG8120C</h1>
+<div class="card ok"><b>این کتابچه برای چه کسی است؟</b> برای کسی که <b>هیچ پیش‌زمینه‌ای ندارد</b> و می‌خواهد بداند مودم فیبر نوری HG8120C از داخل چه شکلی است، چطور با تلنت به آن وصل شود و همه کارهایی که می‌توان انجام داد — از دیدن وضعیت نوری تا بکاپ کامل فریمور و دستکاری تنظیمات. از بالای صفحه شروع کنید و به ترتیب پیش بروید.</div>
+
+<div class="card toc"><h2>فهرست</h2>
+<a href="#s1">۱) تلنت چیست و چرا؟</a>
+<a href="#s2">۲) آماده‌سازی کامپیوتر (فعال‌سازی Telnet در ویندوز)</a>
+<a href="#s3">۳) اولین اتصال: ورود به مودم</a>
+<a href="#s4">۴) سه سطح دسترسی: WAP، سوپرکاربر، شل لینوکس</a>
+<a href="#s5">۵) نقشه سیستم‌عامل مودم (کجا چیست؟)</a>
+<a href="#s6">۶) دستورات «دیدن وضعیت» — کاتالوگ کامل با خروجی واقعی</a>
+<a href="#s7">۷) فایل کانفیگ: قلب مودم (hw_ctree.xml)</a>
+<a href="#s8">۸) خواندن و بردن کانفیگ بیرون (zcat + TFTP)</a>
+<a href="#s9">۹) نوشتن تنظیمات و اعمال آن (ویرایش → gzip → جایگزینی → ریبوت)</a>
+<a href="#s10">۱۰) بکاپ از فریمور (پارتیشن‌های فلش) و هشدار بسیار مهم rootfs</a>
+<a href="#s11">۱۱) تنظیم TR-069 (سرور ACS) دستی</a>
+<a href="#s12">۱۲) WANها: دیدن، ویرایش و ساختن</a>
+<a href="#s13">۱۳) کاربران و رمزها</a>
+<a href="#s14">۱۴) دستورات پیشرفته و مخفی</a>
+<a href="#s15">۱۵) عیب‌یابی: مشکلات رایج و راه‌حل</a>
+<a href="#s16">۱۶) نگاشت به پلاگین Configrator</a>
+</div>
+
+<div class="card" id="s1"><h2>۱) تلنت چیست و چرا؟</h2>
+<p>«تلنت» یک روش اتصال متنی به دستگاه‌های شبکه است — مثل CMD ویندوز، ولی روی مودم. وقتی به تلنت مودم وصل می‌شوید، می‌توانید دستور تایپ کنید و مودم جواب بدهد؛ چیزی که از رابط وب (صفحه ورود با مرورگر) امکانش نیست. بسیاری از تنظیمات پیشرفته، مخفی یا حتی «ساخت» وایفای و WAN فقط از همین راه در دسترس است.</p>
+<p><span class="badge">نکته</span> تلنت روی <b>پورت ۲۳</b> کار می‌کند و فقط از داخل شبکه محلی (همان شبکه‌ای که مودم در آن است) در دسترس است؛ از اینترنت نمی‌شود وصل شد — و این اتفاقاً خوب است.</p></div>
+
+<div class="card" id="s2"><h2>۲) آماده‌سازی کامپیوتر</h2>
+<h3>ویندوز ۱۰/۱۱</h3>
+<p>امکان Telnet به‌صورت پیش‌فرض خاموش است. فعال کردن: منوی Start → تایپ «Turn Windows features on or off» → در پنجره باز شده تیک «Telnet Client» را بزنید → OK. چند ثانیه صبر کنید.</p>
+<h3>اتصال به مودم</h3>
+<p>کابل LAN را از مودم به کامپیوتر بزنید (یا به وایفای مودم وصل شوید). IP پیش‌فرض مودم معمولاً <code>192.168.100.1</code> است. کامپیوتر شما باید در همین رنج باشد (مثلاً <code>192.168.100.56</code>). تست سریع: <code>ping 192.168.100.1</code> — اگر جواب آمد، آماده‌اید.</p></div>
+
+<div class="card" id="s3"><h2>۳) اولین اتصال: ورود به مودم</h2>
+<p>CMD را باز کنید و تایپ کنید:</p>
+<pre>telnet 192.168.100.1</pre>
+<p>چیزی که می‌بینید (بنر واقعی این مودم):</p>
+<pre>Welcome Visiting Huawei Home Gateway
+Copyright by Huawei Technologies Co., Ltd.
+
+Login: root
+Password: admin
+Password is default value, please modify it!
+WAP&gt;</pre>
+<table><tr><th>ورودی</th><th>مقدار</th><th>توضیح</th></tr>
+<tr><td>Login</td><td><code>root</code></td><td>کاربر پیش‌فرض CLI</td></tr>
+<tr><td>Password</td><td><code>admin</code></td><td>رمز پیش‌فرض؛ پیام «please modify it» فقط هشدار است، اجازه ورود می‌دهد</td></tr>
+<tr><td>پرامپت</td><td><code>WAP&gt;</code></td><td>یعنی لاگین موفق و در سطح کاربر هستید</td></tr></table>
+<div class="card warn">اگر «too many connections now, please try later» دیدید، یعنی همه نشست‌های تلنت اشغال است (تلنتد این مودم نشست همزمان محدودی دارد). چند دقیقه صبر کنید و دوباره امتحان کنید. اگر یک برنامه وسط کار بسته شود، اسلاتش تا idle timeout اشغال می‌ماند.</div></div>
+
+<div class="card" id="s4"><h2>۴) سه سطح دسترسی</h2>
+<table><tr><th>سطح</th><th>پرامپت</th><th>چطور برسیم</th><th>چه کارهایی؟</th></tr>
+<tr><td>کاربر</td><td><code>WAP&gt;</code></td><td>همان لحظه لاگین</td><td>دستورات نمایش وضعیت (display ...)</td></tr>
+<tr><td>سوپرکاربر</td><td><code>SU_WAP&gt;</code></td><td>تایپ <code>su</code> (در فریمورهای V3R018 بدون رمز)</td><td>همه دستورات کاربر + ورود به شل</td></tr>
+<tr><td>شل لینوکس</td><td><code>WAP(Dopra Linux) #</code></td><td>تایپ <code>shell</code></td><td>شل کامل BusyBox: فایل‌ها، dd، gzip، tftp، ویرایش کانفیگ و...</td></tr></table>
+<pre>WAP&gt; su
+success!
+SU_WAP&gt; shell
+
+BusyBox v1.18.4 (2017-09-04 21:52:47 CST) built-in shell (ash)
+WAP(Dopra Linux) #
+WAP(Dopra Linux) # stty -echo        ← اکوی تایپ را خاموش می‌کند (خروجی تمیزتر)</pre>
+<p>برای خروج از شل: <code>exit</code> (برمی‌گردد به SU_WAP>). برای خروج کامل: <code>logout</code>.</p></div>
+
+<div class="card" id="s5"><h2>۵) نقشه سیستم‌عامل مودم</h2>
+<p>سیستم‌عامل مودم «Dopra Linux» هوآوی است با ابزارهای BusyBox. پوشه‌های مهم:</p>
+<table><tr><th>مسیر</th><th>چیست؟</th></tr>
+<tr><td><code>/bin</code>، <code>/sbin</code>، <code>/usr/bin</code></td><td>برنامه‌ها و ابزارها (Broadband، cfgtool، tftp، dd، ...)</td></tr>
+<tr><td><code>/etc</code></td><td>فایل‌های سیستمی ثابت (اسکریپت‌های راه‌اندازی، shadow/passwd، ...)</td></tr>
+<tr><td><code>/var</code></td><td>حافظه موقت (RAM!) — بعد از ریبوت خالی می‌شود؛ فایل‌های کاری اینجا بگذارید</td></tr>
+<tr><td><code>/mnt/jffs2</code></td><td><b>فلش پایدار</b> — همین‌جا کانفیگ ذخیره می‌شود</td></tr>
+<tr><td><code>/proc/mtd</code></td><td>جدول پارتیشن‌های فلش (برای بکاپ فریمور)</td></tr>
+<tr><td><code>/html</code></td><td>فایل‌های رابط وب</td></tr></table>
+<h3>محتوای /mnt/jffs2 (مهم‌ترین‌ها)</h3>
+<pre>hw_ctree.xml          ← فایل اصلی کانفیگ (gzip) — قلب همه تنظیمات
+hw_ctree_bak.xml      ← کپی کانفیگی که در بوت بارگذاری شده (همیشه gzip و خوانا!)
+hw_ctree_cfg_bak.gz   ← بکاپی که ابزار Configrator قبل از تغییر می‌گیرد
+hw_boardinfo          ← هویت سخت‌افزاری دستگاه
+hw_bootcfg.xml        ← تنظیمات بوت</pre>
+<div class="card note"><b>چرا دو فایل کانفیگ؟</b> در بوت، مودم <code>hw_ctree.xml</code> را می‌خواند و محتوایش را در <code>hw_ctree_bak.xml</code> کپی می‌کند؛ بعد از چند دقیقه، <code>hw_ctree.xml</code> را به قالب دودویی رمزشده خودش بازنویسی می‌کند. پس برای <b>خواندن</b> همیشه <code>hw_ctree_bak.xml</code> مطمئن است و برای <b>نوشتن</b>، فرمت gzip ساده روی <code>hw_ctree.xml</code> پذیرفته می‌شود.</div></div>
+
+<div class="card" id="s6"><h2>۶) دستورات «دیدن وضعیت» — کاتالوگ با خروجی واقعی</h2>
+<p>این دستورات در سطح <code>WAP&gt;</code> یا <code>SU_WAP&gt;</code> اجرا می‌شوند:</p>
+<pre>WAP&gt; display version
+hardware version          = 1326.A
+main software version     = V3R018C10S100
+standby software version  = V3R017C10S150
+uboot version             = 2010.03
+
+WAP&gt; display deviceInfo
+Manufacturer     = Technologies Co., Ltd
+ModelName        = HG8120C
+Description      = HG8120C GPON Terminal (CLASS B+/PRODUCT ID:...)
+ProductClass     = HG8120C
+
+WAP&gt; display access mode
+access mode is gpon
+
+WAP&gt; display wanmac
+wan mac = 48:43:5A:9E:58:62  (و ۷ MAC بعدی)
+
+WAP&gt; display sn        ← سریال دستگاه
+WAP&gt; display optic     ← توان نوری دریافتی/ارسالی (برای عیب‌یابی فیبر)
+WAP&gt; display swm bootstate   ← وضعیت بانک بوت (RunArea: 1 یعنی بانک A فعال)
+WAP&gt; display wan layer all   ← نمای درونی WANهای فعال (VLAN، وضعیت لایه‌ها)
+WAP&gt; display sysinfo         ← اطلاعات سیستم
+WAP&gt; display timeout         ← مهلت idle نشست CLI</pre>
+<p>دستور <code>?</code> در هر سطح، لیست کامل دستورات همان سطح را نشان می‌دهد (صدها مورد!). چند نمونه کاربردی: <code>display port statistics</code> (آمار ترافیک پورت‌ها)، <code>ping</code> و <code>traceroute</code>، <code>display dhcp client all</code>.</p></div>
+
+<div class="card" id="s7"><h2>۷) فایل کانفیگ: قلب مودم (hw_ctree.xml)</h2>
+<p>تمام تنظیمات مودم در یک فایل XML به نام «درخت کانفیگ» است که ریشه‌اش <code>InternetGatewayDevice</code> دارد (مدل استاندارد TR-069). روی فلش به‌صورت gzip ذخیره شده. باز کردن:</p>
+<pre>zcat /mnt/jffs2/hw_ctree_bak.xml &gt; /var/ct.xml     ← رمزگشایی به RAM
+wc -c /var/ct.xml                                   ← حدود ۱۴۰ هزار بایت
+grep -o 'URL="[^"]*"' /var/ct.xml                   ← مثال: پیدا کردن مقدار یک فیلد</pre>
+<h3>ساختار مهم درخت</h3>
+<pre>&lt;InternetGatewayDevice DBEncrypt="1"&gt;
+  ├─ &lt;ManagementServer .../&gt;                 ← TR-069: آدرس ACS و کاربر/رمز
+  ├─ &lt;WANDevice&gt;&lt;WANDeviceInstance&gt;
+  │     └─ &lt;WANConnectionDevice&gt;
+  │          ├─ &lt;WANPPPConnectionInstance .../&gt;   ← WAN از نوع PPPoE
+  │          └─ &lt;WANIPConnectionInstance .../&gt;    ← WAN از نوع IP/DHCP
+  ├─ &lt;LANDevice&gt;&lt;WLANConfiguration ...&gt;      ← وایفای (فقط مدل‌های WiFiدار)
+  ├─ &lt;UserInterface&gt;                          ← کاربران وب و CLI (هش SHA256)
+  └─ &lt;Layer3Forwarding&gt;                       ← اتصال پورت‌های LAN به WAN</pre>
+<h3>فیلدهای کلیدی ManagementServer (TR-069)</h3>
+<pre>EnableCWMP="0"                    ← فعال بودن ارتباط با ACS
+URL="http://yaraacs.tci.ir:7547"  ← آدرس سرور ACS (اینجا: ACS یارای مخابرات)
+Username="yaraacs"  Password="$2q-..."   ← رمزها به شکل $2 رمزشده ذخیره می‌شوند
+PeriodicInformEnable="1"  PeriodicInformInterval="30"   ← گزارش دوره‌ای هر ۳۰ ثانیه</pre>
+<h3>فیلدهای کلیدی یک WAN (نمونه اینترنت PPPoE)</h3>
+<pre>ConnectionType="IP_Routed"   X_HW_SERVICELIST="INTERNET"
+X_HW_VLAN="800"   X_HW_PRI="0"   NATEnabled="1"
+Username="2198938134@tct7"   PPPAuthenticationProtocol="PAP"
+X_HW_BindPhyPortInfo="LAN1,LAN2"   X_HW_TR069FLAG="0"</pre>
+<p>معنی <code>X_HW_SERVICELIST</code>: این WAN برای چه سرویسی است — INTERNET، VOIP، IPTV، TR069 یا ترکیبی.</p></div>
+
+<div class="card" id="s8"><h2>۸) خواندن و بردن کانفیگ بیرون (TFTP)</h2>
+<p>مودم یک «کلاینت TFTP» داخلی دارد. TFTP یک پروتکل ساده انتقال فایل روی شبکه است؛ شما روی کامپیوتر خودتان یک «سرور TFTP» روشن می‌کنید (برنامه‌هایی مثل Tftpd64 در ویندوز) و مودم فایل را به آن <b>می‌فرستد</b> (<code>-p</code>) یا <b>می‌گیرد</b> (<code>-g</code>). IP کامپیوتر فرضی: <code>192.168.100.56</code>، پورت سرور: <code>1069</code>:</p>
+<pre># فرستادن کانفیگ از مودم به کامپیوتر (بکاپ):
+tftp -p -l /mnt/jffs2/hw_ctree.xml -r backup1.xml 192.168.100.56 1069
+
+# بردن فایل از کامپیوتر به مودم (بازیابی/کانفیگ جدید):
+tftp -g -l /var/cfg_new.xml.gz -r new1.xml.gz 192.168.100.56 1069</pre>
+<div class="card note"><b>چند نکته:</b> نام فایل سمت سرور (<code>-r</code>) دلخواه است؛ <code>-l</code> مسیر همان طرف مودم است. پورت ۶۹ استاندارد TFTP است ولی اینجا پورت دلخواه هم کار می‌کند (پورت را آخر دستور بنویسید). ابزارهای پایتونی همین کار در پوشه <code>research/</code> پروژه هم موجود است.</div></div>
+
+<div class="card" id="s9"><h2>۹) نوشتن تنظیمات و اعمال آن</h2>
+<p>فرایند کامل و آزمایش‌شده، قدم‌به‌قدم:</p>
+<pre>1) ورود تا شل:      telnet → root/admin → su → shell → stty -echo
+2) خروجی کانفیگ:    zcat /mnt/jffs2/hw_ctree.xml &gt; /var/work.xml
+3) ویرایش:          روی کامپیوتر خودتان (فایل را با TFTP بیرون ببرید،
+                    با هر ویرایشگر XML عوض کنید، برگردانید)
+4) فشرده‌سازی:       gzip فایل جدید
+5) بکاپ:            cp /mnt/jffs2/hw_ctree.xml /mnt/jffs2/hw_ctree_cfg_bak.gz
+6) جایگزینی:        cp /var/cfg_new.xml.gz /mnt/jffs2/hw_ctree.xml
+7) ذخیره فلش:       sync
+8) کنترل صحت:       zcat /mnt/jffs2/hw_ctree.xml &gt; /var/chk.xml   (خطا نباید بدهد)
+9) ریبوت:           reboot     (۳۰-۹۰ ثانیه بعد بالا می‌آید)
+10) راستی‌آزمایی:    zcat /mnt/jffs2/hw_ctree_bak.xml | grep -o 'فیلد="مقدار-جدید"'</pre>
+<div class="card warn"><b>سه قانون طلایی:</b> (۱) XML باید معتبر بماند — یک اشتباه ساختاری یعنی کانفیگ پذیرفته نمی‌شود؛ (۲) قبل از هر تغییر بکاپ؛ (۳) بعد از ریبوت صبر کنید — مودم بعد از بوت، فایل را به قالب دودویی خودش بازنویسی می‌کند که طبیعی است و برای نوشتن بعدی، gzip ساده باز هم پذیرفته می‌شود.</div></div>
+
+<div class="card" id="s10"><h2>۱۰) بکاپ از فریمور (پارتیشن‌های فلش)</h2>
+<p>فلش مودم به «پارتیشن»های جدا تقسیم شده. جدول واقعی این مودم (<code>cat /proc/mtd</code>):</p>
+<pre>mtd0:  "startcode"        mtd3/4:  "ubootA"/"ubootB"
+mtd5/6:  "flash_configA/B" mtd7/8:  "slave_paramA/B"
+mtd9:  "kernelA" (۳.۲MB)   mtd10: "kernelB" (۳.۲MB)
+mtd11: "rootfsA" (۲۹.۴MB)  mtd12: "rootfsB" (۲۹.۴MB)
+mtd13/14: "wifi_paramA/B"  mtd15: "system_param"
+mtd16: "file_system" (۲۰MB) ← همین پارتیشنی است که /mnt/jffs2 از آن سوار شده</pre>
+<p>بکاپ یک پارتیشن (مثال: kernelA) و فرستادنش به کامپیوتر:</p>
+<pre>dd if=/dev/mtd9 bs=65536 2>/dev/null | gzip > /var/fw_kernelA.gz
+tftp -p -l /var/fw_kernelA.gz -r fw_kernelA.gz 192.168.100.56 1069</pre>
+<div class="card warn"><b>⚠️ هشدار بسیار مهم — rootfs «فعال» را هرگز با dd نخوانید!</b> مودم دو بانک فریمور دارد (A و B). بانکی که سیستم در حال حاضر از آن اجرا می‌شود (فعلاً rootfsA — طبق <code>display swm bootstate</code> و فیلد RunArea) با dd هنگ می‌کند و مودم با watchdog ریبوت می‌شود (عملاً تست شد!). بانک <b>غیرفعال</b> و همه پارتیشن‌های دیگر امن‌اند. برای تعیین بانک فعال: <code>RunArea: 1</code> یعنی A فعال، <code>2</code> یعنی B.</div></div>
+
+<div class="card" id="s11"><h2>۱۱) تنظیم TR-069 دستی</h2>
+<p>در فایل کانفیگ، گره <code>ManagementServer</code> را پیدا و این attributeها را ویرایش کنید:</p>
+<pre>EnableCWMP="1"                                  ← روشن کردن ارتباط با ACS
+URL="http://yaraacs.tci.ir:7547"
+Username="yaraacs"  Password="رمز-جدید"
+ConnectionRequestUsername="yaraacs"  ConnectionRequestPassword="رمز"
+PeriodicInformEnable="1"  PeriodicInformInterval="30"</pre>
+<p>بعد همان فرایند بخش ۹ (gzip → جایگزینی → ریبوت). بعد از ریبوت مودم بلافاصله شروع به Inform به ACS می‌کند.</p>
+<div class="card warn"><b>هشدار:</b> با فعال شدن CWMP، اپراتور (مثلاً مخابرات) از طریق ACS می‌تواند تنظیمات را از راه دور بازنویسی کند یا دستگاه را مجدداً provision کند — حتی پارتیشن کانفیگ بازسازی می‌شود. برای مودمی که می‌خواهید مستقل بماند، EnableCWMP را «0» بگذارید.</div></div>
+
+<div class="card" id="s12"><h2>۱۲) WANها: دیدن، ویرایش و ساختن</h2>
+<p>هر WAN یک <code>WANConnectionDeviceInstance</code> با شماره یکتاست. دیدن وضعیت زنده:</p>
+<pre>display wan layer all    ← لایه‌ها، VLAN و وضعیت هر WAN</pre>
+<p>ساخت WAN جدید یعنی اضافه کردن یک <code>WANConnectionDeviceInstance</code> جدید (با InstanceID بعدی) و داخل آن یکی از <code>WANPPPConnectionInstance</code> (PPPoE) یا <code>WANIPConnectionInstance</code> (DHCP/Static) با همه attributeها (الگو را از instanceهای موجود کپی کنید)، به‌علاوه به‌روزرسانی شمارنده‌ها: <code>NumberOfInstances</code> روی کانتینر و <code>WANConnectionNumberOfEntries</code> روی WANDeviceInstance. فیلدهای حیاتی: <code>X_HW_VLAN</code>، <code>X_HW_PRI</code>، <code>X_HW_SERVICELIST</code>، <code>X_HW_MacId</code> (یکتا!)، <code>X_HW_BindPhyPortInfo</code>، و برای PPPoE: <code>Username/Password</code>. پلاگین Configrator همه این‌ها را خودکار انجام می‌دهد.</p></div>
+
+<div class="card" id="s13"><h2>۱۳) کاربران و رمزها</h2>
+<p>کاربران وب/CLI در <code>UserInterface</code> درخت کانفیگ ذخیره می‌شوند با هش SHA256 + Salt (فیلد PassMode="2"):</p>
+<pre>&lt;X_HW_WebUserInfoInstance UserName="root" Password="465c19..." UserLevel="1" .../&gt;
+&lt;X_HW_WebUserInfoInstance UserName="telecomadmin" ... UserLevel="0" .../&gt;   ← سوپرادمین وب</pre>
+<p>تغییر رمز CLI از شل: <code>set userpasswd root رمز-جدید</code> (در سطح SU_WAP). سطح ۱ = کاربر عادی وب، سطح ۰ = سوپرادمین. هش‌ها salt دارند؛ پس از تغییر از طریق کانفیگ، مودم خودش فرمت را نرمال می‌کند.</p></div>
+
+<div class="card" id="s14"><h2>۱۴) دستورات پیشرفته و مخفی</h2>
+<table><tr><th>دستور</th><th>کاربرد</th></tr>
+<tr><td><code>display optic</code></td><td>توان نوری Rx/Tx — برای تشخیص سلامت فیبر (Rx بهتر از -27dBm)</td></tr>
+<tr><td><code>omcicmd show log</code> / <code>omcicmd mib show</code></td><td>گفتگوی OMCI با OLT (لاگ ارتباط GPON)</td></tr>
+<tr><td><code>Bbspcmd wlwan get db</code></td><td>خواندن دیتابیس زنده WAN از دیمن bbsp</td></tr>
+<tr><td><code>display iptables nat</code></td><td>دیدن قوانین NAT فعال</td></tr>
+<tr><td><code>display log info</code> / <code>logread</code></td><td>لاگ سیستم</td></tr>
+<tr><td><code>set userpasswd</code> / <code>set led</code> / <code>set timeout</code></td><td>تغییر رمز CLI / چراغ‌ها / مهلت idle نشست</td></tr>
+<tr><td><code>restore manufactory</code></td><td><b>خطر:</b> برگشت به کارخانه — همه چیز پاک می‌شود</td></tr>
+<tr><td><code>collect debug info</code></td><td>بسته کامل دیباگ برای پشتیبانی</td></tr></table>
+<p>ابزارهای <code>cfgtool</code>/<code>cfgtoolc</code> در این فریمور (V3R018C10) دیمون ندارند و عملاً کار نمی‌کنند؛ مسیر مطمئن پیکربندی همان فایل XML است.</p></div>
+
+<div class="card" id="s15"><h2>۱۵) عیب‌یابی</h2>
+<table><tr><th>مشکل</th><th>علت/راه‌حل</th></tr>
+<tr><td>telnet وصل نمی‌شود</td><td>IP/رنج اشتباه؛ یا تلنت ویندوز فعال نیست؛ یا مودم خاموش</td></tr>
+<tr><td>too many connections</td><td>اسلات نشست پر است — چند دقیقه صبر، یا مودم را ریبوت کنید</td></tr>
+<tr><td>zcat: invalid magic</td><td>فایل در قالب دودویی دستگاه است — از hw_ctree_bak.xml بخوانید یا چند دقیقه بعد امتحان کنید</td></tr>
+<tr><td>بعد از تغییر، تنظیمات برگشت</td><td>ACS اپراتور دستگاه را بازپیکربندی کرده — EnableCWMP را خاموش کنید</td></tr>
+<tr><td>مودم بعد از dd هنگ کرد</td><td>rootfs فعال را می‌خواندید — منتظر ریبوت watchdog بمانید</td></tr>
+<tr><td>کانفیگ بعد از ریبوت اعمال نشد</td><td>XML نامعتبر بوده — بکاپ hw_ctree_cfg_bak.gz را برگردانید</td></tr></table></div>
+
+<div class="card" id="s16"><h2>۱۶) نگاشت به پلاگین Configrator</h2>
+<table><tr><th>دکمه پلاگین</th><th>دستورات پشت صحنه</th></tr>
+<tr><td>شناسایی مودم</td><td><code>display deviceInfo</code> + <code>display version</code></td></tr>
+<tr><td>اعمال پروفایل (مرحله دریافت)</td><td>بخش ۸ (tftp -p) + تحلیل XML در سرور/اپ</td></tr>
+<tr><td>اعمال پروفایل (مرحله فلش)</td><td>بخش ۹ (tftp -g + cp + sync) سپس <code>reboot</code></td></tr>
+<tr><td>بکاپ فریمور</td><td>بخش ۱۰ (dd همه پارتیشن‌های امن)</td></tr>
+<tr><td>بازگردانی</td><td>بکاپ فعلی → بارگذاری باندل → ریبوت</td></tr></table>
+<p class="cfg-hint">تولیدشده توسط پلاگین Configrator — نسخه مخصوص Zoltrix/Huawei HG8120C (فریمور V3R018C10S100).</p></div>
+</div>
+</body>
+</html>

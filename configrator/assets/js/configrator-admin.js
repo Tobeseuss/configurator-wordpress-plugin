@@ -656,10 +656,187 @@
 		load();
 	}
 
+	/* ================= صفحه کاربران و کلیدهای API ================= */
+
+	function initUsersPage() {
+		if (!$('#cfg-users-page')) return;
+		var T = function (k) { return (window.ConfigratorAdminCfg.i18n && window.ConfigratorAdminCfg.i18n[k]) || k; };
+
+		async function loadUsersInto(sel) {
+			var res = await fetch('/wp-json/wp/v2/users?per_page=100', { headers: { 'X-WP-Nonce': C.nonce }, credentials: 'same-origin' });
+			var users = await res.json();
+			sel.innerHTML = '';
+			(users || []).forEach(function (u) {
+				var op = el('option', null, u.name + ' (' + u.slug + ')');
+				op.value = u.id;
+				sel.appendChild(op);
+			});
+		}
+
+		async function loadKeys() {
+			var box = $('#cfg-keys-list');
+			var res = await api('/api-keys');
+			box.innerHTML = '';
+			if (!res.keys.length) { box.appendChild(el('p', 'cfg-hint', T('no_data'))); return; }
+			var t = el('table', 'widefat striped');
+			t.innerHTML = '<thead><tr><th>ID</th><th>' + T('select_user') + '</th><th>' + T('key_prefix') + '</th><th>' + T('key_status') + '</th><th>' + T('key_created_at') + '</th><th>' + T('key_last_used') + '</th><th></th></tr></thead>';
+			var tb = el('tbody');
+			res.keys.forEach(function (k) {
+				var tr = el('tr');
+				[k.id, k.user_login || k.user_id, k.key_prefix, k.status, k.created_at, (k.last_used_at || '—') + (k.last_ip ? ' @' + k.last_ip : '')].forEach(function (v) {
+					tr.appendChild(el('td', null, String(v || '—')));
+				});
+				var td = el('td');
+				if (k.status === 'active') {
+					var rv = el('button', 'cfg-btn', T('revoke'));
+					rv.type = 'button';
+					rv.addEventListener('click', async function () { await api('/api-keys/' + k.id + '?revoke=1', null, 'DELETE'); loadKeys(); });
+					td.appendChild(rv);
+				}
+				var del = el('button', 'cfg-btn cfg-danger', T('delete'));
+				del.type = 'button'; del.style.marginRight = '6px';
+				del.addEventListener('click', async function () { if (!confirm(T('confirm_delete'))) return; await api('/api-keys/' + k.id, null, 'DELETE'); loadKeys(); });
+				td.appendChild(del);
+				tr.appendChild(td);
+				tb.appendChild(tr);
+			});
+			t.appendChild(tb);
+			box.appendChild(t);
+		}
+
+		$('#cfg-key-create').addEventListener('click', async function () {
+			var uid = Number($('#cfg-key-user').value || 0);
+			if (!uid) { alert(T('select_user')); return; }
+			var res = await api('/api-keys', { user_id: uid, note: $('#cfg-key-note').value }, 'POST');
+			var box = $('#cfg-key-new');
+			box.classList.remove('cfg-hidden');
+			box.innerHTML = '';
+			box.appendChild(el('strong', null, T('key_created')));
+			var inp = el('input', 'cfg-input');
+			inp.type = 'text'; inp.readOnly = true; inp.value = res.created.key;
+			inp.style.direction = 'ltr'; inp.style.width = '100%'; inp.style.marginTop = '6px';
+			box.appendChild(inp);
+			inp.select();
+			loadKeys();
+		});
+
+		async function loadUserProfiles() {
+			var uid = Number($('#cfg-up-user').value || 0);
+			var box = $('#cfg-up-list');
+			box.innerHTML = '';
+			if (!uid) return;
+			var res = await api('/user-profiles?user_id=' + uid);
+			if (!res.profiles.length) { box.appendChild(el('p', 'cfg-hint', T('no_data'))); return; }
+			var modelsRes = await api('/models');
+			var modelName = {};
+			(modelsRes.models || []).forEach(function (m) { modelName[m.id] = m.display_name; });
+			var t = el('table', 'widefat striped');
+			t.innerHTML = '<thead><tr><th>ID</th><th>' + T('menu_models') + '</th><th>' + T('profile_name') + '</th><th>پیش‌فرض</th><th></th></tr></thead>';
+			var tb = el('tbody');
+			res.profiles.forEach(function (p) {
+				var tr = el('tr');
+				[p.id, modelName[p.model_id] || p.model_id, p.name, p.is_default ? '✓' : '—'].forEach(function (v) {
+					tr.appendChild(el('td', null, String(v)));
+				});
+				var td = el('td');
+				var del = el('button', 'cfg-btn cfg-danger', T('delete'));
+				del.type = 'button';
+				del.addEventListener('click', async function () { if (!confirm(T('confirm_delete'))) return; await api('/user-profiles/' + p.id, null, 'DELETE'); loadUserProfiles(); });
+				td.appendChild(del);
+				tr.appendChild(td);
+				tb.appendChild(tr);
+			});
+			t.appendChild(tb);
+			box.appendChild(t);
+		}
+
+		$('#cfg-up-user').addEventListener('change', loadUserProfiles);
+
+		$('#cfg-up-new').addEventListener('click', async function () {
+			var uid = Number($('#cfg-up-user').value || 0);
+			if (!uid) { alert(T('select_user')); return; }
+			var editor = $('#cfg-up-editor');
+			editor.innerHTML = '';
+			var modelsRes = await api('/models');
+			var models = modelsRes.models || [];
+			if (!models.length) { alert(T('no_data')); return; }
+			var card = el('div', 'cfg-card');
+			var row1 = el('div', 'cfg-row');
+			row1.appendChild(el('label', null, T('menu_models') + ':'));
+			var mSel = el('select', 'cfg-input');
+			models.forEach(function (m) { var op = el('option', null, m.display_name); op.value = m.id; mSel.appendChild(op); });
+			row1.appendChild(mSel);
+			row1.appendChild(el('label', null, T('profile_name') + ':'));
+			var nInp = el('input', 'cfg-input'); nInp.type = 'text';
+			row1.appendChild(nInp);
+			var defL = el('label'); var defC = el('input'); defC.type = 'checkbox'; defC.value = '1';
+			defL.appendChild(defC); defL.appendChild(el('span', null, ' ' + T('profile_select') + ' پیش‌فرض'));
+			row1.appendChild(defL);
+			card.appendChild(row1);
+
+			var formBox = el('div');
+			card.appendChild(formBox);
+
+			function renderForm(model) {
+				formBox.innerHTML = '';
+				var schema = model.schema_json ? JSON.parse(model.schema_json) : null;
+				if (!schema || !schema.groups) { formBox.appendChild(el('p', 'cfg-err', 'schema?')); return; }
+				schema.groups.forEach(function (g) {
+					var gEl = el('div', 'cfg-group');
+					gEl.appendChild(el('strong', null, g.title));
+					(g.fields || []).forEach(function (f) {
+						var row = el('div', 'cfg-field-row');
+						row.appendChild(el('label', null, f.label));
+						var inp = fieldInput(f, undefined);
+						inp.dataset.groupId = g.id;
+						row.appendChild(inp);
+						if (f.hint) row.appendChild(el('span', 'cfg-hint', f.hint));
+						gEl.appendChild(row);
+					});
+					formBox.appendChild(gEl);
+				});
+			}
+			var current = models[0];
+			renderForm(current);
+			mSel.addEventListener('change', function () {
+				current = models.find(function (m) { return m.id === Number(mSel.value); });
+				renderForm(current);
+			});
+
+			var actions = el('div', 'cfg-row');
+			var save = el('button', 'cfg-btn cfg-primary', T('save'));
+			save.type = 'button';
+			var cancel = el('button', 'cfg-btn', T('cancel'));
+			cancel.type = 'button';
+			actions.appendChild(save); actions.appendChild(cancel);
+			card.appendChild(actions);
+			cancel.addEventListener('click', function () { editor.classList.add('cfg-hidden'); });
+			save.addEventListener('click', async function () {
+				var name = nInp.value.trim();
+				if (!name) { alert(T('profile_name')); return; }
+				var data = {};
+				editor.querySelectorAll('[data-field-id]').forEach(function (inp) {
+					var gid = inp.dataset.groupId, fid = inp.dataset.fieldId;
+					data[gid + '.' + fid] = ('checkbox' === inp.type) ? (inp.checked ? '1' : '0') : inp.value;
+				});
+				await api('/user-profiles', { user_id: uid, model_id: current.id, name: name, is_default: defC.checked ? 1 : 0, data: data }, 'POST');
+				editor.classList.add('cfg-hidden');
+				loadUserProfiles();
+			});
+
+			editor.appendChild(card);
+			editor.classList.remove('cfg-hidden');
+		});
+
+		loadUsersInto($('#cfg-key-user')).then(loadKeys);
+		loadUsersInto($('#cfg-up-user')).then(loadUserProfiles);
+	}
+
 	document.addEventListener('DOMContentLoaded', function () {
 		initModelsPage();
 		initProfilesPage();
 		initLogsPage();
 		initBackupsPage();
+		initUsersPage();
 	});
 })();

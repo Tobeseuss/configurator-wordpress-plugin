@@ -1,0 +1,181 @@
+{
+ "protocol": 1,
+ "generated_at": "2026-10-05T00:00:00+00:00",
+ "user": {
+  "login": "tech1",
+  "display_name": "تکنسین ۱"
+ },
+ "models": [
+  {
+   "id": 1,
+   "slug": "hg8120c",
+   "brand": "Zoltrix",
+   "base_model": "HG8120C",
+   "display_name": "Zoltrix HG8120C",
+   "wifi": 0,
+   "engine": "huawei_igd_xml",
+   "config": {
+    "main": "/mnt/jffs2/hw_ctree.xml",
+    "backup": "/mnt/jffs2/hw_ctree_bak.xml"
+   },
+   "sw_hint": "V3R018C10S100",
+   "schema": {
+    "groups": [
+     {
+      "id": "tr069",
+      "map": {
+       "enable": "acs_enable",
+       "url": "acs_url",
+       "user": "acs_user",
+       "pass": "acs_pass",
+       "cr_user": "cr_user",
+       "cr_pass": "cr_pass",
+       "interval": "inform_interval"
+      },
+      "field_types": {
+       "enable": "bool"
+      },
+      "fields": [
+       {
+        "id": "enable",
+        "type": "bool"
+       },
+       {
+        "id": "url"
+       },
+       {
+        "id": "user"
+       },
+       {
+        "id": "pass"
+       },
+       {
+        "id": "cr_user"
+       },
+       {
+        "id": "cr_pass"
+       },
+       {
+        "id": "interval"
+       }
+      ]
+     },
+     {
+      "id": "wan_internet",
+      "service": "INTERNET",
+      "fields": [
+       {
+        "id": "enable",
+        "type": "bool"
+       },
+       {
+        "id": "type"
+       },
+       {
+        "id": "vlan"
+       },
+       {
+        "id": "pri"
+       },
+       {
+        "id": "bind"
+       },
+       {
+        "id": "ppp_user"
+       },
+       {
+        "id": "ppp_pass"
+       },
+       {
+        "id": "nat",
+        "type": "bool"
+       }
+      ]
+     },
+     {
+      "id": "wifi",
+      "map": {
+       "apply": "wifi_apply",
+       "ssid_prefix": "wifi_ssid_prefix",
+       "pass_len": "wifi_pass_len"
+      },
+      "field_types": {
+       "apply": "bool",
+       "pass_len": "number"
+      },
+      "fields": [
+       {
+        "id": "apply",
+        "type": "bool"
+       },
+       {
+        "id": "ssid_prefix"
+       },
+       {
+        "id": "pass_len"
+       }
+      ]
+     }
+    ]
+   },
+   "docs": "دوک",
+   "book_url": "/book.html",
+   "access": {
+    "telnet_user": "root",
+    "telnet_pass": "admin",
+    "su_pass": "",
+    "tftp_port": 1069
+   }
+  }
+ ],
+ "profiles": [
+  {
+   "id": 5,
+   "model_id": 1,
+   "name": "پیش‌فرض",
+   "is_default": 1,
+   "scope": "global",
+   "data": {
+    "tr069.enable": "1",
+    "tr069.url": "http://yaraacs.tci.ir:7547",
+    "tr069.user": "yaraacs",
+    "tr069.interval": "30",
+    "wan_internet.enable": "1",
+    "wan_internet.type": "ppp",
+    "wan_internet.vlan": "800",
+    "wan_internet.pri": "0",
+    "wan_internet.bind": "LAN1,LAN2",
+    "wan_internet.nat": "1",
+    "wifi.apply": "1",
+    "wifi.ssid_prefix": "WiFi",
+    "wifi.pass_len": "8"
+   }
+  }
+ ],
+ "assignments": [
+  {
+   "id": 9,
+   "model_id": 1,
+   "name": "مرکز ۱",
+   "is_default": 0,
+   "scope": "user",
+   "data": {
+    "tr069.enable": "1",
+    "tr069.url": "http://yaraacs.tci.ir:7547",
+    "tr069.user": "yaraacs",
+    "tr069.interval": "30",
+    "wan_internet.enable": "1",
+    "wan_internet.type": "ppp",
+    "wan_internet.vlan": "800",
+    "wan_internet.pri": "0",
+    "wan_internet.bind": "LAN1,LAN2",
+    "wan_internet.nat": "1",
+    "wifi.apply": "1",
+    "wifi.ssid_prefix": "WiFi",
+    "wifi.pass_len": "8"
+   }
+  }
+ ],
+ "sync_hash": "abc",
+ "fetched_at": "2026-10-05T00:00:00+00:00"
+}

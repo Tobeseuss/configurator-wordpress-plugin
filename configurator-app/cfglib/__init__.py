@@ -1,0 +1,1 @@
+"""Configurator app library."""

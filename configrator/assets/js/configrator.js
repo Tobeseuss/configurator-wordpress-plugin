@@ -66,12 +66,13 @@
 	}
 
 	function detectCard(info) {
+		var I = ConfigratorCfg.i18n || {};
 		var card = el('div', 'cfg-card');
-		card.appendChild(el('strong', null, 'مودم شناسایی شد: ' + info.model));
+		card.appendChild(el('strong', null, (I.detected_card || 'Modem detected') + ': ' + info.model));
 		var rows = [
-			['نسخه سخت‌افزار', info.hw],
-			['نسخه نرم‌افزار', info.sw],
-			['وایفای', null === info.wifi ? 'در مرحله بعد بررسی می‌شود' : (info.wifi ? 'دارد' : 'ندارد')]
+			[I.hw_version || 'HW', info.hw],
+			[I.sw_version || 'SW', info.sw],
+			[I.wifi_row || 'WiFi', null === info.wifi ? (I.wifi_check_later || '') : (info.wifi ? (I.wifi_has || 'yes') : (I.wifi_not || 'no'))]
 		];
 		rows.forEach(function (r) {
 			var p = el('div', 'cfg-kv');
@@ -83,11 +84,12 @@
 	}
 
 	function wifiCard(wifi) {
+		var I = ConfigratorCfg.i18n || {};
 		var card = el('div', 'cfg-card cfg-wifi');
 		card.appendChild(el('strong', null, ConfigratorCfg.i18n.wifiApplied));
 		wifi.forEach(function (b, i) {
 			var p = el('div', 'cfg-kv');
-			p.appendChild(el('span', 'cfg-k', 'باند ' + (i + 1) + ' — '));
+			p.appendChild(el('span', 'cfg-k', (I.band || 'Band') + ' ' + (i + 1) + ' — '));
 			p.appendChild(el('span', 'cfg-v', 'SSID: ' + b.ssid + ' | رمز: ' + b.pass));
 			card.appendChild(p);
 		});
@@ -138,7 +140,7 @@
 		} catch (e) { /* مدیر نیست یا خطا — بدون انتخاب دستی ادامه می‌دهیم */ }
 	}
 
-	function showProfiles(modelId, profiles) {
+	function showProfiles(modelId, profiles, userProfiles) {
 		state.modelId = modelId || 0;
 		state.detectedProfiles = profiles || [];
 		var row = $('cfg-profile-row');
@@ -147,18 +149,35 @@
 		// اگر مدیر مدل را دستی انتخاب کرده، پروفایل‌های همان مدل نمایش داده شود.
 		var manual = ConfigratorCfg.isAdmin ? Number(($('cfg-model-manual') || {}).value || 0) : 0;
 		var list = manual ? (toolmetaModels.find(function (m) { return m.id === manual; }) || { profiles: [] }).profiles : (profiles || []);
-		if (!manual && !state.modelId || !list.length) {
+		var mine = userProfiles || [];
+		if ((!manual && !state.modelId && !mine.length) || (!list.length && !mine.length)) {
 			row.style.display = 'none';
 			return;
 		}
 		row.style.display = 'flex';
-		sel.appendChild(el('option', null, 'تنظیمات پیش‌فرض سراسری (پروفایل انتخاب نشده)')).value = '0';
-		list.forEach(function (p) {
-			var op = el('option', null, p.name + (p.is_default ? ' (پیش‌فرض)' : ''));
-			op.value = p.id;
-			sel.appendChild(op);
-		});
-		var def = list.find(function (p) { return p.is_default; });
+		sel.appendChild(el('option', null, '—')).value = '0';
+		if (list.length) {
+			var g1 = document.createElement('optgroup');
+			g1.label = ConfigratorCfg.i18n.global_profiles || 'Global profiles';
+			list.forEach(function (p) {
+				var op = el('option', null, p.name + (p.is_default ? ' ★' : ''));
+				op.value = p.id;
+				g1.appendChild(op);
+			});
+			sel.appendChild(g1);
+		}
+		if (mine.length) {
+			var g2 = document.createElement('optgroup');
+			g2.label = ConfigratorCfg.i18n.user_profiles || 'My profiles';
+			mine.forEach(function (p) {
+				var op = el('option', null, p.name + (p.is_default ? ' ★' : ''));
+				op.value = p.id;
+				g2.appendChild(op);
+			});
+			sel.appendChild(g2);
+		}
+		// پیش‌فرض: اول پروفایل پیش‌فرض اختصاصی کاربر، بعد پروفایل پیش‌فرض مدل.
+		var def = mine.find(function (p) { return p.is_default; }) || list.find(function (p) { return p.is_default; });
 		if (def) sel.value = String(def.id);
 	}
 
@@ -248,7 +267,7 @@
 			state.info = res.info;
 			box.innerHTML = '';
 			box.appendChild(detectCard(res.info));
-			showProfiles(res.model_id, res.profiles);
+			showProfiles(res.model_id, res.profiles, res.user_profiles);
 			$('cfg-apply').disabled = false;
 		} catch (e) {
 			box.textContent = ConfigratorCfg.i18n.notFound + ' (' + e.message + ')';

@@ -1,0 +1,301 @@
+"""Configurator — desktop app (Tkinter GUI, stdlib only).
+
+First run: asks for site URL + API key (stored in ~/.configurator/credentials.json,
+not asked again unless manually removed). Then downloads models/profiles from the
+site (sync) and applies them LOCALLY over telnet — fully offline capable.
+"""
+import json
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk, messagebox, scrolledtext
+
+from cfglib import api as cfg_api
+from cfglib import engine as cfg_engine
+from cfglib import i18n as cfg_i18n
+from cfglib.storage import Storage
+
+
+class App:
+    def __init__(self):
+        self.storage = Storage()
+        self.creds = self.storage.load_creds()
+        self.db = self.storage.load_db()
+        self.engine = None
+        self.busy = False
+
+        self.root = tk.Tk()
+        self.root.title(cfg_i18n.I18n.t("app_title"))
+        self.root.geometry("880x640")
+
+        if not self.creds:
+            self.show_connect_dialog()
+        self.build_ui()
+        if self.creds:
+            self.set_status()
+
+    # ---------- connect dialog (first run / manual reset) ----------
+    def show_connect_dialog(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title(cfg_i18n.I18n.t("app_title"))
+        dlg.geometry("520x220")
+        dlg.grab_set()
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text=cfg_i18n.I18n.t("site_url")).grid(row=0, column=0, sticky="w")
+        url = ttk.Entry(frm, width=52)
+        url.grid(row=0, column=1, pady=4)
+        if self.creds:
+            url.insert(0, self.creds.get("site_url", ""))
+        ttk.Label(frm, text=cfg_i18n.I18n.t("api_key")).grid(row=1, column=0, sticky="w")
+        key = ttk.Entry(frm, width=52)
+        key.grid(row=1, column=1, pady=4)
+        status = ttk.Label(frm, text="")
+        status.grid(row=3, column=0, columnspan=2)
+
+        def save():
+            try:
+                client = cfg_api.ApiClient(url.get().strip(), key.get().strip())
+                client.handshake()
+            except Exception as e:
+                status.config(text=str(e))
+                return
+            self.storage.save_creds(url.get().strip(), key.get().strip())
+            self.creds = self.storage.load_creds()
+            messagebox.showinfo("", cfg_i18n.I18n.t("key_saved"))
+            dlg.destroy()
+
+        ttk.Button(frm, text=cfg_i18n.I18n.t("connect"), command=save).grid(row=2, column=1, sticky="e", pady=8)
+
+    # ---------- main UI ----------
+    def build_ui(self):
+        top = ttk.Frame(self.root, padding=8)
+        top.pack(fill="x")
+        ttk.Button(top, text=cfg_i18n.I18n.t("refresh_db"), command=self.refresh_db).pack(side="left")
+        self.status_lbl = ttk.Label(top, text="")
+        self.status_lbl.pack(side="left", padx=12)
+        menubar = tk.Menu(self.root)
+        m = tk.Menu(menubar, tearoff=0)
+        m.add_command(label=cfg_i18n.I18n.t("reset_creds"), command=self.reset_creds)
+        m.add_command(label=cfg_i18n.I18n.t("lang_menu"), command=self.toggle_lang)
+        m.add_separator()
+        m.add_command(label=cfg_i18n.I18n.t("exit"), command=self.root.destroy)
+        menubar.add_cascade(label="⚙", menu=m)
+        self.root.config(menu=menubar)
+
+        mid = ttk.Frame(self.root, padding=8)
+        mid.pack(fill="both", expand=True)
+        ttk.Label(mid, text=cfg_i18n.I18n.t("models")).grid(row=0, column=0, sticky="w")
+        self.model_box = ttk.Combobox(mid, state="readonly", width=34)
+        self.model_box.grid(row=1, column=0, sticky="we", pady=3)
+        self.model_box.bind("<<ComboboxSelected>>", lambda e: self.load_profiles())
+
+        ttk.Label(mid, text=cfg_i18n.I18n.t("profiles")).grid(row=2, column=0, sticky="w")
+        self.profile_box = ttk.Combobox(mid, state="readonly", width=34)
+        self.profile_box.grid(row=3, column=0, sticky="we", pady=3)
+
+        ttk.Label(mid, text=cfg_i18n.I18n.t("host")).grid(row=0, column=1, sticky="w", padx=(16, 0))
+        self.host_entry = ttk.Entry(mid, width=18)
+        self.host_entry.insert(0, "192.168.100.1")
+        self.host_entry.grid(row=1, column=1, sticky="w", padx=(16, 0))
+        ttk.Button(mid, text=cfg_i18n.I18n.t("conn_test"), command=self.conn_test).grid(row=2, column=1, sticky="w", padx=(16, 0))
+        ttk.Button(mid, text=cfg_i18n.I18n.t("detect"), command=self.detect).grid(row=3, column=1, sticky="w", padx=(16, 0))
+
+        ttk.Button(mid, text=cfg_i18n.I18n.t("apply"), command=self.apply_profile).grid(row=4, column=0, sticky="w", pady=8)
+
+        mid.columnconfigure(0, weight=1)
+
+        ttk.Label(self.root, text=cfg_i18n.I18n.t("log"), padding=(8, 0)).pack(anchor="w")
+        self.log_box = scrolledtext.ScrolledText(self.root, height=16, font=("Consolas", 9))
+        self.log_box.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        self.progress = ttk.Progressbar(self.root, mode="determinate")
+        self.progress.pack(fill="x", padx=8, pady=(0, 8))
+
+        self.reload_models()
+
+    # ---------- helpers ----------
+    def log(self, text):
+        def append():
+            self.log_box.insert("end", "{}\n".format(text))
+            self.log_box.see("end")
+        self.root.after(0, append)
+
+    def set_progress(self, pct):
+        self.root.after(0, lambda: self.progress.configure(value=max(0, min(100, pct))))
+
+    def reload_models(self):
+        self.db = self.storage.load_db()
+        models = (self.db or {}).get("models", [])
+        names = ["{} ({})".format(m.get("display_name") or m.get("base_model"), m.get("sw_hint") or "?") for m in models]
+        self.model_box["values"] = names
+        if names:
+            self.model_box.current(0)
+            self.load_profiles()
+
+    def current_model(self):
+        db = self.storage.load_db() or {}
+        models = db.get("models", [])
+        idx = self.model_box.current()
+        if 0 <= idx < len(models):
+            return models[idx]
+        return models[0] if models else None
+
+    def load_profiles(self):
+        model = self.current_model()
+        db = self.storage.load_db() or {}
+        mid = model.get("id") if model else 0
+        mine = [p for p in db.get("assignments", []) if p.get("model_id") == mid]
+        glob = [p for p in db.get("profiles", []) if p.get("model_id") == mid]
+        items = ["[{}] {}".format("U" if p.get("scope") == "user" else "G", p["name"]) for p in mine + glob]
+        self._profile_map = mine + glob
+        self.profile_box["values"] = items
+        if items:
+            self.profile_box.current(0)
+
+    def current_profile(self):
+        idx = self.profile_box.current()
+        return self._profile_map[idx] if hasattr(self, "_profile_map") and 0 <= idx < len(self._profile_map) else None
+
+    def set_status(self):
+        db = self.storage.load_db() or {}
+        user = (db.get("user") or {}).get("login", "?")
+        self.status_lbl.config(text="{}: {} | {}: {}".format(
+            cfg_i18n.I18n.t("connected_as"), user,
+            cfg_i18n.I18n.t("last_sync"), (db.get("generated_at") or "—")[:19]))
+
+    def run_threaded(self, fn):
+        if self.busy:
+            self.log("⏳ " + cfg_i18n.I18n.t("working"))
+            return
+        self.busy = True
+        threading.Thread(target=fn, daemon=True).start()
+
+    # ---------- actions ----------
+    def refresh_db(self):
+        self.run_threaded(self._refresh_db)
+
+    def _refresh_db(self):
+        try:
+            client = cfg_api.ApiClient(self.creds["site_url"], self.creds["api_key"])
+            self.log("⟳ " + cfg_i18n.I18n.t("refresh_db"))
+            sync = client.sync()
+            self.storage.save_db(sync)
+            for m in sync.get("models", []):
+                if m.get("book_url"):
+                    slug = m.get("slug") or m.get("base_model", "model").lower()
+                    self.storage.save_book(slug, m["book_url"], client)
+            self.log("✓ " + cfg_i18n.I18n.t("sync_done"))
+            self.reload_models()
+            self.set_status()
+        except Exception as e:
+            self.log("✗ {}".format(e))
+
+    def reset_creds(self):
+        self.storage.clear_creds()
+        messagebox.showinfo("", cfg_i18n.I18n.t("reset_creds"))
+        self.root.destroy()
+
+    def toggle_lang(self):
+        cfg_i18n.I18n.lang = "en" if cfg_i18n.I18n.lang == "fa" else "fa"
+        self.root.destroy()
+        App()
+
+    def conn_test(self):
+        host = self.host_entry.get().strip()
+        import socket
+        for port in (23, 80):
+            try:
+                s = socket.create_connection((host, port), timeout=3)
+                s.close()
+                self.log("✓ " + cfg_i18n.I18n.t("reachable"))
+                return
+            except OSError:
+                continue
+        self.log("✗ " + cfg_i18n.I18n.t("not_reachable"))
+
+    def detect(self):
+        self.run_threaded(self._detect)
+
+    def _detect(self):
+        try:
+            self.engine = cfg_engine.Engine(self.host_entry.get().strip(), self.current_model(), log_cb=self.log)
+            info = self.engine.detect()
+            self.log("✓ {}: {} / {} {}".format(cfg_i18n.I18n.t("model_detected"), info["model"], info["hw"], info["sw"]))
+        except Exception as e:
+            self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+
+    def apply_profile(self):
+        self.run_threaded(self._apply_profile)
+
+    def _apply_profile(self):
+        try:
+            model = self.current_model()
+            profile = self.current_profile()
+            if not model or not profile:
+                self.log("✗ no model/profile")
+                return
+            if not self.creds:
+                raise RuntimeError(cfg_i18n.I18n.t("err_key"))
+            self.engine = cfg_engine.Engine(self.host_entry.get().strip(), model, log_cb=self.log)
+            recipe = cfg_engine.recipe_from_profile(model, profile.get("data") or {})
+            recipe["fw_backup_enable"] = False
+            work_dir = str(self.storage.base / "tmp")
+            import os
+            os.makedirs(work_dir, exist_ok=True)
+            self.set_progress(5)
+            self.log("▶ " + cfg_i18n.I18n.t("preparing"))
+            result = self.engine.prepare(recipe, self._wp_lan_ip(), work_dir)
+            self.set_progress(45)
+            for s in result["steps"]:
+                self.log("  • " + s)
+            if result.get("wifi"):
+                for b in result["wifi"]:
+                    self.log("  📶 SSID: {} | pass: {}".format(b["ssid"], b["pass"]))
+            self.log("▶ " + cfg_i18n.I18n.t("flashing"))
+            self.set_progress(55)
+            self.engine.flash()
+            self.set_progress(62)
+            self.log("⏳ " + cfg_i18n.I18n.t("waiting"))
+            deadline = time.time() + 240
+            back = False
+            while time.time() < deadline:
+                time.sleep(8)
+                self.set_progress(min(88, self.progress.get() + 2))
+                try:
+                    self.engine.detect()
+                    back = True
+                    break
+                except Exception:
+                    continue
+            if not back:
+                raise RuntimeError("modem did not come back")
+            self.set_progress(92)
+            self.log("▶ " + cfg_i18n.I18n.t("verifying"))
+            ver = self.engine.verify(self._wp_lan_ip(), work_dir, recipe)
+            self.log("✓ TR-069 URL: {}".format(ver.get("tr069", {}).get("URL", "—")))
+            self.log("✓ WANs: {}".format(len(ver.get("wans", []))))
+            self.set_progress(100)
+            self.log("✔ " + cfg_i18n.I18n.t("done"))
+        except Exception as e:
+            self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+        finally:
+            self.busy = False
+
+    def _wp_lan_ip(self):
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+        except OSError:
+            ip = "127.0.0.1"
+        finally:
+            s.close()
+        return ip
+
+    def run(self):
+        self.root.mainloop()
+
+
+if __name__ == "__main__":
+    App().run()
