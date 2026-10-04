@@ -15,13 +15,17 @@ REPO="Tobeseuss/configurator-wordpress-plugin"
 rm -f "configrator-v${VERSION}.zip"
 python -m zipfile -c "configrator-v${VERSION}.zip" configrator/
 
-# ۲) ساخت release
-PAYLOAD=$(cat <<EOF
-{"tag_name":"v${VERSION}","target_commitish":"main","name":"${TITLE}","body":$(python -c "import json,sys;print(json.dumps(open(sys.argv[1],encoding='utf-8').read()))" "$NOTES_FILE"),"draft":false,"prerelease":false}
-EOF
-)
+# ۲) ساخت release (payload در فایل — نقل‌قول مستقیم متن فارسی در bash خطا می‌دهد)
+python - "$VERSION" "$TITLE" "$NOTES_FILE" <<'PYEOF'
+import json, sys
+version, title, notes_file = sys.argv[1], sys.argv[2], sys.argv[3]
+notes = open(notes_file, encoding="utf-8").read() if notes_file != "/dev/null" else ""
+payload = {"tag_name": f"v{version}", "target_commitish": "main", "name": title, "body": notes, "draft": False, "prerelease": False}
+open("tools/release-payload.json", "w", encoding="utf-8").write(json.dumps(payload, ensure_ascii=False))
+PYEOF
 RESP=$(curl -s -X POST -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
-  "https://api.github.com/repos/${REPO}/releases" -d "${PAYLOAD}")
+  "https://api.github.com/repos/${REPO}/releases" -d @tools/release-payload.json)
+rm -f tools/release-payload.json
 RELEASE_ID=$(echo "$RESP" | grep -oE '"id": [0-9]+' | head -1 | grep -oE '[0-9]+')
 if [ -z "$RELEASE_ID" ]; then
   echo "release create failed:"; echo "$RESP" | head -5; exit 1
