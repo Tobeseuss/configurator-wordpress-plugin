@@ -13,3 +13,4 @@ logs/
 # سیستم
 Thumbs.db
 .DS_Store
+tools/release-payload.json
