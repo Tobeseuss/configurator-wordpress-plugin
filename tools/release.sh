@@ -11,9 +11,9 @@ NOTES_FILE="${3:-/dev/null}"
 TOKEN=$(cat tools/github-token.txt | tr -d '\r\n')
 REPO="Tobeseuss/configurator-wordpress-plugin"
 
-# ۱) ساخت zip پلاگین
+# ۱) ساخت zip پلاگین (با پایتون — zip بومی در Git Bash موجود نیست)
 rm -f "configrator-v${VERSION}.zip"
-(cd configrator && zip -qr "../configrator-v${VERSION}.zip" . -x "*.DS_Store")
+python -m zipfile -c "configrator-v${VERSION}.zip" configrator/
 
 # ۲) ساخت release
 PAYLOAD=$(cat <<EOF
