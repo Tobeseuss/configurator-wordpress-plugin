@@ -2,6 +2,8 @@
 
 پلاگین وردپرس برای پیکربندی خودکار مودم‌های فیبر نوری از طریق تلنت: شناسایی خودکار مدل، اعمال پروفایل تنظیمات (TR-069 یارا، WANها، وایفای رندوم)، بکاپ و راستی‌آزمایی — همه بدون نیاز به اینترنت، روی شبکه محلی.
 
+> **جدید در 0.5.0:** تنظیمات یارای پیش‌فرض استاندارد (۲ WAN + TR-069) به‌صورت پروفایل خودکار «یارا (پیش‌فرض)» برای همه مدل‌ها + «کد اتصال» ترکیبی (آدرس API + کلید در یک رشته) + پشتیبانی کامل کپی/پیست و راست‌کلیک در برنامه Configurator.
+
 > 📖 **راهنمای جامع فارسی برای مدیران** (طراحی سیستم، دستورات، نحوه کار): [`docs/مودم‌ها-راهنمای-جامع.md`](docs/مودم‌ها-راهنمای-جامع.md)
 > 🗂 سایر مستندات پروژه: [`project.md`](project.md) | [`worklog.md`](worklog.md) | [`projecthistory.md`](projecthistory.md)
 
@@ -18,7 +20,7 @@
 
 ```
 configrator/                    ← پلاگین وردپرس (نصب مستقیم در wp-content/plugins)
-├── configrator.php             ← بوت‌استرپ (نسخه 0.2.0)
+├── configrator.php             ← بوت‌استرپ (نسخه 0.5.0)
 ├── includes/
 │   ├── class-cfg-settings.php  ← تنظیمات سراسری (wp_options)
 │   ├── class-cfg-db.php        ← جداول مدل‌ها و پروفایل‌ها + تبدیل پروفایل→رِسیپی
@@ -27,7 +29,8 @@ configrator/                    ← پلاگین وردپرس (نصب مستقی
 │   ├── class-cfg-discovery.php ← شناسایی خودکار مدل + ساخت اسکیما و مستندات فارسی
 │   ├── class-cfg-telnet.php    ← کلاینت تلنت هوآوی (IAC، لاگین، su/shell، stty -echo)
 │   ├── class-cfg-tftp.php      ← سرور TFTP درون‌درخواستی (WRQ/RRQ)
-│   ├── class-cfg-xmlmod.php    ← موتور ویرایش درخت کانفیگ (TR-069/WAN/WiFi)
+│   ├── class-cfg-xmlmod.php    ← موتور ویرایش درخت کانفیگ (TR-069/WAN/WiFi + فیلدهای یارا)
+│   ├── class-cfg-yara.php      ← تنظیمات پیش‌فرض یارا (منبع واحد) + پروفایل خودکار هر مدل
 │   ├── class-cfg-driver.php    ← رابط درایور + کارخانه انتخاب درایور بر اساس مدل
 │   ├── class-cfg-driver-hg8120c.php ← درایور HG8120C (خانواده WAP Dopra) + بکاپ فریمور + بازگردانی
 │   └── class-cfg-ajax.php      ← همه مسیرهای REST (detect/ping/prepare/flash/verify/discover/models/profiles/backups/logs/toolmeta)

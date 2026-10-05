@@ -14,24 +14,37 @@ class Storage:
         self.backups = self.base / "backups"
         self.backups.mkdir(exist_ok=True)
 
-    # --- credentials (site + api key; asked only on first run) ---
+    # --- credentials (connection code = api_base + api key; asked only on first run) ---
     def creds_path(self):
         return self.base / "credentials.json"
 
-    def save_creds(self, site_url, api_key):
+    def save_creds(self, api_base, api_key):
+        """Store credentials. api_base is the full REST base (.../wp-json/configrator-api/v1)."""
         self.creds_path().write_text(
-            json.dumps({"site_url": site_url, "api_key": api_key}, ensure_ascii=False, indent=2),
+            json.dumps({"api_base": api_base, "api_key": api_key}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
     def load_creds(self):
+        """Load credentials; migrates the legacy {site_url, api_key} format."""
         p = self.creds_path()
         if not p.is_file():
             return None
         try:
-            return json.loads(p.read_text(encoding="utf-8"))
+            creds = json.loads(p.read_text(encoding="utf-8"))
         except ValueError:
             return None
+        if not isinstance(creds, dict):
+            return None
+        if creds.get("api_key") and not creds.get("api_base"):
+            # legacy format: site_url + key → build the API base and rewrite
+            from cfglib.api import normalize_api_base
+            base = normalize_api_base(creds.get("site_url", ""))
+            if base:
+                creds["api_base"] = base
+                creds.pop("site_url", None)
+                self.save_creds(creds["api_base"], creds["api_key"])
+        return creds
 
     def clear_creds(self):
         p = self.creds_path()

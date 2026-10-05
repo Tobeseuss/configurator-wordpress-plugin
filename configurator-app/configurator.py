@@ -1,8 +1,13 @@
 """Configurator — desktop app (Tkinter GUI, stdlib only).
 
-First run: asks for site URL + API key (stored in ~/.configurator/credentials.json,
-not asked again unless manually removed). Then downloads models/profiles from the
-site (sync) and applies them LOCALLY over telnet — fully offline capable.
+First run: asks for the combined CONNECTION CODE (API address + key, one string —
+like a QR payload but textual; from the panel: Users & API keys). Stored in
+~/.configurator/credentials.json, not asked again unless removed manually.
+Then downloads models/profiles from the site (sync) and applies them LOCALLY
+over telnet — fully offline capable.
+
+Clipboard: copy/cut/paste/select-all via keyboard (Ctrl+C/V/X/A) works on every
+field, and right-click shows a context menu with the same actions.
 """
 import json
 import threading
@@ -16,6 +21,156 @@ from cfglib import i18n as cfg_i18n
 from cfglib.storage import Storage
 
 
+def enable_clipboard(root):
+    """Keyboard shortcuts for copy/cut/paste/select-all on EVERY widget.
+
+    Bound via bind_all and returning 'break' so the default class bindings
+    don't run a second time (double paste on Windows). Also covers widgets
+    created later.
+    """
+    def focused():
+        return root.focus_get()
+
+    def via_event(name):
+        def handler(e):
+            w = focused()
+            if w is not None:
+                try:
+                    w.event_generate(name)
+                except tk.TclError:
+                    pass
+            return "break"
+        return handler
+
+    def copy_handler(e):
+        w = focused()
+        if w is None:
+            return "break"
+        cls = getattr(w, "winfo_class", lambda: "")()
+        try:
+            if cls in ("Entry", "TEntry"):
+                data = w.get()
+                if w.selection_present():
+                    data = w.selection_get()
+                w.clipboard_clear()
+                w.clipboard_append(data)
+            elif cls in ("Text", "tkText"):
+                data = w.get("sel.first", "sel.last") if w.tag_ranges("sel") else w.get("1.0", "end-1c")
+                w.clipboard_clear()
+                w.clipboard_append(data)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def cut_handler(e):
+        w = focused()
+        if w is None:
+            return "break"
+        try:
+            copy_handler(e)
+            if w.selection_present():
+                w.delete("sel.first", "sel.last")
+        except tk.TclError:
+            pass
+        return "break"
+
+    def paste_handler(e):
+        w = focused()
+        if w is None:
+            return "break"
+        try:
+            data = w.clipboard_get()
+        except tk.TclError:
+            return "break"
+        try:
+            if w.selection_present():
+                w.delete("sel.first", "sel.last")
+        except tk.TclError:
+            pass
+        try:
+            w.insert(tk.INSERT, data)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def select_all_handler(e):
+        w = focused()
+        if w is None:
+            return "break"
+        cls = getattr(w, "winfo_class", lambda: "")()
+        try:
+            if cls in ("Entry", "TEntry"):
+                w.select_range(0, tk.END)
+            elif cls in ("Text", "tkText"):
+                w.tag_add("sel", "1.0", "end-1c")
+        except tk.TclError:
+            pass
+        return "break"
+
+    root.bind_all("<Control-c>", copy_handler)
+    root.bind_all("<Control-C>", copy_handler)
+    root.bind_all("<Control-v>", paste_handler)
+    root.bind_all("<Control-V>", paste_handler)
+    root.bind_all("<Control-x>", cut_handler)
+    root.bind_all("<Control-X>", cut_handler)
+    root.bind_all("<Control-a>", select_all_handler)
+    root.bind_all("<Control-A>", select_all_handler)
+    root.bind_all("<Control-y>", paste_handler)  # X11 convention
+
+
+def attach_context_menu(widget, t):
+    """Right-click context menu (copy/cut/paste/select-all) on a widget."""
+    menu = tk.Menu(widget, tearoff=0)
+
+    def paste_cmd():
+        try:
+            data = widget.clipboard_get()
+        except tk.TclError:
+            return
+        try:
+            if widget.selection_present():
+                widget.delete("sel.first", "sel.last")
+        except tk.TclError:
+            pass
+        try:
+            widget.insert(tk.INSERT, data)
+        except tk.TclError:
+            pass
+
+    def has_selection():
+        try:
+            if widget.winfo_class() in ("Text", "tkText"):
+                return bool(widget.tag_ranges("sel"))
+            return bool(widget.selection_present())
+        except tk.TclError:
+            return False
+
+    def can_paste():
+        try:
+            return bool(widget.clipboard_get())
+        except tk.TclError:
+            return False
+
+    def popup(e):
+        menu.delete(0, "end")
+        menu.add_command(label=t("copy"), command=lambda: widget.event_generate("<<Copy>>"), state="normal" if has_selection() else "disabled")
+        try:
+            if widget.winfo_class() == "Entry":
+                menu.add_command(label=t("cut"), command=lambda: widget.event_generate("<<Cut>>"), state="normal" if has_selection() else "disabled")
+        except tk.TclError:
+            pass
+        menu.add_command(label=t("paste"), command=paste_cmd, state="normal" if can_paste() else "disabled")
+        menu.add_command(label=t("select_all"), command=lambda: widget.event_generate("<<SelectAll>>"))
+        try:
+            menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    widget.bind("<Button-3>", popup)
+    widget.bind("<Button-2>", popup)  # macOS middle-click convention
+
+
 class App:
     def __init__(self):
         self.storage = Storage()
@@ -27,6 +182,7 @@ class App:
         self.root = tk.Tk()
         self.root.title(cfg_i18n.I18n.t("app_title"))
         self.root.geometry("880x640")
+        enable_clipboard(self.root)
 
         if not self.creds:
             self.show_connect_dialog()
@@ -34,38 +190,64 @@ class App:
         if self.creds:
             self.set_status()
 
+    # ---------- clipboard helpers ----------
+    def paste_from_clipboard(self, entry):
+        try:
+            data = entry.clipboard_get()
+        except tk.TclError:
+            return
+        entry.delete(0, tk.END)
+        entry.insert(0, data.strip())
+
     # ---------- connect dialog (first run / manual reset) ----------
     def show_connect_dialog(self):
         dlg = tk.Toplevel(self.root)
         dlg.title(cfg_i18n.I18n.t("app_title"))
-        dlg.geometry("520x220")
+        dlg.geometry("620x260")
         dlg.grab_set()
         frm = ttk.Frame(dlg, padding=14)
         frm.pack(fill="both", expand=True)
-        ttk.Label(frm, text=cfg_i18n.I18n.t("site_url")).grid(row=0, column=0, sticky="w")
-        url = ttk.Entry(frm, width=52)
-        url.grid(row=0, column=1, pady=4)
+
+        ttk.Label(frm, text=cfg_i18n.I18n.t("connection_code")).grid(row=0, column=0, sticky="w")
+        code = ttk.Entry(frm, width=58)
+        code.grid(row=1, column=0, columnspan=2, pady=4, sticky="we")
         if self.creds:
-            url.insert(0, self.creds.get("site_url", ""))
-        ttk.Label(frm, text=cfg_i18n.I18n.t("api_key")).grid(row=1, column=0, sticky="w")
-        key = ttk.Entry(frm, width=52)
-        key.grid(row=1, column=1, pady=4)
+            code.insert(0, "{}#{}".format(self.creds.get("api_base", ""), self.creds.get("api_key", "")))
+        ttk.Button(frm, text=cfg_i18n.I18n.t("paste"), command=lambda: self.paste_from_clipboard(code)).grid(
+            row=1, column=2, padx=6)
+        ttk.Label(frm, text=cfg_i18n.I18n.t("connection_code_hint"), wraplength=560, foreground="#555").grid(
+            row=2, column=0, columnspan=3, sticky="w")
+        ttk.Label(frm, text=cfg_i18n.I18n.t("connection_code_example"), foreground="#888").grid(
+            row=3, column=0, columnspan=3, sticky="w")
         status = ttk.Label(frm, text="")
-        status.grid(row=3, column=0, columnspan=2)
+        status.grid(row=5, column=0, columnspan=3)
+        frm.columnconfigure(0, weight=1)
+        attach_context_menu(code, cfg_i18n.I18n.t)
 
         def save():
+            raw = code.get().strip()
+            if not raw:
+                status.config(text=cfg_i18n.I18n.t("invalid_code"))
+                return
             try:
-                client = cfg_api.ApiClient(url.get().strip(), key.get().strip())
+                base, key = cfg_api.parse_connection_code(raw)
+                if not base and self.creds:
+                    base = self.creds.get("api_base", "")  # key-only paste → keep saved address
+                if not base:
+                    status.config(text=cfg_i18n.I18n.t("invalid_code"))
+                    return
+                client = cfg_api.ApiClient(base, key)
                 client.handshake()
             except Exception as e:
                 status.config(text=str(e))
                 return
-            self.storage.save_creds(url.get().strip(), key.get().strip())
+            self.storage.save_creds(base, key)
             self.creds = self.storage.load_creds()
-            messagebox.showinfo("", cfg_i18n.I18n.t("key_saved"))
+            messagebox.showinfo("", cfg_i18n.I18n.t("code_saved"))
             dlg.destroy()
 
-        ttk.Button(frm, text=cfg_i18n.I18n.t("connect"), command=save).grid(row=2, column=1, sticky="e", pady=8)
+        ttk.Button(frm, text=cfg_i18n.I18n.t("connect"), command=save).grid(row=4, column=0, sticky="w", pady=8)
+        dlg.bind("<Return>", lambda e: save())
 
     # ---------- main UI ----------
     def build_ui(self):
@@ -110,6 +292,9 @@ class App:
         self.log_box.pack(fill="both", expand=True, padx=8, pady=(2, 8))
         self.progress = ttk.Progressbar(self.root, mode="determinate")
         self.progress.pack(fill="x", padx=8, pady=(0, 8))
+
+        attach_context_menu(self.host_entry, cfg_i18n.I18n.t)
+        attach_context_menu(self.log_box, cfg_i18n.I18n.t)
 
         self.reload_models()
 
@@ -159,9 +344,11 @@ class App:
     def set_status(self):
         db = self.storage.load_db() or {}
         user = (db.get("user") or {}).get("login", "?")
-        self.status_lbl.config(text="{}: {} | {}: {}".format(
+        api_base = (self.creds or {}).get("api_base", "—")
+        self.status_lbl.config(text="{}: {} | {}: {} | {}: {}".format(
             cfg_i18n.I18n.t("connected_as"), user,
-            cfg_i18n.I18n.t("last_sync"), (db.get("generated_at") or "—")[:19]))
+            cfg_i18n.I18n.t("last_sync"), (db.get("generated_at") or "—")[:19],
+            cfg_i18n.I18n.t("api_base_label"), api_base))
 
     def run_threaded(self, fn):
         if self.busy:
@@ -176,7 +363,7 @@ class App:
 
     def _refresh_db(self):
         try:
-            client = cfg_api.ApiClient(self.creds["site_url"], self.creds["api_key"])
+            client = cfg_api.ApiClient(self.creds["api_base"], self.creds["api_key"])
             self.log("⟳ " + cfg_i18n.I18n.t("refresh_db"))
             sync = client.sync()
             self.storage.save_db(sync)

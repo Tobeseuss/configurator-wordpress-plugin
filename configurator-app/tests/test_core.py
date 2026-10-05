@@ -153,5 +153,116 @@ check(loaded and loaded["models"][0]["display_name"] == "Zoltrix HG8120C", "ذخ
 r2 = recipe_from_profile(loaded["models"][0], loaded["assignments"][0]["data"])
 check(r2.get("acs_enable") == 1, "رِسیپی از دیتابیس سینک‌شده")
 
+print("=== 4) connection code (combined API address + key) ===")
+from cfglib.api import parse_connection_code, normalize_api_base  # noqa: E402
+
+base, key = parse_connection_code("https://site.com/wp-json/configrator-api/v1#cfgk_abc123")
+check(base == "https://site.com/wp-json/configrator-api/v1" and key == "cfgk_abc123", "فرمت کانونی: api_base#key")
+base, key = parse_connection_code("cfgc://https://site.com/wp-json/configrator-api/v1#cfgk_abc123")
+check(base == "https://site.com/wp-json/configrator-api/v1" and key == "cfgk_abc123", "پیشوند cfgc://")
+base, key = parse_connection_code("https://site.com cfgk_abc123")
+check(base == "https://site.com/wp-json/configrator-api/v1" and key == "cfgk_abc123", "فرمت ساده: آدرس + کلید با فاصله")
+base, key = parse_connection_code("cfgk_abc123")
+check(base == "" and key == "cfgk_abc123", "فقط کلید (بدون آدرس)")
+check(normalize_api_base("https://site.com") == "https://site.com/wp-json/configrator-api/v1", "نرمال‌سازی: افزودن /wp-json به آدرس سایت")
+check(normalize_api_base("https://site.com/wp-json/configrator-api/v1/") == "https://site.com/wp-json/configrator-api/v1", "نرمال‌سازی: حذف اسلش انتهایی")
+try:
+    parse_connection_code("")
+    check(False, "کد خالی باید خطا بدهد")
+except Exception:
+    check(True, "کد خالی خطا داد")
+
+print("=== 5) Yara defaults → XML apply (python port) ===")
+YARA_WANS = [
+    {"service": "INTERNET", "ex_service": "TR069_VOIP_IPTV_INTERNET", "type": "ppp", "enabled": 1,
+     "protocol": "ipv4", "vlan_enable": 1, "vlan": "800", "dot1p_policy": "Specified", "dot1p": "0",
+     "mru": "1492", "ppp_user": "yaraacs@acs", "ppp_pass": "yaraacs", "lcp": 0, "bind_all": 1,
+     "nat": 1, "nat_type": "0", "dns_override": 0, "mcast_vlan": ""},
+    {"service": "VOIP", "ex_service": "", "type": "ip", "enabled": 1, "protocol": "ipv4",
+     "vlan_enable": 1, "vlan": "700", "dot1p_policy": "Specified", "dot1p": "5", "mtu": "1500",
+     "addressing": "DHCP", "vendor_id": "", "user_id": "", "nat": 1, "nat_type": "0", "dns_override": 0},
+]
+ymod = XmlMod().load(REAL_XML)
+ymod.set_management_server({"enable": 1, "url": "http://yaraacs.tci.ir:7547", "user": "yaraacs",
+                            "pass": "yaraacs@Acs", "cr_user": "yaraacs", "cr_pass": "yaraacs@Acs",
+                            "interval": 30, "inform_time": "", "dscp": 0})
+ymod.apply_wan_recipe(YARA_WANS)
+yout = ymod.save()
+import xml.etree.ElementTree as ET2  # noqa: E402
+ET2.fromstring(yout)
+yroot = ET2.fromstring(yout)
+yp = yv = None
+for el in yroot.iter("WANPPPConnectionInstance"):
+    if el.get("X_HW_SERVICELIST") == "INTERNET":
+        yp = el
+for el in yroot.iter("WANIPConnectionInstance"):
+    if el.get("X_HW_SERVICELIST") == "VOIP":
+        yv = el
+check(yp is not None and yp.get("X_HW_ExServiceList") == "TR069_VOIP_IPTV_INTERNET", "پایتون: ExServiceList WAN۱")
+check(yp is not None and yp.get("MaxMRUSize") == "1492" and yp.get("X_HW_LcpEchoReqCheck") == "0", "پایتون: MRU + LCP=off WAN۱")
+check(yp is not None and yp.get("X_HW_ConnectionControl") == "4294967295" and yp.get("X_HW_PriPolicy") == "Specified", "پایتون: Binding + سیاست 802.1p WAN۱")
+check(yp is not None and yp.get("Username") == "yaraacs@acs" and yp.get("Password") == "yaraacs", "پایتون: اعتبارنامه PPP WAN۱")
+check(yp is not None and yp.get("X_HW_NatType") == "0" and yp.get("DNSOverrideAllowed") == "0", "پایتون: NAT Type + DNS Override WAN۱")
+check(yv is not None and yv.get("X_HW_VLAN") == "700" and yv.get("X_HW_PRI") == "5", "پایتون: VLAN700/802.1p=5 WAN۲")
+check(yv is not None and yv.get("MaxMTUSize") == "1500" and yv.get("AddressingType") == "DHCP", "پایتون: MTU + DHCP WAN۲")
+yms2 = yroot.find("ManagementServer")
+check(yms2 is not None and yms2.get("Password") == "yaraacs@Acs" and yms2.get("X_HW_DSCP") == "0", "پایتون: TR-069 یارا + DSCP")
+
+# پروفایل یارا (data نقطه‌دار) → رِسیپی → پذیرش کامل توسط xmlmod
+yara_schema = {"groups": [
+    {"id": "tr069", "map": {"enable": "acs_enable", "url": "acs_url", "user": "acs_user", "pass": "acs_pass",
+                            "cr_user": "cr_user", "cr_pass": "cr_pass", "interval": "inform_interval",
+                            "inform_time": "inform_time", "dscp": "dscp"},
+     "field_types": {"enable": "bool", "dscp": "number"},
+     "fields": [{"id": "enable", "type": "bool"}, {"id": "url"}, {"id": "user"}, {"id": "pass"},
+                {"id": "cr_user"}, {"id": "cr_pass"}, {"id": "interval"}, {"id": "inform_time"}, {"id": "dscp", "type": "number"}]},
+    {"id": "wan_internet", "service": "INTERNET",
+     "fields": [{"id": "enable", "type": "bool"}, {"id": "type"}, {"id": "ex_service"}, {"id": "protocol"},
+                {"id": "vlan_enable", "type": "bool"}, {"id": "vlan"}, {"id": "dot1p_policy"}, {"id": "pri"},
+                {"id": "mru"}, {"id": "ppp_user"}, {"id": "ppp_pass"}, {"id": "lcp", "type": "bool"},
+                {"id": "bind_all", "type": "bool"}, {"id": "nat", "type": "bool"}, {"id": "nat_type"},
+                {"id": "dns_override", "type": "bool"}, {"id": "mcast_vlan"}]},
+    {"id": "wan_voip", "service": "VOIP",
+     "fields": [{"id": "enable", "type": "bool"}, {"id": "type"}, {"id": "protocol"},
+                {"id": "vlan_enable", "type": "bool"}, {"id": "vlan"}, {"id": "dot1p_policy"}, {"id": "pri"},
+                {"id": "mtu"}, {"id": "addressing"}, {"id": "vendor_id"}, {"id": "user_id"},
+                {"id": "nat", "type": "bool"}, {"id": "nat_type"}, {"id": "dns_override", "type": "bool"}]},
+]}
+yara_profile_data = {
+    "tr069.enable": "1", "tr069.url": "http://yaraacs.tci.ir:7547", "tr069.user": "yaraacs",
+    "tr069.pass": "yaraacs@Acs", "tr069.cr_user": "yaraacs", "tr069.cr_pass": "yaraacs@Acs",
+    "tr069.interval": "30", "tr069.inform_time": "", "tr069.dscp": "0",
+    "wan_internet.enable": "1", "wan_internet.type": "ppp", "wan_internet.ex_service": "TR069_VOIP_IPTV_INTERNET",
+    "wan_internet.protocol": "ipv4", "wan_internet.vlan_enable": "1", "wan_internet.vlan": "800",
+    "wan_internet.dot1p_policy": "Specified", "wan_internet.pri": "0", "wan_internet.mru": "1492",
+    "wan_internet.ppp_user": "yaraacs@acs", "wan_internet.ppp_pass": "yaraacs", "wan_internet.lcp": "0",
+    "wan_internet.bind_all": "1", "wan_internet.nat": "1", "wan_internet.nat_type": "0",
+    "wan_internet.dns_override": "0", "wan_internet.mcast_vlan": "",
+    "wan_voip.enable": "1", "wan_voip.type": "ip", "wan_voip.protocol": "ipv4", "wan_voip.vlan_enable": "1",
+    "wan_voip.vlan": "700", "wan_voip.dot1p_policy": "Specified", "wan_voip.pri": "5", "wan_voip.mtu": "1500",
+    "wan_voip.addressing": "DHCP", "wan_voip.vendor_id": "", "wan_voip.user_id": "",
+    "wan_voip.nat": "1", "wan_voip.nat_type": "0", "wan_voip.dns_override": "0",
+}
+yr = recipe_from_profile({"schema": yara_schema}, yara_profile_data)
+check(yr.get("acs_pass") == "yaraacs@Acs" and yr.get("dscp") == 0, "رِسیپی یارا: TR-069 + DSCP عددی")
+check(len(yr.get("wans", [])) == 2 and yr["wans"][0].get("ex_service") == "TR069_VOIP_IPTV_INTERNET", "رِسیپی یارا: ex_service")
+check(yr["wans"][0].get("lcp") == 0 and yr["wans"][0].get("bind_all") == 1, "رِسیپی یارا: فیلدهای bool WAN۱")
+wmod = XmlMod().load(REAL_XML)
+wmod.set_management_server(yr)
+wmod.apply_wan_recipe(yr["wans"])
+chk2 = XmlMod().load(wmod.save())
+w2 = {w["service"]: w for w in chk2.list_wans()}
+check(w2.get("INTERNET", {}).get("vlan") == "800" and w2.get("INTERNET", {}).get("mru") == "1492", "پروفایل یارا → اعمال کامل: WAN اینترنت")
+check(w2.get("VOIP", {}).get("vlan") == "700" and w2.get("VOIP", {}).get("mtu") == "1500", "پروفایل یارا → اعمال کامل: WAN صوت")
+
+print("=== 6) storage migration (legacy site_url → api_base) ===")
+st2 = Storage(base=str(APP / "tests" / "_tmp_storage_migrate"))
+legacy = {"site_url": "https://site.com", "api_key": "cfgk_old"}
+st2.creds_path().write_text(json.dumps(legacy), encoding="utf-8")
+migrated = st2.load_creds()
+check(migrated is not None and migrated.get("api_base") == "https://site.com/wp-json/configrator-api/v1",
+      "مهاجرت site_url → api_base: {}".format((migrated or {}).get("api_base")))
+check((migrated or {}).get("api_key") == "cfgk_old", "حفظ کلید در مهاجرت")
+
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

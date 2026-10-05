@@ -1,23 +1,85 @@
-"""Configrator API client — talks to the WordPress plugin's central API."""
+"""Configrator API client — talks to the WordPress plugin's central API.
+
+Connection code (combined, like a QR payload but textual):
+    <api_base>#<api_key>
+e.g.  https://site.com/wp-json/configrator-api/v1#cfgk_ab12...
+The app accepts this single string; the address and the key are split on '#'.
+Legacy "site_url + key" credentials are migrated automatically.
+"""
 import json
+import re
 import urllib.request
 import urllib.error
+
+API_SUFFIX = "/wp-json/configrator-api/v1"
 
 
 class ApiError(Exception):
     pass
 
 
+def normalize_api_base(base):
+    """Ensure the base points at .../wp-json/configrator-api/v1."""
+    base = (base or "").strip().rstrip("/")
+    if not base:
+        return ""
+    if not base.lower().startswith(("http://", "https://")):
+        base = "http://" + base
+    if API_SUFFIX not in base:
+        # tolerate trailing slashes / partial paths
+        if base.endswith("/wp-json"):
+            base += API_SUFFIX[len("/wp-json"):]
+        else:
+            base += API_SUFFIX
+    return base
+
+
+def parse_connection_code(code):
+    """Parse a combined connection code into (api_base, api_key).
+
+    Accepted forms:
+      1. https://site.com/wp-json/configrator-api/v1#cfgk_xxx   (canonical)
+      2. cfgc://https://site.com/wp-json/configrator-api/v1#cfgk_xxx
+      3. https://site.com cfgk_xxx   (space / comma / pipe / semicolon separated)
+      4. cfgk_xxx                    (key only — needs a previously saved address)
+    """
+    code = (code or "").strip()
+    if not code:
+        raise ApiError("کد اتصال خالی است")
+    if code.lower().startswith("cfgc://"):
+        code = code[len("cfgc://"):].strip()
+
+    if "#" in code:
+        base, _, key = code.rpartition("#")
+        base = base.strip().strip("/")
+        key = key.strip()
+    else:
+        parts = [p for p in re.split(r"[\s,;|]+", code) if p]
+        base = next((p for p in parts if p.lower().startswith(("http://", "https://"))), "")
+        key = next((p for p in parts if p != base and p.startswith("cfgk_")),
+                   next((p for p in parts if p != base and len(p) >= 20), ""))
+        base = base.strip("/")
+    if not key:
+        raise ApiError("کلید API در کد اتصال پیدا نشد")
+    return normalize_api_base(base), key
+
+
 class ApiClient:
     """Central-API client. Auth: X-Configrator-Key header."""
 
-    def __init__(self, site_url, api_key, timeout=30):
-        self.site_url = (site_url or "").rstrip("/")
+    def __init__(self, api_base, api_key, timeout=30):
+        # Accepts either the full API base or a legacy site URL.
+        self.api_base = normalize_api_base(api_base)
         self.api_key = (api_key or "").strip()
         self.timeout = timeout
 
+    @classmethod
+    def from_connection_code(cls, code, timeout=30):
+        base, key = parse_connection_code(code)
+        return cls(base, key, timeout=timeout)
+
     def _url(self, path):
-        return "{}/wp-json/configrator-api/v1/{}".format(self.site_url, path.lstrip("/"))
+        return "{}/{}".format(self.api_base, path.lstrip("/"))
 
     def _get(self, path):
         req = urllib.request.Request(

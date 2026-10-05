@@ -253,6 +253,14 @@ def recipe_from_profile(model, data):
                     val = data[key]
                     if ftypes.get(fid) == "bool":
                         val = 1 if str(val) in ("1", "true", "True") else 0
+                    elif ftypes.get(fid) == "number":
+                        try:
+                            val = int(val)
+                        except (TypeError, ValueError):
+                            try:
+                                val = float(val)
+                            except (TypeError, ValueError):
+                                pass
                     recipe[recipe_key] = val
             continue
         if gid.startswith("wan_") and g.get("service"):

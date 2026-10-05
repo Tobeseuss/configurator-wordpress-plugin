@@ -53,6 +53,10 @@ class XmlMod:
         if p.get("interval"):
             set_attr("PeriodicInformEnable", "1")
             set_attr("PeriodicInformInterval", str(int(p["interval"])))
+        if "inform_time" in p:
+            set_attr("PeriodicInformTime", str(p.get("inform_time") or ""))
+        if p.get("dscp") is not None:
+            set_attr("X_HW_DSCP", str(int(p["dscp"])))
         return changes
 
     # ---------- WANs ----------
@@ -69,6 +73,17 @@ class XmlMod:
                         "pri": inst.get("X_HW_PRI", ""),
                         "enable": inst.get("Enable", ""),
                         "user": inst.get("Username", ""),
+                        # فیلدهای توسعه‌یافته یارا
+                        "ex_service": inst.get("X_HW_ExServiceList", ""),
+                        "mru": inst.get("MaxMRUSize", ""),
+                        "mtu": inst.get("MaxMTUSize", ""),
+                        "dot1p_policy": inst.get("X_HW_PriPolicy", ""),
+                        "nat_type": inst.get("X_HW_NatType", ""),
+                        "lcp": inst.get("X_HW_LcpEchoReqCheck", ""),
+                        "dns_override": inst.get("DNSOverrideAllowed", ""),
+                        "mcast_vlan": inst.get("X_HW_MultiCastVLAN", ""),
+                        "bind_all": inst.get("X_HW_ConnectionControl", ""),
+                        "addressing": inst.get("AddressingType", ""),
                     })
         return out
 
@@ -104,15 +119,43 @@ class XmlMod:
             "X_HW_PRI": wan.get("pri"),
             "X_HW_BindPhyPortInfo": wan.get("bind"),
             "X_HW_TR069FLAG": "1" if wan["service"].upper() == "TR069" else None,
+            # --- فیلدهای توسعه‌یافته یارا ---
+            "X_HW_ExServiceList": str(wan["ex_service"]).upper() if wan.get("ex_service") is not None else None,
+            "X_HW_VLANMode": "2" if wan.get("vlan_enable") else ("0" if "vlan_enable" in wan else None),
+            "X_HW_PriPolicy": str(wan["dot1p_policy"]) if wan.get("dot1p_policy") else None,
+            "X_HW_LcpEchoReqCheck": "1" if wan.get("lcp") else ("0" if "lcp" in wan else None),
+            "X_HW_ConnectionControl": "4294967295" if wan.get("bind_all") else ("0" if "bind_all" in wan else None),
+            "X_HW_NatType": str(wan["nat_type"]) if str(wan.get("nat_type", "")) != "" else None,
+            "DNSOverrideAllowed": "1" if wan.get("dns_override") else ("0" if "dns_override" in wan else None),
+            "X_HW_MultiCastVLAN": ("4294967295" if str(wan.get("mcast_vlan", "")) == "" else str(wan["mcast_vlan"])) if "mcast_vlan" in wan else None,
+            "X_HW_IPMode": self._ip_mode(wan.get("protocol"), "mode") if "protocol" in wan else None,
+            "X_HW_IPv4Enable": self._ip_mode(wan.get("protocol"), "v4") if "protocol" in wan else None,
+            "X_HW_IPv6Enable": self._ip_mode(wan.get("protocol"), "v6") if "protocol" in wan else None,
+            "X_HW_VenderClassID": str(wan.get("vendor_id", "")) if (not is_ppp and "vendor_id" in wan) else None,
+            "X_HW_ClientID": str(wan.get("user_id", "")) if (not is_ppp and "user_id" in wan) else None,
         })
         if is_ppp:
             self._set_attrs(inst, {
                 "Username": wan.get("ppp_user") or None,
                 "Password": wan.get("ppp_pass") or None,
                 "TransportType": "PPPoE",
+                "MaxMRUSize": str(wan["mru"]) if str(wan.get("mru", "")) != "" else None,
             })
         else:
-            self._set_attrs(inst, {"AddressingType": wan.get("addressing", "DHCP")})
+            self._set_attrs(inst, {
+                "AddressingType": wan.get("addressing", "DHCP"),
+                "MaxMTUSize": str(wan["mtu"]) if str(wan.get("mtu", "")) != "" else None,
+            })
+
+    @staticmethod
+    def _ip_mode(protocol, what):
+        """Map recipe protocol to device values (X_HW_IPMode/IPv4Enable/IPv6Enable)."""
+        table = {
+            "ipv4": {"mode": "0", "v4": "1", "v6": "0"},
+            "ipv6": {"mode": "1", "v4": "0", "v6": "1"},
+            "dual": {"mode": "2", "v4": "1", "v6": "1"},
+        }
+        return table.get(str(protocol or "").lower(), {}).get(what)
 
     def _create_wan(self, wan):
         cdevs = list(self.root.iter("WANConnectionDeviceInstance"))
@@ -181,6 +224,39 @@ class XmlMod:
                 "X_HW_IPv6MultiCastVLAN": "-1", "X_HW_VenderClassID": "",
                 "X_HW_ClientID": "", "X_HW_IPoEName": "", "X_HW_IPoEPassword": "",
             })
+
+        # اعمال مقادیر رِسیپی روی فیلدهای توسعه‌یافته یارا (روی قالب پیش‌فرض).
+        if "ex_service" in wan:
+            common["X_HW_ExServiceList"] = str(wan["ex_service"]).upper()
+        if "vlan_enable" in wan:
+            common["X_HW_VLANMode"] = "2" if wan.get("vlan_enable") else "0"
+        if wan.get("dot1p_policy"):
+            common["X_HW_PriPolicy"] = str(wan["dot1p_policy"])
+        if str(wan.get("dot1p", "")) != "":
+            common["X_HW_PRI"] = str(wan["dot1p"])
+        if "lcp" in wan:
+            common["X_HW_LcpEchoReqCheck"] = "1" if wan.get("lcp") else "0"
+        if "bind_all" in wan:
+            common["X_HW_ConnectionControl"] = "4294967295" if wan.get("bind_all") else "0"
+        if str(wan.get("nat_type", "")) != "":
+            common["X_HW_NatType"] = str(wan["nat_type"])
+        if "dns_override" in wan:
+            common["DNSOverrideAllowed"] = "1" if wan.get("dns_override") else "0"
+        if "mcast_vlan" in wan:
+            common["X_HW_MultiCastVLAN"] = ("4294967295" if str(wan.get("mcast_vlan", "")) == ""
+                                            else str(wan["mcast_vlan"]))
+        if "protocol" in wan:
+            common["X_HW_IPMode"] = self._ip_mode(wan.get("protocol"), "mode") or common["X_HW_IPMode"]
+            common["X_HW_IPv4Enable"] = self._ip_mode(wan.get("protocol"), "v4") or common["X_HW_IPv4Enable"]
+            common["X_HW_IPv6Enable"] = self._ip_mode(wan.get("protocol"), "v6") or common["X_HW_IPv6Enable"]
+        if is_ppp and str(wan.get("mru", "")) != "":
+            common["MaxMRUSize"] = str(wan["mru"])
+        if not is_ppp:
+            if str(wan.get("mtu", "")) != "":
+                common["MaxMTUSize"] = str(wan["mtu"])
+            common["X_HW_VenderClassID"] = str(wan.get("vendor_id", ""))
+            common["X_HW_ClientID"] = str(wan.get("user_id", ""))
+
         for k, v in common.items():
             inst.set(k, v)
 
