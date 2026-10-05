@@ -822,7 +822,8 @@ def cfg_test(params, ctx):
             models = (data or {}).get("models") or []
             out["sync_ok"] = True
             out["models_count"] = len(models)
-            out["models"] = [m.get("model") or m.get("name") or "?" for m in models][:20]
+            out["models"] = [str(m.get("display_name") or m.get("slug") or m.get("model")
+                                 or m.get("name") or "?") for m in models][:20]
         except Exception as e:
             out["sync_ok"] = False
             out["sync_error"] = str(e)[:300]
