@@ -28,6 +28,7 @@ from tkinter import ttk, messagebox, scrolledtext
 from cfglib import api as cfg_api
 from cfglib import engine as cfg_engine
 from cfglib import i18n as cfg_i18n
+from cfglib import __version__ as APP_VERSION
 from cfglib.license import License
 from cfglib.storage import Storage
 
@@ -192,7 +193,7 @@ class App:
         self.license = License(self.storage)
 
         self.root = tk.Tk()
-        self.root.title(cfg_i18n.I18n.t("app_title"))
+        self.root.title("{}  ·  v{}".format(cfg_i18n.I18n.t("app_title"), APP_VERSION))
         self.root.geometry("880x640")
         enable_clipboard(self.root)
 
@@ -218,8 +219,8 @@ class App:
     # ---------- connect dialog (first run / manual reset) ----------
     def show_connect_dialog(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title(cfg_i18n.I18n.t("app_title"))
-        dlg.geometry("620x260")
+        dlg.title("{}  ·  v{}".format(cfg_i18n.I18n.t("app_title"), APP_VERSION))
+        dlg.geometry("660x490")
         dlg.grab_set()
         frm = ttk.Frame(dlg, padding=14)
         frm.pack(fill="both", expand=True)
@@ -239,6 +240,61 @@ class App:
         status.grid(row=5, column=0, columnspan=3)
         frm.columnconfigure(0, weight=1)
         attach_context_menu(code, cfg_i18n.I18n.t)
+
+        def run_diag():
+            """Step-by-step connection diagnosis — v0.7.2 (پاسخ به باگ‌ریپورت اتصال)."""
+            if diag_busy["on"]:
+                return
+            raw = code.get().strip()
+            try:
+                base, key = cfg_api.parse_connection_code(raw)
+                if not base and self.creds:
+                    base = self.creds.get("api_base", "")
+                if not base or not key:
+                    status.config(text=cfg_i18n.I18n.t("invalid_code"))
+                    return
+            except Exception as e:
+                status.config(text=str(e))
+                return
+            diag_busy["on"] = True
+            client = cfg_api.ApiClient(base, key)
+            report.config(state="normal")
+            report.delete("1.0", "end")
+            report.insert("end", "— " + cfg_i18n.I18n.t("diag_running") + "\n")
+            report.see("end")
+            report.config(state="disabled")
+
+            def put(line):
+                def app():
+                    report.config(state="normal")
+                    report.insert("end", line + "\n")
+                    report.see("end")
+                    report.config(state="disabled")
+                dlg.after(0, app)
+
+            def worker():
+                ok_all = True
+                try:
+                    for st in client.diagnose_iter():
+                        if st.get("ok"):
+                            mark = "⚠ " if st.get("warn") else "✓ "
+                        else:
+                            mark, ok_all = "✗ ", False
+                        label = cfg_i18n.I18n.t("diag_step_" + st["step"])
+                        if st.get("kind"):
+                            label += " — " + cfg_i18n.I18n.t("diag_" + st["kind"])
+                        if st.get("detail"):
+                            label += "  [{}]".format(st["detail"])
+                        put(mark + label)
+                except Exception as e:  # noqa: BLE001 — diagnosis must never crash the dialog
+                    put("✗ {}: {}".format(cfg_i18n.I18n.t("diag_error"), e))
+                    ok_all = False
+                put(cfg_i18n.I18n.t("diag_verdict_ok") if ok_all else cfg_i18n.I18n.t("diag_verdict_fail"))
+                diag_busy["on"] = False
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        diag_busy = {"on": False}
 
         def save():
             raw = code.get().strip()
@@ -263,7 +319,16 @@ class App:
             messagebox.showinfo("", cfg_i18n.I18n.t("code_saved"))
             dlg.destroy()
 
-        ttk.Button(frm, text=cfg_i18n.I18n.t("connect"), command=save).grid(row=4, column=0, sticky="w", pady=8)
+        btns = ttk.Frame(frm)
+        btns.grid(row=4, column=0, columnspan=3, sticky="w", pady=8)
+        ttk.Button(btns, text=cfg_i18n.I18n.t("connect"), command=save).pack(side="left")
+        ttk.Button(btns, text=cfg_i18n.I18n.t("diagnose"), command=run_diag).pack(side="left", padx=8)
+
+        ttk.Label(frm, text=cfg_i18n.I18n.t("diag_report"), foreground="#555").grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        report = scrolledtext.ScrolledText(frm, height=9, font=("Consolas", 9), state="disabled")
+        report.grid(row=7, column=0, columnspan=3, sticky="we")
+
         dlg.bind("<Return>", lambda e: save())
 
     # ---------- main UI ----------
@@ -389,7 +454,7 @@ class App:
     # ---------- license renewal window (Principle 8) ----------
     def show_license_window(self):
         t = cfg_i18n.I18n.t
-        self.root.title(t("license_locked_title"))
+        self.root.title("{}  ·  v{}".format(t("license_locked_title"), APP_VERSION))
         frm = ttk.Frame(self.root, padding=18)
         frm.pack(fill="both", expand=True)
         ttk.Label(frm, text=t("license_locked_title"), font=("", 13, "bold")).pack(anchor="w", pady=(0, 8))

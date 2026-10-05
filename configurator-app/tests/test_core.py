@@ -481,5 +481,80 @@ except ApiError as e:
           "پاسخ غیر JSON → پیام فارسی قابل‌فهم (نه Expecting value)")
 srv3.shutdown()
 
+print("=== 11) v0.7.2 — tolerant connection-code parsing + connection diagnostics ===")
+from cfglib import __version__ as APP_VERSION  # noqa: E402
+from cfglib.api import parse_connection_code as parse_code  # noqa: E402
+
+CANON_KEY = "cfgk_" + "a" * 40
+CANON_BASE = "https://site.com/wp-json/configrator-api/v1"
+
+b, k = parse_code("6https://site.com/wp-json/configrator-api/v1#" + CANON_KEY)
+check(b == CANON_BASE and k == CANON_KEY,
+      "کاراکتر سرگردان قبل از آدرس («6https://…») حذف می‌شود — باگ‌ریپورت کاربر")
+
+b, k = parse_code("\u200f\"" + CANON_BASE + "#" + CANON_KEY + "؛\"\u200c")
+check(b == CANON_BASE and k == CANON_KEY, "علامت RTL/صفر-عرض و کوتیشن دور کد حذف می‌شود")
+
+b, k = parse_code(CANON_BASE.replace("/v1", "/\n  v1") + "  #" + CANON_KEY)
+check(b == CANON_BASE and k == CANON_KEY, "پیست چندخطی/خط‌شکسته داخل کد بی‌ضرر است")
+
+b, k = parse_code("x cfgc://" + CANON_BASE + "#" + CANON_KEY)
+check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زبالهٔ قبلش هم پارس می‌شود")
+
+b, k = parse_code("«" + CANON_KEY + "».")
+check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
+
+check(APP_VERSION == "0.7.2", "نسخهٔ برنامه 0.7.2 است (در عنوان پنجره نمایش داده می‌شود)")
+
+cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
+steps = list(cli.diagnose_iter())
+check(steps[0]["step"] == "parse" and steps[0]["ok"] is True, "تشخیص: مرحلهٔ پارس اول گزارش می‌شود")
+check(steps[-1]["ok"] is False, "تشخیص روی هاست ناموجود با شکستِ مشخص تمام می‌شود (بدون استثنا)")
+
+class Mock4(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"ok": True, "site": "MockSite", "user": {"login": "tester"},
+                           "plugin_version": "0.7.2", "protocol": 1,
+                           "license": {"interval_days": 30, "grace_days": 7, "server_time": 0}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+srv4 = HTTPServer(("127.0.0.1", 18901), Mock4)
+threading.Thread(target=srv4.serve_forever, daemon=True).start()
+cli4 = ApiClient("http://127.0.0.1:18901/wp-json/configrator-api/v1", CANON_KEY)
+steps4 = list(cli4.diagnose_iter())
+last4 = steps4[-1]
+check(last4["step"] == "api" and last4["ok"] is True and "MockSite" in last4.get("detail", ""),
+      "تشخیص روی سرور سالم: زنجیره کامل تا handshake سبز است")
+check(all(s["ok"] for s in steps4), "همهٔ مراحل تشخیص (dns/tcp/http/api) روی سرور سالم OK")
+
+class MockEmpty(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+srv5 = HTTPServer(("127.0.0.1", 18902), MockEmpty)
+threading.Thread(target=srv5.serve_forever, daemon=True).start()
+cli5 = ApiClient("http://127.0.0.1:18902/wp-json/configrator-api/v1", CANON_KEY)
+steps5 = list(cli5.diagnose_iter())
+http5 = [s for s in steps5 if s["step"] == "http"][0]
+check(http5["ok"] is False and http5.get("kind") == "empty_body",
+      "پاسخ خالی سرور → مرحلهٔ http با kind=empty_body (پیام راهنما در GUI)")
+check(steps5[-1]["ok"] is False, "پاسخ خالی → نتیجهٔ نهایی تشخیص شکست است")
+srv4.shutdown()
+srv5.shutdown()
+
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
