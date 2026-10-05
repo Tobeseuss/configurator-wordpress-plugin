@@ -51,10 +51,16 @@ tools/                          ← PHP پرتابل برای تست (gitignore)
 ## توسعه
 
 ```bash
-# تست‌ها (PHP پرتابل در tools/php):
+# ویندوز (PHP پرتابل در tools/php):
 tools/php/php.exe -l <file.php>          # لینت سینتکس
 tools/php/php.exe tests/harness.php      # هارنس ۲۸ تستی (خارج از وردپرس)
+
+# لینوکس/سرور (محیط ابری — ببینید docs/DEV-ENVIRONMENT.md):
+bash /home/z/my-project/scripts/dev.sh test    # هارنس + تست‌های پایتون اپ
+bash /home/z/my-project/scripts/dev.sh lint    # php -l همه فایل‌ها
+bash /home/z/my-project/scripts/dev-server.sh start   # وردپرس محلی :8080 (SQLite)
 ```
 
+- محیط لینوکس: PHP استاتیک 8.3 + WP-CLI + وردپرس 7.1.2 fa_IR با SQLite (بدون sudo) — جزئیات کامل: [`docs/DEV-ENVIRONMENT.md`](docs/DEV-ENVIRONMENT.md)
 - استانداردها: PHP 7.4+، بدون وابستگی خارجی، رشته‌های فارسی، لایه درایورمحور برای افزودن مدل/برند جدید.
 - قانون پروژه: **بعد از هر تغییر کد**، فایل راهنمای جامع، مستندات مدل، و چهار فایل md ریپو به‌روز و کامیت/پوش شوند.

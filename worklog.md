@@ -59,3 +59,31 @@
 ### تست نهایی زنده (در انتظار پاورسایکل مودم)
 - اسکریپت `configurator-app/tests/app_apply_live.py` ساخته شد: اجرای کامل اپ پایتون روی مودم واقعی (wait → detect → prepare با پروفایل یارا بدون CWMP → باندل محلی → flash/reboot → poll → verify) با گزارش PASS/FAIL گام‌به‌گام.
 - مودم همچنان wedged (پینگ زنده، تلنت/وب بی‌پاسخ — ARP تأیید می‌کند مودم روی شبکه است)؛ اجرای تست بعد از پاورسایکل فیزیکی توسط کاربر انجام می‌شود: `python tests/app_apply_live.py 192.168.100.1 300`
+
+## 2026-10-05 (عصر) — آماده‌سازی محیط توسعه لینوکس ابری
+
+### توکن گیت‌هاب (اصل ۳)
+- توکن PAT جدید کاربر دریافت شد؛ در ۳ محل پایدار ذخیره شد: `tools/github-token.txt` (gitignore — مطابق اصل ۳)، `/home/z/my-project/.secrets/github_pat.txt` و `/home/z/my-project/.env` (بیرون ریپو، مقاوم به ریست محیط).
+- credential store گیت تنظیم شد؛ remote ریپو با توکن در `.git/config` محلی (مطابق رویه قبلی).
+- اسکریپت بازیابی بعد از ریست: `/home/z/my-project/scripts/restore-env.sh` (credential + remote + سیم‌لینک پلاگین را بازمی‌سازد).
+
+### محیط توسعه لینوکس (بدون sudo)
+- **PHP استاتیک 8.3.14** از dl.static-php.dev در `/home/z/my-project/tools/php/` — همه اکستنشن‌های لازم (sockets/dom/zip/mbstring/zlib/curl/pdo_sqlite) موجود.
+- **WP-CLI 2.12.0** + **Composer 2.10.3** در `/home/z/my-project/tools/`.
+- **وردپرس 7.1.2 (fa_IR)** در `/home/z/my-project/wordpress/` با **SQLite** (sqlite-database-integration + drop-in db.php) — بدون نیاز به MySQL/sudo. ادمین: admin/configrator2026.
+- پلاگین با **سیم‌لینک** از ریپو به `wp-content/plugins/configrator` وصل است (تغییرات ریپو فوراً روی سایت محلی).
+- سرور توسعه: `scripts/dev-server.sh` (wp server روی :8080 با router — پشتیبانی /wp-json). رانر تست/لینت: `scripts/dev.sh`.
+- Composer + WPCS 3.4.1 نصب شد (composer.json اضافه شد؛ vendor/ و composer.lock در .gitignore) — اما **phpcs با PHP استاتیک ناسازگار است** (هنگ حتی روی فایل خالی)؛ تا اطلاع ثانوی لینت = `php -l`.
+
+### راستی‌آزمایی کامل در این محیط
+- `tests/harness.php`: ۲۶ پاس / ۱ شکست (فقط «detect زنده تلنت» — مودم فیزیکی اینجا متصل نیست؛ انتظار می‌رود پس از اتصال مودم/پاورسایکل سبز شود).
+- `configurator-app/tests/test_core.py`: ۱۸/۱۸ پاس.
+- `php -l` روی همه فایل‌های پلاگین: سالم.
+- نصب/فعال‌سازی پلاگین روی وردپرس 7.1.2+SQLite: بدون خطا؛ ۴ جدول ساخته شد؛ seed مدل Zoltrix HG8120C انجام شد.
+- REST: ۲۳ مسیر ثبت شد؛ handshake بدون کلید → ۴۰۱ با پیام فارسی؛ sync با کلید آزمایشی → مدل با اسکیمای ۴ گروهی و docs فارسی برگشت.
+- شورت‌کد `[configrator_tool]` در برگه آزمایشی: رندر RTL فارسی درست؛ برای مهمان پیام ورود.
+- یافته کوچک برای بازبینی آینده: در `class-cfg-shortcode.php` کلید `'i18n'` در `wp_localize_script` دو بار تعریف شده (دومی روی js_dict برنده می‌شود) — رفتار فعلی خطرناک نیست ولی در نسخه بعد تمیز شود.
+
+### مستندات
+- `docs/DEV-ENVIRONMENT.md` اضافه شد (نحوه بازسازی محیط، مسیرها، محدودیت‌ها، وضعیت تست).
+- بخش «توسعه» README با دستورات لینوکس به‌روز شد.

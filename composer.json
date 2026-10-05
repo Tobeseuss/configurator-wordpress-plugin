@@ -1,0 +1,27 @@
+{
+    "name": "tobeseuss/configrator",
+    "description": "Configrator - WordPress plugin for automatic fiber optic modem configuration (Huawei & other brands) via telnet",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "authors": [
+        {
+            "name": "Tobeseuss"
+        }
+    ],
+    "require": {
+        "php": ">=7.4"
+    },
+    "require-dev": {
+        "wp-coding-standards/wpcs": "^3.1",
+        "dealerdirect/phpcodesniffer-composer-installer": "^1.0"
+    },
+    "config": {
+        "allow-plugins": {
+            "dealerdirect/phpcodesniffer-composer-installer": true
+        }
+    },
+    "scripts": {
+        "lint": "phpcs --standard=WordPress configrator/ --runtime-set testVersion 7.4-",
+        "lint:fix": "phpcbf --standard=WordPress configrator/"
+    }
+}
