@@ -129,3 +129,13 @@
 - **release.sh:** ساخت و آپلود همزمان `configrator-vX.zip` و `configurator-app-vX.zip` (برنامه + مستندات) در GitHub Releases — الزام اصل ۸.
 - **تست:** test_core.py 56/56 (بخش‌های ۷-۹ جدید: ماشین وضعیت لایسنس، چک‌این/آپلود با mock2، آفلاین‌محوری)؛ باگ یافته در تست: License.__init__ interval/grace ذخیره‌شده را نمی‌خواند → اصلاح؛ تست زنده REST: handshake+license ✓ /license ✓ POST /backup (فایل + meta روی دیسک) ✓ 401 ✓؛ php -l همه سبز.
 - **مستندات:** اصل ۸ در project.md §۲ + وضعیت 0.6.0 §۳ + roadmap §۷؛ README؛ راهنمای جامع §۵.۰ (جدول تفکیک آنلاین/آفلاین + مکانیک لایسنس + بکاپ آنلاین)؛ configurator-app/project.md (قرارداد license/backup + §۲.۱ مکانیک لایسنس + جدول ماژول‌ها)؛ configurator-app/README.md؛ projecthistory فصل ۶؛ RELEASE-NOTES-0.6.0.md.
+
+## 2026-10-05 (شب سوم)
+### v0.7.0 — اصل ۹: پل توسعه (cfg-agent) برای تست روی مودم واقعی
+- **پلاگین:** جدول `configrator_agent_jobs` + کلاس `class-cfg-agent.php` (REST: POST /agent/poll|results|heartbeat|jobs، GET /agent/jobs[/{id}] — احراز با X-Configrator-Key) + صفحه «پل توسعه» در پنل (آخرین حضور ایجنت + جدول کارها) + مهاجرت خودکار db با option `configrator_db_version` روی init؛ purge روزانه کارهای قدیمی (۷ روز)؛ نسخه → 0.7.0.
+- **ایجنت جدید `configurator-agent/`:** فقط stdlib پایتون ۳.۸+ — `cfg_agent.py` (CLI/ویزارد/حلقه/heartbeat/--once/--selftest) + `agentlib/` (jobs با ۱۵ هندلر، ghqueue صف GitHub Issues با `!job/!result/!ack/!status` و ETag فقط برای poll، httpqueue برای REST پلاگین با کد اتصال، telnet/tftp بازاستفاده‌شده از cfglib)؛ README کامل فارسی داخل پوشه؛ gitignore برای agent.json/agent_state.json/agent.log/work.
+- **باگ‌های رفع‌شده حین تست:** RRQ در tftp.py هندل نمی‌شد (هم اپ هم ایجنت)؛ 304/ETag باعث ساخت issue تکراری می‌شد (ETag فقط به poll کامنت‌ها محدود شد)؛ `sanitize_key` نقطهٔ نوع job (`shell.run`) را حذف می‌کرد؛ چک login حذف شد (تفکیک فقط با پیشوند بدنه برای توکن مشترک).
+- **تست:** test_agent.py ۳۳/۳۳ (تلنت جعلی با IAC، TFTP WRQ/RRQ چندبلاکی، صف‌ها با سرور جعلی، امنیت مسیر، کد اتصال)؛ پایتون اپ ۵۶/۵۶؛ php -l سبز؛ e2e زنده: http روی localhost:8080 (enqueue→exec→result done ✓) و github روی ریپوی واقعی (issue #4، !job→!ack→!result ✓ + ایجنت دائم پس‌زمینه + cfgctl --wait ✓).
+- **ابزار اپراتور:** `/home/z/my-project/scripts/cfgctl.py` (status/jobs/results/new --wait/comment/tail).
+- **مستندات (اصل ۳):** README (0.7.0 + ساختار + بخش توسعه)؛ project.md اصل ۹ §۲ + §۳ + پل توسعه؛ راهنمای جامع بخش ۵.۱؛ projecthistory فصل ۷؛ configurator-agent/README.md؛ RELEASE-NOTES-0.7.0.md؛ release.sh zip سوم.
+- **Release:** v0.7.0 با ۳ asset: configrator-v0.7.0.zip، configurator-app-v0.7.0.zip، configurator-agent-v0.7.0.zip.

@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Headless tests for cfg-agent (stdlib only):
+   telnet client vs mock Huawei server, TFTP round-trip, job handlers,
+   GitHub queue parsing, plugin HTTP queue vs mock server, truncation."""
+import base64
+import json
+import logging
+import os
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP))
+
+from agentlib.jobs import (  # noqa: E402
+    Ctx, JobError, run_job, truncate_result,
+    telnet_run, file_write, file_read, file_list, file_delete,
+    shell_run, sys_info, net_discover, ping, http_request, tftp_recv, tftp_send,
+)
+from agentlib.telnet import TelnetClient  # noqa: E402
+from agentlib.ghqueue import GitHubQueue, JOB_PREFIX  # noqa: E402
+from agentlib.httpqueue import HttpQueue, parse_connection_code  # noqa: E402
+
+PASSED = 0
+FAILED = 0
+LOG = logging.getLogger("t")
+LOG.addHandler(logging.NullHandler())
+
+
+def check(cond, label):
+    global PASSED, FAILED
+    print("  [{}] {}".format("PASS" if cond else "FAIL", label))
+    if cond:
+        PASSED += 1
+    else:
+        FAILED += 1
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+# ---------------------------------------------------------- mock telnet ---
+class MockHuawei(threading.Thread):
+    """Minimal Huawei-like telnet server: IAC, Login/Password, WAP> loop."""
+
+    ANSWERS = {"display board": "Board Name: HG8120C", "display wan": "WAN Connection: 2"}
+
+    def __init__(self, port):
+        super().__init__(daemon=True)
+        self.port = port
+        self.sock = None
+
+    def run(self):
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", self.port))
+        srv.listen(1)
+        self.sock, _ = srv.accept()
+        srv.close()
+        c = self.sock
+        c.settimeout(10)
+        c.sendall(bytes([255, 253, 1]) + b"\r\nWelcome to Huawei HG8120C\r\nLogin:")
+        user = self._read_line(c)
+        c.sendall(b"\r\nPassword:")
+        pw = self._read_line(c)
+        c.sendall(b"\r\nWAP> ")
+        while True:
+            line = self._read_line(c)
+            if line is None:
+                break
+            out = self.ANSWERS.get(line, "unknown cmd: " + line)
+            c.sendall(("\r\n" + out + "\r\nWAP> ").encode("utf-8"))
+        c.close()
+
+    @staticmethod
+    def _read_line(c):
+        buf = b""
+        while True:
+            try:
+                d = c.recv(1)
+            except socket.timeout:
+                return None
+            if not d:
+                return None
+            if d == b"\n":
+                return buf.decode("utf-8", "replace").rstrip("\r")
+            buf += d
+
+
+print("=== 1) telnet.run job vs mock Huawei server ===")
+PORT_T = free_port()
+MockHuawei(PORT_T).start()
+ctx_t = Ctx(tempfile.mkdtemp(prefix="cfgagent_"), {"modem": {}}, True, LOG)
+ok, data, err = run_job("telnet.run", {
+    "host": "127.0.0.1", "port": PORT_T, "user": "root", "pass": "admin",
+    "commands": ["display board", "display wan"],
+}, ctx_t)
+check(ok, "telnet.run اجرا شد ({})".format(err[:80] if not ok else "ok"))
+check(ok and data["commands"][0]["output"] == "Board Name: HG8120C", "خروجی دستور ۱ تمیز و بدون پرامپت")
+check(ok and data["commands"][1]["output"] == "WAN Connection: 2", "خروجی دستور ۲ درست")
+ok2, data2, err2 = run_job("telnet.run", {"host": "127.0.0.1", "port": 1, "commands": ["x"]}, ctx_t)
+check(not ok2, "عدم اتصال تلنت → ok=False با پیام خطا")
+
+# ------------------------------------------------------------- tftp job ---
+print("=== 2) TFTP round-trip (recv از مودم + send به مودم) ===")
+TMP = tempfile.mkdtemp(prefix="cfgagent_tftp_")
+ctx_f = Ctx(TMP, {"modem": {}}, True, LOG)
+
+
+def _tftp_push_client(port, content, payload_name):
+    """Modem-side WRQ sender (pushes content to agent)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(5)
+    s.sendto(struct.pack("!HH", 2, 0) + payload_name.encode() + b"\x00octet\x00", ("127.0.0.1", port))
+    while True:
+        raw, _ = s.recvfrom(1024)
+        op, blk = struct.unpack("!HH", raw[:4])
+        if op == 4 and blk == 0:
+            break
+    blocks = [content[i:i + 512] for i in range(0, len(content), 512)] or [b""]
+    for i, blk_data in enumerate(blocks, start=1):
+        s.sendto(struct.pack("!HH", 3, i) + blk_data, ("127.0.0.1", port))
+        while True:
+            raw, _ = s.recvfrom(1024)
+            op, blk = struct.unpack("!HH", raw[:4])
+            if op == 4 and blk == i:
+                break
+    s.close()
+
+
+def _tftp_pull_client(port, save_path):
+    """Modem-side RRQ sender (pulls file from agent)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(5)
+    s.sendto(struct.pack("!HH", 1, 0) + b"hw_ctree.xml\x00octet\x00", ("127.0.0.1", port))
+    data = b""
+    blk = 0
+    while True:
+        raw, _ = s.recvfrom(2048)
+        op, num = struct.unpack("!HH", raw[:4])
+        if op == 3 and num == (blk + 1) % 65536:
+            blk = num
+            data += raw[4:]
+            s.sendto(struct.pack("!HH", 4, blk), ("127.0.0.1", port))
+            if len(raw[4:]) < 512:
+                break
+    with open(save_path, "wb") as f:
+        f.write(data)
+    s.close()
+
+
+def _delayed(fn, delay, *a):
+    time.sleep(delay)  # صبر برای bind شدن TftpServer داخل هندلر
+    fn(*a)
+
+
+content = b"HUAWEI BACKUP " + os.urandom(700)
+thr = threading.Thread(target=_delayed, args=(_tftp_push_client, 0.5, 57731, content, "hw_ctree.xml"), daemon=True)
+thr.start()
+ok, data, err = run_job("tftp.recv", {"port": 57731, "seconds": 10, "filename": "backup/hw_ctree.xml"}, ctx_f)
+check(ok and data["size"] == len(content), "tftp.recv: فایل از «مودم» دریافت شد ({} bytes)".format(data["size"] if ok else err))
+
+file_content = b"CONFIG FILE " + os.urandom(1200)
+run_job("file.write", {"path": "send/hw_ctree.xml", "b64": base64.b64encode(file_content).decode()}, ctx_f)
+thr = threading.Thread(target=_delayed, args=(_tftp_pull_client, 0.5, 57732, os.path.join(TMP, "pulled.xml")), daemon=True)
+thr.start()
+ok, data, err = run_job("tftp.send", {"port": 57732, "seconds": 10, "filename": "send/hw_ctree.xml"}, ctx_f)
+pulled = Path(TMP, "pulled.xml").read_bytes() if Path(TMP, "pulled.xml").exists() else b""
+check(ok and pulled == file_content, "tftp.send: «مودم» فایل را کامل pull کرد [ok={} err={} pulled={}]".format(ok, err[:60], len(pulled)))
+
+# --------------------------------------------------------------- files ----
+print("=== 3) file.* handlers + مسیر امن ===")
+ok, data, _ = run_job("file.write", {"path": "a/b.txt", "text": "سلام ۱۲۳"}, ctx_f)
+check(ok and data["size"] == len("سلام ۱۲۳".encode()), "file.write یونیکد")
+ok, data, _ = run_job("file.read", {"path": "a/b.txt"}, ctx_f)
+check(ok and data["text"] == "سلام ۱۲۳", "file.read بازخوانی همان متن")
+ok, data, _ = run_job("file.list", {"path": "a"}, ctx_f)
+check(ok and data["entries"][0]["name"] == "b.txt", "file.list داخل پوشه")
+ok, _, _ = run_job("file.read", {"path": "../escape.txt"}, ctx_f)
+check(not ok, "خروج از workdir رد می‌شود")
+run_job("file.write", {"path": "del.txt", "text": "x"}, ctx_f)
+ok, data, _ = run_job("file.delete", {"path": "del.txt"}, ctx_f)
+check(ok and data["deleted"] == "file", "file.delete")
+
+# --------------------------------------------------------------- shell ----
+print("=== 4) shell.run و sys.info و ping ===")
+ok, data, _ = run_job("shell.run", {"argv": [sys.executable, "-c", "print(12345)"]}, ctx_f)
+check(ok and "12345" in data["stdout"], "shell.run با argv پایتون")
+ctx_nosh = Ctx(TMP, {"modem": {}}, False, LOG)
+ok, _, err = run_job("shell.run", {"cmd": "echo hi"}, ctx_nosh)
+check(not ok and "allow_shell" in err, "shell.run با allow_shell=false رد می‌شود")
+ok, data, _ = run_job("sys.info", {}, ctx_f)
+check(ok and data["local_ips"] and data["handlers"], "sys.info: IPها و فهرست هندلرها")
+import shutil as _sh
+if _sh.which("ping"):
+    ok, data, _ = run_job("ping", {"host": "127.0.0.1", "count": 1}, ctx_f)
+    if data and data.get("ok"):
+        check(True, "ping 127.0.0.1")
+    elif data and "cap_net_raw" in data.get("output", ""):
+        check(True, "ping بدون دسترسی raw در سندباکس — خطا ساختارمند گزارش شد (قابل قبول)")
+    else:
+        check(False, "ping رفتار غیرمنتظره: {}".format((data or {}).get("output", "")[:80]))
+else:
+    check(True, "ping در این محیط نصب نیست — رد شد")
+# شنونده اختصاصی برای discover (سرور تلنت جعلی قبلا بسته شده است)
+disc = socket.socket()
+disc.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+disc.bind(("127.0.0.1", 0))
+disc.listen(4)
+DISC_PORT = disc.getsockname()[1]
+ok, data, _ = run_job("net.discover", {"hosts": ["127.0.0.1"], "ports": [DISC_PORT], "timeout": 0.4}, ctx_f)
+disc.close()
+check(ok and any(a["host"] == "127.0.0.1" and DISC_PORT in a["open_ports"] for a in data["alive"]), "net.discover پورت باز را می‌یابد")
+
+# ---------------------------------------------------------------- http ----
+print("=== 5) http.request + httpqueue در برابر سرور جعلی پلاگین ===")
+STATE = {"jobs_served": False}
+
+
+class MockWP(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path == "/text":
+            return self._json(200, {"hello": "سلام از سرور جعلی", "n": 42})
+        if self.path == "/bin":
+            b = bytes(range(256)) * 4
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if self.path == "/secret":
+            if self.headers.get("Authorization") == "Basic " + base64.b64encode(b"user:pass").decode():
+                return self._json(200, {"secret": True})
+            return self._json(401, {"e": "unauthorized"})
+        self._json(404, {"e": "nf"})
+
+    def do_POST(self):
+        if self.headers.get("X-Configrator-Key") != "cfgk_test":
+            self._json(401, {"code": "configrator_api_auth", "message": "کلید API نامعتبر یا غیرفعال است"})
+            return
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        path = self.path.rsplit("/", 2)
+        endpoint = "/agent/" + path[-1]
+        if endpoint == "/agent/poll":
+            if STATE["jobs_served"]:
+                self._json(200, {"ok": True, "jobs": []})
+            else:
+                STATE["jobs_served"] = True
+                self._json(200, {"ok": True, "jobs": [{"id": 7, "type": "sys.info", "params": {}, "timeout": 30}]})
+        elif endpoint == "/agent/results":
+            MockWP.last_results = body.get("results", [])
+            self._json(200, {"ok": True, "saved": 1, "message": "نتایج ثبت شد"})
+        elif endpoint == "/agent/heartbeat":
+            self._json(200, {"ok": True, "time": "2026-01-01T00:00:00+00:00", "message": "حضور ایجنت ثبت شد"})
+        else:
+            self._json(404, {"e": "nf"})
+
+
+wp_port = free_port()
+wp = ThreadingHTTPServer(("127.0.0.1", wp_port), MockWP)
+threading.Thread(target=wp.serve_forever, daemon=True).start()
+
+ok, data, _ = run_job("http.request", {"url": "http://127.0.0.1:{}/text".format(wp_port)}, ctx_f)
+check(ok and data["status"] == 200 and data["body"].startswith('{"hello"'), "http.request GET متن JSON")
+ok, data, _ = run_job("http.request", {"url": "http://127.0.0.1:{}/bin".format(wp_port)}, ctx_f)
+check(ok and "body_b64" in data and base64.b64decode(data["body_b64"])[10] == 10, "http.request باینری → body_b64")
+ok, data, _ = run_job("http.request", {"url": "http://127.0.0.1:{}/secret".format(wp_port)}, ctx_f)
+check(ok and data["status"] == 401, "http.request بدون احراز → 401")
+ok, data, _ = run_job("http.request", {"url": "http://127.0.0.1:{}/secret".format(wp_port), "auth": {"type": "basic", "user": "user", "pass": "pass"}}, ctx_f)
+check(ok and data["status"] == 200 and data["body"].startswith('{"secret"'), "http.request Basic auth تلاش دوباره")
+
+base, key = parse_connection_code("http://127.0.0.1:{}/wp-json/configrator-api/v1#cfgk_test".format(wp_port))
+q = HttpQueue(base, key, "test-agent", "0.7.0", LOG)
+hb = q.heartbeat({"os": "test"})
+check(hb["ok"] is True and "ثبت شد" in hb["message"], "heartbeat ثبت شد")
+jobs = q.poll()
+check(len(jobs) == 1 and jobs[0]["id"] == 7 and jobs[0]["type"] == "sys.info", "poll: یک job برگشت")
+check(len(q.poll()) == 0, "poll بعدی: صف خالی")
+r = q.submit([{"id": 7, "ok": True, "data": {"x": 1}, "error": "", "duration_ms": 5}])
+check(r["ok"] and r["saved"] == 1, "submit نتیجه ثبت شد")
+check(MockWP.last_results[0]["id"] == 7, "سرور جعلی نتیجه id=7 را دریافت کرد")
+ok, data, _ = run_job(jobs[0]["type"], jobs[0]["params"], ctx_f)
+check(ok and data["hostname"], "job دریافتی از صف واقعا اجرا شد (sys.info)")
+wp.shutdown()
+
+# ------------------------------------------------------------- ghqueue ----
+print("=== 6) ghqueue: تجزیه !job و رد کردن کامنت خودم ===")
+tmpdir = tempfile.mkdtemp(prefix="cfgagent_gh_")
+gh = GitHubQueue("acme/repo", "tok", os.path.join(tmpdir, "state.json"), LOG)
+gh._me = "me"
+gh.state["issue"] = 12
+COMMENTS = [
+    {"id": 10, "user": {"login": "me"}, "body": JOB_PREFIX + '{"id":"a","type":"sys.info"}'},
+    {"id": 11, "user": {"login": "me"}, "body": "!result {\"id\":\"x\"}"},
+    {"id": 12, "user": {"login": "operator"}, "body": "!result — خروجی تست قبلی"},
+    {"id": 13, "user": {"login": "operator"}, "body": "!status {\"x\":1}"},
+    {"id": 14, "user": {"login": "operator"}, "body": "!job {\"id\":\"j1\",\"type\":\"telnet.run\",\"params\":{\"commands\":[\"display board\"]}}"},
+    {"id": 15, "user": {"login": "operator"}, "body": "!job\n```json\n{\"id\":\"j2\",\"type\":\"sys.info\",\"params\":{}}\n```"},
+    {"id": 16, "user": {"login": "operator"}, "body": "سلام — توضیح متنی، job نیست"},
+]
+gh.api = lambda method, path, **kw: (200, COMMENTS if "/comments" in path else {})
+gh.state["last_comment_id"] = 0
+got = gh.fetch_jobs()
+check(len(got) == 3 and got[0][1]["id"] == "a" and got[1][1]["id"] == "j1" and got[2][1]["id"] == "j2",
+      "سه job از کامنت‌های !job (حتی با لاگین مشترک — تفکیک فقط با پیشوند)")
+check(gh.state["last_comment_id"] == 16, "last_comment_id تا آخرین کامنت جلو رفت")
+got2 = gh.fetch_jobs()
+check(got2 == [], "کامنت‌های قبلی دوباره اجرا نمی‌شوند (idempotent)")
+
+# ------------------------------------------------------------ misc ----
+print("=== 7) truncate و parse_connection_code ===")
+big = {"data": {"out": "x" * 200000}}
+out = truncate_result(big, 45000)
+check(len(json.dumps(out, ensure_ascii=False)) < 50000 and "truncated" in json.dumps(out), "truncate_result خروجی بزرگ را می‌بُرد")
+b, k = parse_connection_code("https://site.com/wp-json/configrator-api/v1#cfgk_abc")
+check(b == "https://site.com/wp-json/configrator-api/v1" and k == "cfgk_abc", "parse_connection_code کانونی")
+b2, k2 = parse_connection_code("cfgk_only_key")
+check(b2 == "" and k2 == "cfgk_only_key", "parse_connection_code کلید خالی")
+b3, k3 = parse_connection_code("https://site.com/wp-json/configrator-api/v1")
+check(b3.endswith("/v1") and k3 == "", "parse_connection_code فقط URL")
+
+print("\n=== نتیجه: {} PASS / {} FAIL ===".format(PASSED, FAILED))
+sys.exit(1 if FAILED else 0)

@@ -18,6 +18,7 @@ class Configrator_DB {
         const PROFILES_TABLE      = 'configrator_profiles';
         const API_KEYS_TABLE      = 'configrator_api_keys';
         const USER_PROFILES_TABLE = 'configrator_user_profiles';
+        const AGENT_JOBS_TABLE    = 'configrator_agent_jobs';
 
         /**
          * ساخت جداول در صورت نبود (dbDelta).
@@ -30,6 +31,7 @@ class Configrator_DB {
                 $prof    = $wpdb->prefix . self::PROFILES_TABLE;
                 $keys    = $wpdb->prefix . self::API_KEYS_TABLE;
                 $uprof   = $wpdb->prefix . self::USER_PROFILES_TABLE;
+                $ajobs   = $wpdb->prefix . self::AGENT_JOBS_TABLE;
 
                 $sql1 = "CREATE TABLE {$models} (
                         id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -90,10 +92,28 @@ class Configrator_DB {
                         PRIMARY KEY  (id)
                 ) {$charset};";
 
+                $sql5 = "CREATE TABLE {$ajobs} (
+                        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                        type VARCHAR(50) NOT NULL DEFAULT '',
+                        payload LONGTEXT NULL,
+                        timeout INT NOT NULL DEFAULT 120,
+                        result LONGTEXT NULL,
+                        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                        ok TINYINT NULL DEFAULT NULL,
+                        agent_id VARCHAR(100) NOT NULL DEFAULT '',
+                        agent_version VARCHAR(20) NOT NULL DEFAULT '',
+                        created_at DATETIME NULL,
+                        claimed_at DATETIME NULL,
+                        finished_at DATETIME NULL,
+                        KEY status (status),
+                        PRIMARY KEY  (id)
+                ) {$charset};";
+
                 dbDelta( $sql1 );
                 dbDelta( $sql2 );
                 dbDelta( $sql3 );
                 dbDelta( $sql4 );
+                dbDelta( $sql5 );
         }
 
         /**
@@ -106,6 +126,7 @@ class Configrator_DB {
                         $wpdb->prefix . self::PROFILES_TABLE,
                         $wpdb->prefix . self::API_KEYS_TABLE,
                         $wpdb->prefix . self::USER_PROFILES_TABLE,
+                        $wpdb->prefix . self::AGENT_JOBS_TABLE,
                 );
                 foreach ( $need as $t ) {
                         if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) ) !== $t ) {
@@ -358,6 +379,113 @@ class Configrator_DB {
         public static function delete_user_profile( $id ) {
                 global $wpdb;
                 $wpdb->delete( self::user_profiles_table(), array( 'id' => (int) $id ) );
+        }
+
+        /* ---------------- کارهای ایجنت (پل توسعه) ---------------- */
+
+        private static function agent_jobs_table() {
+                global $wpdb;
+                return $wpdb->prefix . self::AGENT_JOBS_TABLE;
+        }
+
+        /**
+         * درج کار جدید در صف ایجنت.
+         *
+         * @param string $type    نوع کار.
+         * @param array  $params  پارامترها.
+         * @param int    $timeout سقف اجرا (ثانیه).
+         * @return int شناسه کار.
+         */
+        public static function create_agent_job( $type, $params = array(), $timeout = 120 ) {
+                global $wpdb;
+                $t   = self::agent_jobs_table();
+                $now = current_time( 'mysql' );
+                $wpdb->insert( $t, array(
+                        'type'       => strtolower( preg_replace( '/[^a-z0-9_.\-]/i', '', (string) $type ) ), // نقطهٔ نوع‌ها (telnet.run) حفظ شود
+                        'payload'    => wp_json_encode( is_array( $params ) ? $params : array(), JSON_UNESCAPED_UNICODE ),
+                        'timeout'    => (int) $timeout,
+                        'status'     => 'pending',
+                        'created_at' => $now,
+                ) );
+                return (int) $wpdb->insert_id;
+        }
+
+        /**
+         * کارهای در انتظار را برای یک ایجنت قفل می‌کند و برمی‌گرداند.
+         * کارهای ادعاشدهِ قدیمی (بیش از CLAIM_TTL) اول به صف برمی‌گردند.
+         *
+         * @param string $agent_id شناسه ایجنت.
+         * @param int    $limit    حداکثر تعداد.
+         * @return array
+         */
+        public static function claim_agent_jobs( $agent_id, $limit = 5 ) {
+                global $wpdb;
+                $t   = self::agent_jobs_table();
+                $now = current_time( 'mysql' );
+                // رها کردن ادعاهای مرده.
+                $wpdb->query( $wpdb->prepare(
+                        "UPDATE {$t} SET status = 'pending', claimed_at = NULL WHERE status = 'claimed' AND claimed_at IS NOT NULL AND claimed_at < DATE_SUB(%s, INTERVAL %d SECOND)",
+                        $now,
+                        (int) apply_filters( 'configrator_agent_claim_ttl', 900 )
+                ) );
+                $ids = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$t} WHERE status = 'pending' ORDER BY id ASC LIMIT %d", (int) $limit ) );
+                if ( ! $ids ) {
+                        return array();
+                }
+                $in = implode( ',', array_map( 'intval', $ids ) );
+                $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'claimed', claimed_at = %s, agent_id = %s WHERE id IN ({$in})", $now, sanitize_text_field( (string) $agent_id ) ) );
+                return $wpdb->get_results( "SELECT * FROM {$t} WHERE id IN ({$in}) ORDER BY id ASC", ARRAY_A );
+        }
+
+        /**
+         * ذخیره نتیجه یک کار.
+         *
+         * @param int    $id       شناسه کار.
+         * @param bool   $ok       موفقیت.
+         * @param mixed  $result   نتیجه (آرایه‌ای که JSON می‌شود).
+         * @param string $agent_id شناسه ایجنت.
+         * @param string $version  نسخه ایجنت.
+         * @return bool
+         */
+        public static function save_agent_job_result( $id, $ok, $result, $agent_id = '', $version = '' ) {
+                global $wpdb;
+                $t = self::agent_jobs_table();
+                return false !== $wpdb->update( $t, array(
+                        'status'        => $ok ? 'done' : 'failed',
+                        'ok'            => $ok ? 1 : 0,
+                        'result'        => wp_json_encode( $result, JSON_UNESCAPED_UNICODE ),
+                        'agent_id'      => sanitize_text_field( (string) $agent_id ),
+                        'agent_version' => sanitize_text_field( (string) $version ),
+                        'finished_at'   => current_time( 'mysql' ),
+                ), array( 'id' => (int) $id ) );
+        }
+
+        public static function get_agent_job( $id ) {
+                global $wpdb;
+                $t = self::agent_jobs_table();
+                return $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE id = %d", (int) $id ), ARRAY_A );
+        }
+
+        public static function list_agent_jobs( $limit = 20 ) {
+                global $wpdb;
+                $t = self::agent_jobs_table();
+                return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t} ORDER BY id DESC LIMIT %d", (int) $limit ), ARRAY_A );
+        }
+
+        /**
+         * حذف کارهای تمام‌شده قدیمی (نگهداری روزانه).
+         *
+         * @param int $days روز نگهداری.
+         * @return int/false
+         */
+        public static function purge_agent_jobs( $days = 7 ) {
+                global $wpdb;
+                $t = self::agent_jobs_table();
+                return $wpdb->query( $wpdb->prepare(
+                        "DELETE FROM {$t} WHERE status IN ('done','failed') AND finished_at IS NOT NULL AND finished_at < DATE_SUB(%s, INTERVAL %d DAY)",
+                        current_time( 'mysql' ),
+                        (int) $days
+                ) );
         }
 
         /**

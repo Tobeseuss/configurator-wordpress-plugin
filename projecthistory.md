@@ -111,3 +111,26 @@ hw_ctree.xml بعد از بوت در قالب دودویی خود دستگاه (
 **تست:** پایتون ۵۶/۵۶ (+۱۶ چک جدید: ماشین وضعیت لایسنس با فرسایش زمانی، اعمال خط‌مشی ۴۵/۱۰ روزه سرور، چک‌این سبک، آپلود بکاپ روی mock، رد کلید غلط، ApiError تمیز بدون شبکه، رِسیپی از کش محلی، بکاپ محلی آفلاین)؛ هارنس ۵۷/۵۸ (بدون تغییر — فقط fail همان تلنت زنده بدون مودم)؛ تست زنده REST روی localhost:8080: handshake با بلاک license ✓، GET /license «لایسنس تمدید شد» ✓، POST /backup → فایل zip + meta ذخیره شد ✓، کلید غلط → 401 ✓.
 
 **یادداشت نگهداشت:** باگ واقعی در license.py حین تست پیدا شد — `__init__` مقادیر interval/grace ذخیره‌شده در فایل را نمی‌خواند؛ اصلاح شد (اولویت: آرگومان > فایل > پیش‌فرض). تست «خط‌مشی سرور ۴۵/۱۰ روزه» دقیقاً همین را می‌پوشاند.
+
+## فصل ۷ — اصل ۹: پل توسعه (cfg-agent) — دسترسی توسعه‌دهنده به مودم واقعی (2026-10-05 شب سوم)
+
+**مسئله:** همه تست‌های تلنت/TFTP/اعمال تنظیمات فقط با مودم فیزیکی معنا دارند، اما مودم واقعی روی سیستم کاربر است و توسعه‌دهنده (هوش مصنوعی در سندباکس لینوکسی) به آن دسترسی ندارد. تست زنده هارنس از همیشه fail بود (Test 5) و اعمال یارا/بکاپ روی مودم واقعی در لیست کارهای باز مانده بود.
+
+**راه‌حل — «پل توسعه»:** کاربر در زمان توسعه یک ایجنت پایتونی سبک (`configurator-agent/`) روی سیستمِ متصل به مودم اجرا می‌کند؛ ایجنت صف فرمان را poll می‌کند، کار را محلی اجرا و نتیجه را برمی‌گرداند.
+
+**پیاده‌سازی:**
+- **ایجنت (فقط stdlib، بدون pip):** `cfg_agent.py` (CLI + ویزارد ساخت config + حلقه poll + heartbeat + صف نتیجه با retry + حالت `--once` و `--selftest`)؛ `agentlib/jobs.py` با ۱۵ هندلر: `sys.info`, `tcp.check`, `net.discover` (اسکن thread-pool با پشتیبانی cidr), `ping`, `telnet.run` (لاگین مرحله‌ای + su/shell + چند دستور با گزارش کامل), `http.request` (Basic + **Digest RFC2617** با qop، باینری→b64), `shell.run` (دروازه allow_shell), `file.read/write/list/delete` (محدود به workdir با realpath-guard), `tftp.recv/send` (بازاستفاده از cfglib/tftp.py), `log.tail`, `sleep`؛ کوتاه‌سازی هوشمند نتیجه (head+tail) برای سقف کامنت.
+- **دو ترنسپورت:** `ghqueue.py` (issue خصوصی به‌عنوان صف — `!job`/`!result`/`!ack`/`!status`، ETag شرطی فقط برای poll کامنت‌ها، آپلود خروجی حجیم به release `agent-artifacts`) و `httpqueue.py` (REST پلاگین با همان کد اتصال `api_base#key`).
+- **سمت پلاگین (0.7.0):** جدول `configrator_agent_jobs` (enqueue/claim با TTL رها کردن ادعای مرده/result/purge)؛ مسیرهای REST `POST /agent/poll|results|heartbeat|jobs` + `GET /agent/jobs[/{id}]`؛ صفحه «پل توسعه» در پنل؛ مهاجرت خودکار دیتابیس با چک `configrator_db_version` روی init (بدون نیاز به غیرفعال/فعال).
+- **ابزار اپراتور:** `scripts/cfgctl.py` (سندباکس): `status`/`jobs`/`results`/`new --wait`/`comment`/`tail`.
+- **release.sh:** zip سوم `configurator-agent-vX.zip` (به همراه zip پلاگین و zip برنامه) در هر Release.
+
+**باگ‌های واقعی که حین تست پیدا و رفع شد:**
+1. `cfglib/tftp.py` (هم اپ هم ایجنت): حالت RRQ (send/restore) اصلاً هندل نمی‌شد — سرور فقط WRQ/DATA/ACK را می‌شناخت و تا timeout منتظر می‌ماند؛ شاخه RRQ اضافه شد و با کلاینت جعلی RRQ تست شد.
+2. ghqueue: پاسخ 304 (ETag) در منطق «وجود/نبود» issue به‌جای 404 تفسیر و در هر اجرا issue تکراری ساخته می‌شد → ETag فقط برای poll کامنت‌ها فعال شد؛ سه issue تکراری بسته شد.
+3. `sanitize_key` در PHP نقطهٔ نوع کار (`shell.run`) را حذف می‌کرد → «unknown job type»؛ با الگوی حفظ نقطه جایگزین شد.
+4. حذف چک login در تجزیه کامنت‌ها — وقتی اپراتور و ایجنت از یک توکن استفاده می‌کنند تفکیک فقط با پیشوند بدنه معنا دارد.
+
+**تست:** `tests/test_agent.py` **۳۳/۳۳** (تلنت در برابر سرور جعلی هوآوی‌مانند با IAC، چرخه TFTP WRQ/RRQ چندبلاکی، امنیت مسیر، shell gate، Basic auth، صف HTTP با سرور جعلی، تجزیه صف GitHub با لاگین مشترک، idempotency، کد اتصال، truncate)؛ پایتون اپ ۵۶/۵۶ (بدون تغییر رفتاری — فقط رفع RRQ)؛ `php -l` سبز؛ **e2e زنده دو کاناله:** (۱) ترنسپورت http روی localhost:8080: enqueue job → ایجنت poll/اجرا (shell.run: stdout صحیح) → نتیجه در `GET /agent/jobs/2` = done ✓ (۲) ترنسپورت github روی ریپوی واقعی: ساخت issue صف (#4) → کامنت `!job sys.info` → `!ack` + `!result` با داده کامل ✓ → ایجنت دائم در پس‌زمینه + `cfgctl.py new sys.info --wait` چرخه کامل <10s ✓.
+
+**امنیت:** توکن فقط در agent.json روی سیستم کاربر (gitignore: `agent.json`, `agent_state.json`, `agent.log`, `work/`)؛ هشدار allow_shell در شروع اجرا؛ توکن پیشنهادی fine-grained Issues+Contents فقط روی همین ریپو؛ این issue صف (#4) باز می‌ماند و «کابل بین توسعه‌دهنده و مودم واقعی» است.

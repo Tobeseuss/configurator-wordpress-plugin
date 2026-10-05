@@ -3,7 +3,7 @@
  * Plugin Name:       Configrator
  * Plugin URI:        https://example.com/configrator
  * Description:       پیکربندی خودکار مودم‌های فیبر نوری (هوآوی و سایر برندها) از طریق تلنت؛ شناسایی مدل، تنظیم TR-069 (یارا)، ساخت WAN و مدیریت وایفای.
- * Version:           0.6.0
+ * Version:           0.7.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Configrator
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         exit;
 }
 
-define( 'CONFIGRATOR_VERSION', '0.6.0' );
+define( 'CONFIGRATOR_VERSION', '0.7.0' );
 define( 'CONFIGRATOR_FILE', __FILE__ );
 define( 'CONFIGRATOR_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CONFIGRATOR_URL', plugin_dir_url( __FILE__ ) );
@@ -34,6 +34,7 @@ require_once CONFIGRATOR_DIR . 'includes/class-cfg-yara.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver-hg8120c.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-api.php';
+require_once CONFIGRATOR_DIR . 'includes/class-cfg-agent.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-ajax.php';
 require_once CONFIGRATOR_DIR . 'admin/class-cfg-admin.php';
 require_once CONFIGRATOR_DIR . 'public/class-cfg-shortcode.php';
@@ -57,7 +58,9 @@ final class Configrator_Plugin {
                 add_action( 'init', array( $this, 'load_textdomain' ) );
                 add_action( 'rest_api_init', array( 'Configrator_Ajax', 'register_routes' ) );
                 add_action( 'rest_api_init', array( 'Configrator_Api', 'register_routes' ) );
+                add_action( 'rest_api_init', array( 'Configrator_Agent', 'register_routes' ) );
                 add_action( 'admin_init', array( $this, 'bootstrap_db' ) );
+                add_action( 'init', array( $this, 'maybe_upgrade' ) );
 
                 Configrator_Settings::init();
                 Configrator_Ajax::init();
@@ -65,6 +68,16 @@ final class Configrator_Plugin {
                 Configrator_Shortcode::init();
 
                 register_activation_hook( CONFIGRATOR_FILE, array( 'Configrator_DB', 'install' ) );
+        }
+
+        /**
+         * مهاجرت دیتابیس در ارتقای نسخه (بدون نیاز به غیرفعال/فعال کردن).
+         */
+        public function maybe_upgrade() {
+                if ( get_option( 'configrator_db_version' ) !== CONFIGRATOR_VERSION ) {
+                        Configrator_DB::install();
+                        update_option( 'configrator_db_version', CONFIGRATOR_VERSION );
+                }
         }
 
         /**
@@ -76,6 +89,7 @@ final class Configrator_Plugin {
                 Configrator_Backup::prune( (int) Configrator_Settings::get( 'backup_retention_hours' ) );
                 if ( ! get_transient( 'configrator_prune_done' ) ) {
                         Configrator_Logger::prune( 30 );
+                        Configrator_DB::purge_agent_jobs( 7 );
                         // پروفایل پیش‌فرض یارا را برای همه مدل‌ها می‌سازد/همگام می‌کند (اصل مقادیر یارا).
                         try {
                                 Configrator_Yara::ensure_for_all_models();

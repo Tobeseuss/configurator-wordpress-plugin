@@ -27,3 +27,10 @@ configurator-app/tests/_tmp_*/
 # zipهای نسخه‌دار (فقط در GitHub Releases منتشر می‌شوند)
 configrator-v*.zip
 configurator-app-v*.zip
+
+# cfg-agent runtime (token/config/state must never be committed)
+configurator-agent/agent.json
+configurator-agent/agent_state.json
+configurator-agent/agent.log
+configurator-agent/work/
+configurator-agent-v*.zip

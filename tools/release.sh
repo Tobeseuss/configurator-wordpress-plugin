@@ -18,13 +18,13 @@ python -m zipfile -c "configrator-v${VERSION}.zip" configrator/
 
 # ۲) ساخت zip برنامه دسکتاپ + مستنداتش (اصل ۸ — بدون کش‌ها و پوشه‌های موقت تست)
 rm -f "configurator-app-v${VERSION}.zip"
-python - "$VERSION" <<'PYEOF'
-import os, zipfile
-version = os.sys.argv[1]
-skip_dirs = {"__pycache__", "_tmp_storage", "_tmp_storage_migrate", "_tmp_license", ".pytest_cache"}
+python - "$VERSION" "configurator-app-v${VERSION}.zip" "configurator-app" <<'PYEOF'
+import os, sys, zipfile
+version, out, src = sys.argv[1], sys.argv[2], sys.argv[3]
+skip_dirs = {"__pycache__", "_tmp_storage", "_tmp_storage_migrate", "_tmp_license", ".pytest_cache", "work"}
 skip_ext = (".pyc", ".pyo")
-with zipfile.ZipFile("configurator-app-v{}.zip".format(version), "w", zipfile.ZIP_DEFLATED) as z:
-    for root, dirs, files in os.walk("configurator-app"):
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(src):
         dirs[:] = [d for d in dirs if d not in skip_dirs]
         for f in files:
             if f.endswith(skip_ext):
@@ -34,7 +34,26 @@ with zipfile.ZipFile("configurator-app-v{}.zip".format(version), "w", zipfile.ZI
 print("app zip ok")
 PYEOF
 
-# ۳) ساخت release (payload در فایل — نقل‌قول مستقیم متن فارسی در bash خطا می‌دهد)
+# ۳) ساخت zip ایجنت پل توسعه (اصول ۹ — runtime توکن/لاگ/state هرگز داخل zip نمی‌رود)
+rm -f "configurator-agent-v${VERSION}.zip"
+python - "$VERSION" "configurator-agent-v${VERSION}.zip" "configurator-agent" <<'PYEOF'
+import os, sys, zipfile
+version, out, src = sys.argv[1], sys.argv[2], sys.argv[3]
+skip_dirs = {"__pycache__", "work", ".pytest_cache"}
+skip_files = {"agent.json", "agent_state.json", "agent.log", "_tmp_storage"}
+skip_ext = (".pyc", ".pyo")
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        for f in files:
+            if f.endswith(skip_ext) or f in skip_files:
+                continue
+            p = os.path.join(root, f)
+            z.write(p, p)
+print("agent zip ok")
+PYEOF
+
+# ۴) ساخت release (payload در فایل — نقل‌قول مستقیم متن فارسی در bash خطا می‌دهد)
 python - "$VERSION" "$TITLE" "$NOTES_FILE" <<'PYEOF'
 import json, sys
 version, title, notes_file = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -51,8 +70,8 @@ if [ -z "$RELEASE_ID" ]; then
 fi
 echo "release id: ${RELEASE_ID}"
 
-# ۴) آپلود هر دو zip به release
-for ASSET in "configrator-v${VERSION}.zip" "configurator-app-v${VERSION}.zip"; do
+# ۵) آپلود هر سه zip به release
+for ASSET in "configrator-v${VERSION}.zip" "configurator-app-v${VERSION}.zip" "configurator-agent-v${VERSION}.zip"; do
   UPLOAD_URL="https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${ASSET}"
   curl -s -X POST -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/zip" \
     --data-binary "@${ASSET}" "$UPLOAD_URL" | grep -oE '"(name|state)": *"[^"]*"' | head -2

@@ -1,0 +1,105 @@
+# cfg-agent — پل توسعه Configrator
+
+برنامه‌ای پایتونی (فقط کتابخانه استاندارد — **بدون pip install**) که در زمان توسعه، روی سیستمِ متصل به مودم فیبر نوری اجرا می‌شود و به توسعه‌دهنده اجازه می‌دهد از راه دور — از طریق GitHub یا پلاگین Configrator — روی سیستم و مودم واقعی «تست» اجرا کند.
+
+```
+توسعه‌دهنده (سندباکس/GitHub)  ──صف فرمان (!job)──▶  cfg-agent روی سیستم شما  ──▶  مودم (تلنت/HTTP/TFTP)
+        ▲                                                    │
+        └───────────── نتیجه (!result) ──────────────────────┘
+```
+
+- **ترنسپورت github (پیش‌فرض):** صف فرمان، کامنت‌های یک issue خصوصی در ریپوی `configurator-wordpress-plugin` است. فرمان‌ها با `!job {json}` و نتایج با `!result {json}`. چیزی جز این دو مبادله نمی‌شود و ریپو خصوصی است.
+- **ترنسپورت http:** همان صف از طریق REST پلاگین (`/wp-json/configrator-api/v1/agent/*`) با «کد اتصال» — برای وقتی سایت روی هاست عمومی باشد.
+
+## ۱) پیش‌نیازها
+
+- Python **3.8 به بالا** (ویندوز: از python.org نصب کنید و تیک «Add to PATH» را بزنید)
+- دسترسی شبکه به مودم (پیش‌فرض هوآوی: `192.168.100.1`)
+- یک توکن گیت‌هاب با دسترسی Issues + Contents روی همین ریپو (ترنسپورت github)
+
+## ۲) ساخت توکن (فقط یک‌بار)
+
+1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token
+2. Repository access → **Only select repositories** → `configurator-wordpress-plugin`
+3. Permissions → **Issues: Read and write** + **Contents: Read and write** (Contents برای آپلود خروجی‌های حجیم به Releases)
+4. توکن تولیدشده را کپی کنید — فقط یک‌بار نمایش داده می‌شود.
+
+> توکن فقط در `agent.json` **روی سیستم خودتان** ذخیره می‌شود و هرگز به گیت پوش نمی‌شود (در `.gitignore` است).
+
+## ۳) راه‌اندازی (ویندوز)
+
+```
+unzip configurator-agent-v*.zip
+cd configurator-agent
+python cfg_agent.py
+```
+
+بار اول ویزارد اجرا می‌شود و سؤال‌ها را می‌پرسد (توکن، IP مودم، کاربر/رمز تلنت) و `agent.json` می‌سازد. بعد از آن فقط:
+
+```
+python cfg_agent.py
+```
+
+خروج: **Ctrl+C**. پیام‌ها هم در `agent.log` ثبت می‌شوند.
+
+### تنظیمات `agent.json` (نمونه کامل: `config.example.json`)
+
+| کلید | توضیح | پیش‌فرض |
+|------|-------|---------|
+| `transport` | `github` یا `http` | `github` |
+| `github.repo` / `github.token` | ریپوی صف و توکن | ریپوی پروژه / — |
+| `http.connection_code` | کد اتصال `api_base#key` از پنل Configrator | — |
+| `modem.host` | IP مودم | `192.168.100.1` |
+| `modem.telnet_port/user/pass` | تلنت مودم | `23` / `root` / `admin` |
+| `modem.su_pass` | رمز su برای شل BusyBox (خالی = بدون رمز) | — |
+| `allow_shell` | اجازه اجرای فرمان shell از راه دور | `true` |
+| `poll_interval` | فاصله poll (ثانیه) | `5` |
+| `workdir` | ریشه امن برای file.* | `work` |
+
+> ⚠ **هشدار امنیتی:** با `allow_shell=true` هر دارنده توکن می‌تواند روی این سیستم فرمان shell اجرا کند. ایجنت را فقط در جلسات توسعه و با آگاهی کامل اجرا کنید؛ تمام فرمان‌ها در `agent.log` ثبت می‌شوند. برای محدود کردن، `allow_shell` را `false` کنید.
+
+## ۴) چه کارهایی از راه دور قابل انجام است؟
+
+| نوع job | کار | پارامترهای مهم |
+|---------|-----|----------------|
+| `sys.info` | مشخصات سیستم + IPهای LAN + گیت‌وی | — |
+| `net.discover` | جستجوی مودم/دستگاه‌ها در شبکه | `hosts[]`, `cidr`, `ports[]` |
+| `tcp.check` | تست باز بودن یک پورت | `host`, `port` |
+| `ping` | پینگ (فرمان سیستمی) | `host`, `count` |
+| `telnet.run` | ورود تلنت مودم و اجرای چند دستور | `commands[]`, `enter_shell`, `su` |
+| `http.request` | درخواست HTTP به رابط وب مودم (Basic/Digest) | `url`/`path`, `method`, `auth` |
+| `shell.run` | فرمان shell روی سیستم شما | `argv[]` یا `cmd` |
+| `file.read/write/list/delete` | فایل‌ها — فقط داخل `workdir` | `path` |
+| `tftp.recv` | مودم فایل را push می‌کند (بکاپ hw_ctree.xml) | `port`, `seconds`, `filename` |
+| `tftp.send` | مودم فایل را pull می‌کند (restore) | `port`, `seconds`, `filename` |
+| `log.tail` | آخرین خطوط لاگ ایجنت | `lines` |
+| `sleep` | مکث بین مراحل | `seconds` |
+
+## ۵) راه‌اندازی سمت توسعه‌دهنده (اپراتور)
+
+در سندباکس توسعه، ابزار `scripts/cfgctl.py` فرمان می‌فرستد و نتیجه می‌خواند:
+
+```bash
+python scripts/cfgctl.py status                # ایجنت آنلاین است؟
+python scripts/cfgctl.py new sys.info --wait 60
+python scripts/cfgctl.py new telnet.run --params '{"commands":["display board","display version"]}' --wait 90
+python scripts/cfgctl.py new tftp.recv --params '{"port":1069,"seconds":60,"filename":"backup/hw_ctree.xml"}' --wait 120
+python scripts/cfgctl.py jobs --last 10 --show
+```
+
+(اگر خودتان با دست داخل GitHub هم می‌خواهید فرمان بفرستید: کامنت جدید در issue صف با بدنه‌ی `!job {"id":"test1","type":"sys.info","params":{},"timeout":60}`)
+
+## ۶) عیب‌یابی
+
+- **هیچ فرمانی اجرا نمی‌شود:** issue صف (`[cfg-agent] queue`) را باز نگه دارید؛ ایجنت فقط کامنت‌های تازه را اجرا می‌کند و محل رسیدن (`last_comment_id`) را در `agent_state.json` نگه می‌دارد.
+- **توکن نامعتبر:** پیام `token check failed` → توکن/دسترسی‌های Issues را دوباره چک کنید.
+- **تلنت وصل نمی‌شود:** IP/پورت مودم و فایروال ویندوز؛ تست سریع: `python cfgctl.py new tcp.check --params '{"host":"192.168.100.1","port":23}'` از سمت اپراتور.
+- **پینگ خطای دسترسی:** در ویندوز عادی نیست؛ در لینوکس بدون cap_net_raw طبیعی است.
+- **پشت پروکسی/فایروال شرکتی:** فقط خروجی HTTPS به `api.github.com` لازم است.
+
+## ۷) تست‌ها و توسعه
+
+```
+python cfg_agent.py --selftest          # سلامت هندلرها
+python tests/test_agent.py              # ۳۳ چک (تلنت/TFTP جعلی، صف‌ها، امنیت مسیر)
+```

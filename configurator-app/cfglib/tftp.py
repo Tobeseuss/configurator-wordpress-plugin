@@ -29,21 +29,44 @@ class TftpServer:
             self.sock = None
 
     def transfer(self, seconds, mode, local_path, remote_name=""):
-        """mode: 'recv' (modem pushes to us) or 'send' (modem pulls from us)."""
+        """mode: 'recv' (modem pushes to us) or 'send' (modem pulls from us).
+
+        RFC1350: بسته‌ها UDP بی‌اطمینان‌اند — آخرین بسته روی timeout دوباره
+        فرستاده می‌شود (retransmit) وگرنه یک بسته گمشده کل انتقال را می‌کُشد.
+        """
         if not self.sock:
             raise TftpError("tftp: not bound")
+        import time
         peer = None
         block = 0
         error = ""
         data_out = b""
+        last_packet = b""      # آخرین بسته ارسالی (برای retransmit)
+        last_time = 0.0
+        retries = 0
         if mode == "recv":
             fh = open(local_path, "wb")
         else:
             with open(local_path, "rb") as f:
                 data_out = f.read()
-        end = __import__("time").time() + seconds
+        end = time.time() + seconds
+
+        def _send(pkt):
+            nonlocal last_packet, last_time, retries
+            self.sock.sendto(pkt, peer)
+            last_packet = pkt
+            last_time = time.time()
+            retries = 0
+
         try:
-            while __import__("time").time() < end:
+            while time.time() < end:
+                if peer is not None and last_packet and time.time() - last_time >= 1.0:
+                    if retries >= 10:
+                        error = "transfer stalled (no response after retransmits)"
+                        break
+                    self.sock.sendto(last_packet, peer)
+                    last_time = time.time()
+                    retries += 1
                 try:
                     raw, addr = self.sock.recvfrom(4096)
                 except socket.timeout:
@@ -59,24 +82,39 @@ class TftpServer:
                     if mode != "recv":
                         error = "unexpected WRQ"
                         break
-                    self.sock.sendto(struct.pack("!HH", ACK, 0), peer)
+                    _send(struct.pack("!HH", ACK, 0))
+                elif op == RRQ:
+                    # مودم فایل را از ما می‌خواهد (restore) — بلاک اول (یا تکرار RRQ → همان بلاک فعلی دوباره).
+                    if mode != "send":
+                        error = "unexpected RRQ"
+                        break
+                    if block == 0:
+                        block = 1
+                        _send(struct.pack("!HH", DATA, block) + data_out[:BLOCK])
+                    elif last_packet:
+                        self.sock.sendto(last_packet, peer)
+                        last_time = time.time()
                 elif op == DATA:
                     if num == (block + 1) % 65536 or (block == 0 and num == 1):
                         block = num
                         payload = raw[4:]
                         fh.write(payload)
-                        self.sock.sendto(struct.pack("!HH", ACK, block), peer)
+                        _send(struct.pack("!HH", ACK, block))
                         if len(payload) < BLOCK:
                             return True
                     else:
-                        self.sock.sendto(struct.pack("!HH", ACK, block), peer)
+                        _send(struct.pack("!HH", ACK, block))
                 elif op == ACK:
                     if num == block:
                         if block * BLOCK >= len(data_out):
                             return True
                         block += 1
                         chunk = data_out[(block - 1) * BLOCK: block * BLOCK]
-                        self.sock.sendto(struct.pack("!HH", DATA, block) + chunk, peer)
+                        _send(struct.pack("!HH", DATA, block) + chunk)
+                    elif last_packet and num < block:
+                        # ACK تکراری — آخرین بسته را دوباره بفرست.
+                        self.sock.sendto(last_packet, peer)
+                        last_time = time.time()
                 elif op == ERR:
                     error = "remote error: " + raw[4:].decode("utf-8", "replace").strip("\x00")
                     break

@@ -29,6 +29,7 @@ class Configrator_Admin {
                 add_submenu_page( 'configrator', Configrator_I18n::t( 'backups_title' ), Configrator_I18n::t( 'backups_title' ), 'manage_options', 'configrator-backups', array( __CLASS__, 'render_backups' ) );
                 add_submenu_page( 'configrator', Configrator_I18n::t( 'users_title' ), Configrator_I18n::t( 'users_title' ), 'manage_options', 'configrator-users', array( __CLASS__, 'render_users' ) );
                 add_submenu_page( 'configrator', Configrator_I18n::t( 'logs_title' ), Configrator_I18n::t( 'logs_title' ), 'manage_options', 'configrator-logs', array( __CLASS__, 'render_logs' ) );
+                add_submenu_page( 'configrator', Configrator_I18n::t( 'agent_title' ), Configrator_I18n::t( 'agent_title' ), 'manage_options', 'configrator-agent', array( __CLASS__, 'render_agent' ) );
                 add_submenu_page( 'configrator', Configrator_I18n::t( 'menu_settings' ), Configrator_I18n::t( 'menu_settings' ), 'manage_options', 'configrator-settings', array( __CLASS__, 'render_settings' ) );
         }
 
@@ -301,6 +302,51 @@ class Configrator_Admin {
                                 <button type="button" class="cfg-btn" id="cfg-log-refresh"><?php Configrator_I18n::e( 'refresh' ); ?></button>
                         </div>
                         <pre id="cfg-log-content" class="cfg-log" style="max-height:520px">لاگی انتخاب نشده است.</pre>
+                </div>
+                <?php
+        }
+
+        /**
+         * صفحه پایش پل توسعه (ایجنت) — حضور و کارهای اخیر.
+         */
+        public static function render_agent() {
+                if ( ! current_user_can( 'manage_options' ) ) {
+                        return;
+                }
+                $hb   = get_transient( 'configrator_agent_heartbeat' );
+                $jobs = Configrator_Agent::recent_jobs( 30 );
+                ?>
+                <div class="wrap cfg-admin" dir="rtl">
+                        <h1><?php Configrator_I18n::e( 'agent_title' ); ?></h1>
+                        <p class="cfg-hint">ایجنت پایتونی روی سیستمِ متصل به مودم اجرا می‌شود و فرمان‌های telnet/HTTP/TFTP/shell را محلی اجرا و نتیجه را برمی‌گرداند. فرمان جدید: POST /agent/jobs یا ابزار cfgctl.</p>
+                        <table class="widefat striped" style="max-width:640px">
+                                <tbody>
+                                        <tr><th style="width:180px"><?php Configrator_I18n::e( 'agent_last_seen' ); ?></th><td><?php
+                                                echo $hb ? esc_html( $hb['at'] . ' — ' . ( $hb['agent_id'] ?? '' ) . ' v' . ( $hb['version'] ?? '' ) ) : esc_html( Configrator_I18n::t( 'agent_offline' ) );
+                                        ?></td></tr>
+                                </tbody>
+                        </table>
+                        <h2 style="margin-top:18px"><?php Configrator_I18n::e( 'agent_jobs' ); ?></h2>
+                        <table class="widefat striped">
+                                <thead><tr>
+                                        <th>ID</th><th><?php Configrator_I18n::e( 'agent_type' ); ?></th><th><?php Configrator_I18n::e( 'agent_state' ); ?></th><th><?php Configrator_I18n::e( 'agent_created' ); ?></th><th><?php Configrator_I18n::e( 'agent_result' ); ?></th>
+                                </tr></thead>
+                                <tbody>
+                                <?php if ( ! $jobs ) : ?>
+                                        <tr><td colspan="5"><?php Configrator_I18n::e( 'agent_no_jobs' ); ?></td></tr>
+                                <?php else : foreach ( (array) $jobs as $j ) : ?>
+                                        <tr>
+                                                <td><?php echo (int) $j['id']; ?></td>
+                                                <td><code><?php echo esc_html( $j['type'] ); ?></code></td>
+                                                <td><?php echo esc_html( $j['status'] . ( null !== $j['ok'] && '' !== $j['ok'] ? ' (' . ( $j['ok'] ? 'ok' : 'fail' ) . ')' : '' ) ); ?></td>
+                                                <td><?php echo esc_html( (string) $j['created_at'] ); ?></td>
+                                                <td><code style="white-space:pre-wrap;max-width:520px;display:block;max-height:140px;overflow:auto"><?php
+                                                        echo esc_html( wp_html_excerpt( (string) wp_json_encode( json_decode( (string) $j['result'], true ), JSON_UNESCAPED_UNICODE ), 1200, '…' ) );
+                                                ?></code></td>
+                                        </tr>
+                                <?php endforeach; endif; ?>
+                                </tbody>
+                        </table>
                 </div>
                 <?php
         }

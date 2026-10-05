@@ -1,0 +1,29 @@
+{
+  "transport": "github",
+  "agent_id": "",
+  "github": {
+    "repo": "Tobeseuss/configurator-wordpress-plugin",
+    "token": "ghp_**** — توکن با دسترسی Issues+Contents روی همین ریپو"
+  },
+  "http": {
+    "connection_code": "https://site/wp-json/configrator-api/v1#cfgk_****",
+    "api_base": "",
+    "key": "",
+    "insecure": false
+  },
+  "modem": {
+    "host": "192.168.100.1",
+    "telnet_port": 23,
+    "telnet_user": "telecomadmin",
+    "telnet_pass": "admintelecom",
+    "su_pass": "",
+    "http_port": 80,
+    "tftp_port": 1069
+  },
+  "allow_shell": true,
+  "poll_interval": 5,
+  "heartbeat_interval": 120,
+  "max_result_chars": 45000,
+  "workdir": "work",
+  "log_file": "agent.log"
+}
