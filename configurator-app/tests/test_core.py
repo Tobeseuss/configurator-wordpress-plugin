@@ -5,6 +5,7 @@ import gzip
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -504,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.7.2", "نسخهٔ برنامه 0.7.2 است (در عنوان پنجره نمایش داده می‌شود)")
+check(APP_VERSION == "0.7.4", "نسخهٔ برنامه 0.7.4 است (در عنوان پنجره نمایش داده می‌شود)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -555,6 +556,127 @@ check(http5["ok"] is False and http5.get("kind") == "empty_body",
 check(steps5[-1]["ok"] is False, "پاسخ خالی → نتیجهٔ نهایی تشخیص شکست است")
 srv4.shutdown()
 srv5.shutdown()
+
+# === 12) v0.7.4 — GUI busy-flag regression + engine hardening ==================
+print("=== 12) v0.7.4 — busy flag, wait_for_reboot, TFTP retry/firewall hint ===")
+
+# 12-a: run_threaded must ALWAYS reset busy (the one-shot buttons bug)
+import configurator as cfg_gui
+
+
+class _DummyApp:
+    busy = False
+
+    def log(self, msg):
+        pass
+
+
+dummy = _DummyApp()
+_gate = threading.Event()
+
+
+def _slow():
+    _gate.wait(3.0)  # blocks until released
+
+
+cfg_gui.App.run_threaded(dummy, _slow)
+time.sleep(0.3)
+check(dummy.busy is True, "run_threaded: حین اجرا busy=True است (قفل منطقی)")
+_gate.set()
+for _ in range(60):
+    if not dummy.busy:
+        break
+    time.sleep(0.1)
+check(dummy.busy is False, "run_threaded: بعد از پایان تابع busy ریست می‌شود (رفع قفل دکمه‌ها)")
+
+
+def _boom():
+    raise RuntimeError("boom")
+
+
+dummy.busy = False
+cfg_gui.App.run_threaded(dummy, _boom)
+for _ in range(60):
+    if not dummy.busy:
+        break
+    time.sleep(0.1)
+check(dummy.busy is False, "run_threaded: با خطای تابع هم busy ریست می‌شود (دیگر قفل دائمی نیست)")
+
+# 12-b: wait_for_reboot — timeout path returns None (bounded, quick deadline)
+import socket
+
+from cfglib.engine import Engine, EngineError, friendly_tftp_error
+
+eng_t = Engine("127.0.0.1", {"access": {"tftp_port": 18990, "tftp_timeout": 1}})
+_logs = []
+t0 = time.time()
+res_t = eng_t.wait_for_reboot(deadline_s=3, poll_s=1, log_cb=lambda m: _logs.append(m))
+took = time.time() - t0
+check(res_t is None and took < 25, "wait_for_reboot: مودم نیامده → None با مهلت محدود (~{}s)".format(int(took)))
+check(len(_logs) >= 2, "wait_for_reboot: حین انتظار فیدبک زندهٔ ثانیه‌ای می‌فرستد (دیگر «هنگ» به نظر نمی‌رسد)")
+
+# 12-c: wait_for_reboot — success path via fake detect (probe must pass first)
+_probe_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+_probe_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+_probe_srv.bind(("127.0.0.1", 18992))
+_probe_srv.listen(4)
+threading.Thread(target=lambda: [s.close() for s in [_probe_srv.accept()[0]] for _ in iter(int, 1)], daemon=True).start()
+
+eng_s = Engine("127.0.0.1", {"access": {"telnet_port": 18992}})
+_flips = {"n": 0}
+
+
+def _fake_detect():
+    _flips["n"] += 1
+    if _flips["n"] >= 2:  # "modem" comes back on the 2nd poll
+        return {"model": "X", "hw": "", "sw": "", "raw": ""}
+    raise EngineError("not yet")
+
+
+eng_s.detect = _fake_detect
+res_s = eng_s.wait_for_reboot(deadline_s=30, poll_s=0.2)
+check(res_s is not None and res_s < 10, "wait_for_reboot: مودم که برگردد → ثانیهٔ سپری‌شده برمی‌گرداند")
+
+# 12-d: friendly_tftp_error carries the Windows firewall hint
+msg = friendly_tftp_error("TFTP pull failed: no request from modem (timeout)", 1069)
+check("netsh" in msg and "1069" in msg and "فایروال" in msg,
+      "خطای TFTP «no request» → پیام راهنمای فایروال ویندوز با شمارهٔ پورت")
+check(friendly_tftp_error("some other error", 1069) == "some other error",
+      "خطای نامرتبط TFTP دست‌نخورده می‌ماند")
+
+# 12-e: _tftp_round retries once and fails with a friendly message (fake telnet)
+
+
+class FakeTelnet:
+    def send_line(self, line):
+        pass
+
+    def read(self, *a):
+        return ""
+
+
+eng_r = Engine("127.0.0.1", {"access": {"tftp_port": 18991, "tftp_timeout": 1}})
+t0 = time.time()
+try:
+    eng_r._tftp_round(FakeTelnet(), "recv", "/dev/null", "127.0.0.1", "pull",
+                      lambda r: "tftp -p -l x -r {} 127.0.0.1 {}".format(r, 18991))
+    check(False, "_tftp_round: باید شکست می‌خورد")
+except EngineError as e:
+    took = time.time() - t0
+    check("netsh" in str(e) or "no request" in str(e), "_tftp_round: شکست نهایی با پیام دوستانه")
+    check(1.5 <= took <= 30, "_tftp_round: دو تلاش (timeout×2) در زمان منطقی (~{}s)".format(int(took)))
+
+# 12-f: ensure_firewall_rule on POSIX returns 'skip' (never raises)
+check(eng_r.ensure_firewall_rule() in ("skip", "ok", "denied"),
+      "ensure_firewall_rule: خروجی کنترل‌شده و هرگز exception نمی‌دهد")
+
+# 12-g: i18n keys used by the new apply flow exist in BOTH languages
+for lang in ("fa", "en"):
+    from cfglib.i18n import _STRINGS
+    for key in ("preparing", "flashing", "waiting", "verifying", "done", "failed",
+                "waiting_reboot_fmt", "modem_back_fmt", "no_reboot_back",
+                "firewall_ok", "firewall_denied"):
+        check(key in _STRINGS[lang], "i18n[{lang}]: کلید {key} تعریف شده".format(lang=lang, key=key))
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

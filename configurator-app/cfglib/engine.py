@@ -1,7 +1,19 @@
 """Local provisioning engine: detect / prepare / flash / verify / restore —
-Python port of the plugin's HG8120C driver pipeline (telnet + TFTP + XML edit)."""
+Python port of the plugin's HG8120C driver pipeline (telnet + TFTP + XML edit).
+
+v0.7.4 hardening (fixes 'apply stops midway' field reports):
+  * every TFTP round gets one automatic retry (UDP is lossy; a single dropped
+    packet used to kill the whole operation);
+  * 'no request from modem' errors now carry an actionable Windows-firewall
+    hint (inbound UDP <tftp_port> is the usual silent blocker);
+  * wait_for_reboot() polls a cheap TCP probe with live progress feedback and
+    a 420s budget (GPON re-sync after reboot can take longer than the old
+    fixed 240s);
+  * ensure_firewall_rule() best-effort opens the firewall once before apply."""
 import gzip
+import os
 import re
+import socket
 import time
 
 from .telnet import TelnetClient, TelnetError
@@ -13,6 +25,19 @@ class EngineError(Exception):
     pass
 
 
+def friendly_tftp_error(err_text, port):
+    """Turn a raw TFTP failure into an actionable message (v0.7.4)."""
+    txt = str(err_text or "")
+    if "no request from modem" in txt or not txt:
+        return ("TFTP: مودم هیچ درخواستی به PC نفرستاد (UDP پورت {p}) — معمولاً فایروال ویندوز بسته است؛ "
+                "برنامه را یک‌بار Run as administrator اجرا کنید یا این قاعده را دستی اضافه کنید: "
+                "netsh advfirewall firewall add rule name=\"Configurator TFTP\" dir=in action=allow "
+                "protocol=UDP localport={p}").format(p=port)
+    if "stalled" in txt:
+        return txt + " — انتقال UDP ناپایدار بوده؛ دوباره تلاش کنید"
+    return txt
+
+
 class Engine:
     def __init__(self, host, model=None, log_cb=None):
         self.host = host
@@ -20,13 +45,17 @@ class Engine:
         self.creds = self.model.get("access", {}) if isinstance(self.model, dict) else {}
         self.log_cb = log_cb
         self.tftp_port = int(self.creds.get("tftp_port", 1069) or 1069)
+        self.tftp_timeout = float(self.creds.get("tftp_timeout", 60) or 60)
+        self.telnet_port = int(self.creds.get("telnet_port", 23) or 23)
 
     def log(self, msg):
         if self.log_cb:
             self.log_cb(msg)
 
     # ---------- sessions ----------
-    def _open(self, shell=False, attempts=4):
+    def _open(self, shell=False, attempts=6):
+        """v0.7.4: 6 attempts / 5s gap — the modem's telnet daemon is flaky for
+        ~a minute right after a reboot; 4 attempts x 8s was not enough."""
         last = ""
         for i in range(attempts):
             t = None
@@ -42,8 +71,8 @@ class Engine:
                 if t:
                     t.close()
                 if i < attempts - 1:
-                    time.sleep(8)
-        raise EngineError("telnet connect failed: {}".format(last))
+                    time.sleep(5)
+        raise EngineError("telnet connect failed after {} attempts: {}".format(attempts, last))
 
     # ---------- detect ----------
     def detect(self):
@@ -59,16 +88,42 @@ class Engine:
         return {"model": model, "hw": hw.group(1) if hw else "", "sw": sw.group(1) if sw else "", "raw": info}
 
     # ---------- config transfer ----------
+    def _tftp_round(self, telnet, mode, local_path, wp_ip, what, cmd_builder, attempts=2):
+        """One TFTP transfer with ONE automatic retry (v0.7.4).
+
+        UDP is unreliable and the modem's tftp client sometimes just does not
+        start; retrying with a fresh remote name recovers both cases. Every
+        failure surfaces as a friendly EngineError (firewall hint included)."""
+        last_err = ""
+        for i in range(attempts):
+            suffix = "" if i == 0 else "r{}".format(i)  # fresh name so the modem re-issues the client
+            remote = "{w}_{ms}{s}.bin".format(w=what, ms=int(time.time() * 1000 % 10000000), s=suffix)
+            srv = TftpServer(self.tftp_port)
+            try:
+                srv.bind()
+            except OSError as e:
+                raise EngineError("TFTP bind on port {} failed: {} (another transfer/instance running?)".format(
+                    self.tftp_port, e))
+            try:
+                telnet.send_line(cmd_builder(remote))
+                ok = srv.transfer(self.tftp_timeout, mode, local_path, remote)
+                telnet.read(2.0, 0.5)
+                if ok:
+                    return
+                last_err = "transfer returned false"
+            except Exception as e:  # TftpError or socket-level — retry once
+                last_err = str(e)
+                try:
+                    telnet.read(1.0, 0.4)
+                except Exception:
+                    pass
+            finally:
+                srv.stop()
+        raise EngineError(friendly_tftp_error("TFTP {} failed: {}".format(what, last_err), self.tftp_port))
+
     def _pull_flash_file(self, telnet, flash_file, dest_path, wp_ip):
-        srv = TftpServer(self.tftp_port)
-        srv.bind()
-        remote = "cfg_{}.bin".format(int(time.time()))
-        telnet.send_line("tftp -p -l {} -r {} {} {}".format(flash_file, remote, wp_ip, self.tftp_port))
-        ok = srv.transfer(60.0, "recv", dest_path, remote)
-        telnet.read(2.0, 0.5)
-        srv.stop()
-        if not ok:
-            raise EngineError("TFTP pull failed for " + flash_file)
+        self._tftp_round(telnet, "recv", dest_path, wp_ip, "pull",
+                         lambda r: "tftp -p -l {} -r {} {} {}".format(flash_file, r, wp_ip, self.tftp_port))
 
     def _read_config_xml(self, wp_ip, work_dir):
         """Read current config: try hw_ctree.xml, fall back to always-readable hw_ctree_bak.xml."""
@@ -90,15 +145,8 @@ class Engine:
         raise EngineError("config pull failed from both hw_ctree.xml and hw_ctree_bak.xml")
 
     def _pull_via(self, telnet, flash_file, dest_path, wp_ip):
-        srv = TftpServer(self.tftp_port)
-        srv.bind()
-        remote = "cfg_{}.bin".format(int(time.time() * 1000 % 10000000))
-        telnet.send_line("tftp -p -l {} -r {} {} {}".format(flash_file, remote, wp_ip, self.tftp_port))
-        ok = srv.transfer(60.0, "recv", dest_path, remote)
-        telnet.read(2.0, 0.5)
-        srv.stop()
-        if not ok:
-            raise EngineError("TFTP pull failed: " + flash_file)
+        self._tftp_round(telnet, "recv", dest_path, wp_ip, "pull",
+                         lambda r: "tftp -p -l {} -r {} {} {}".format(flash_file, r, wp_ip, self.tftp_port))
 
     # ---------- prepare ----------
     def prepare(self, recipe, wp_ip, work_dir):
@@ -162,15 +210,8 @@ class Engine:
         steps.extend(["بکاپ داخلی مودم: hw_ctree.xml → hw_ctree_cfg_bak.gz"])
 
         # stage: push new config to modem + replace + sync + validate
-        srv = TftpServer(self.tftp_port)
-        srv.bind()
-        remote = "new_{}.xml.gz".format(int(time.time()))
-        t.send_line("tftp -g -l /var/cfg_new.xml.gz -r {} {} {}".format(remote, wp_ip, self.tftp_port))
-        ok = srv.transfer(60.0, "send", new_gz, remote)
-        t.read(2.0, 0.5)
-        srv.stop()
-        if not ok:
-            raise EngineError("TFTP push of new config failed")
+        self._tftp_round(t, "send", new_gz, wp_ip, "push",
+                         lambda r: "tftp -g -l /var/cfg_new.xml.gz -r {} {} {}".format(r, wp_ip, self.tftp_port))
         t.run("cp /mnt/jffs2/hw_ctree.xml /mnt/jffs2/hw_ctree_cfg_bak.gz")
         t.run("cp /var/cfg_new.xml.gz /mnt/jffs2/hw_ctree.xml")
         t.run("sync")
@@ -187,10 +228,59 @@ class Engine:
     # ---------- flash ----------
     def flash(self):
         t = self._open(shell=True)
+        self.log("reboot command sent — modem will restart (usually 1–4 minutes)")
         t.send_line("reboot")
         t.read(3.0, 1.0)
         t.close()
         return True
+
+    # ---------- reboot wait (v0.7.4) ----------
+    def _port_open(self, port=23, timeout=2.0):
+        try:
+            s = socket.create_connection((self.host, port), timeout=timeout)
+            s.close()
+            return True
+        except OSError:
+            return False
+
+    def wait_for_reboot(self, deadline_s=420, poll_s=10, log_cb=None, progress_cb=None):
+        """Wait for the modem to come back after 'reboot'.
+
+        Cheap TCP probe first (2s) so we don't burn the budget on full telnet
+        logins while the daemon is still booting. Returns elapsed seconds on
+        success, None on timeout. Progress: 62→88 while waiting."""
+        log = log_cb or self.log
+        t0 = time.time()
+        deadline = t0 + deadline_s
+        while time.time() < deadline:
+            elapsed = int(time.time() - t0)
+            log(str(elapsed))
+            if progress_cb:
+                progress_cb(min(88, 62 + int(26 * elapsed / float(deadline_s))))
+            time.sleep(poll_s)
+            if not self._port_open(self.telnet_port, 2.0):
+                continue
+            try:
+                self.detect()
+                return int(time.time() - t0)
+            except Exception:
+                continue
+        return None
+
+    # ---------- firewall (v0.7.4, Windows best-effort) ----------
+    def ensure_firewall_rule(self):
+        """Open inbound UDP for the TFTP port via netsh — needs admin, so this is
+        best-effort: 'ok' | 'skip' (non-Windows) | 'denied' (no permission)."""
+        if os.name != "nt":
+            return "skip"
+        try:
+            import subprocess
+            rule = ("advfirewall firewall add rule name=\"Configurator-TFTP-{}\" "
+                    "dir=in action=allow protocol=UDP localport={}").format(self.tftp_port, self.tftp_port)
+            r = subprocess.run(["netsh"] + rule.split(), capture_output=True, text=True, timeout=20)
+            return "ok" if r.returncode == 0 else "denied"
+        except Exception:
+            return "denied"
 
     # ---------- verify ----------
     def verify(self, wp_ip, work_dir, recipe):
@@ -219,15 +309,8 @@ class Engine:
 
     def restore_only(self, gz_path, wp_ip):
         t = self._open(shell=True)
-        srv = TftpServer(self.tftp_port)
-        srv.bind()
-        remote = "restore_{}.xml.gz".format(int(time.time()))
-        t.send_line("tftp -g -l /var/cfg_restore.xml.gz -r {} {} {}".format(remote, wp_ip, self.tftp_port))
-        ok = srv.transfer(60.0, "send", gz_path, remote)
-        t.read(2.0, 0.5)
-        srv.stop()
-        if not ok:
-            raise EngineError("restore push failed")
+        self._tftp_round(t, "send", gz_path, wp_ip, "restore",
+                         lambda r: "tftp -g -l /var/cfg_restore.xml.gz -r {} {} {}".format(r, wp_ip, self.tftp_port))
         t.run("cp /mnt/jffs2/hw_ctree.xml /mnt/jffs2/hw_ctree_cfg_bak.gz")
         t.run("cp /var/cfg_restore.xml.gz /mnt/jffs2/hw_ctree.xml")
         t.run("sync")

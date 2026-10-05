@@ -509,11 +509,27 @@ class App:
         ttk.Button(frm, text=t("exit"), command=self.root.destroy).pack(anchor="w")
 
     def run_threaded(self, fn):
+        """v0.7.4 fix — busy is now ALWAYS reset when the thread function returns
+        (success OR error). Previously only _apply_profile reset it in its own
+        finally, so after 'Detect modem' / 'Update from server' every other
+        button silently refused to run (and vice versa)."""
         if self.busy:
             self.log("⏳ " + cfg_i18n.I18n.t("working"))
             return
         self.busy = True
-        threading.Thread(target=fn, daemon=True).start()
+
+        def wrapped():
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 — thread must never die silently
+                try:
+                    self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+                except Exception:
+                    pass
+            finally:
+                self.busy = False
+
+        threading.Thread(target=wrapped, daemon=True).start()
 
     # ---------- actions ----------
     def refresh_db(self):
@@ -592,6 +608,14 @@ class App:
             os.makedirs(work_dir, exist_ok=True)
             self.set_progress(5)
             self.log("▶ " + cfg_i18n.I18n.t("preparing"))
+            # v0.7.4 — best-effort: open the Windows firewall for inbound TFTP
+            # (UDP port <tftp_port>) BEFORE any transfer; the most common real-world
+            # 'apply stops midway' cause is a silently dropped modem→PC UDP flow.
+            fw = self.engine.ensure_firewall_rule()
+            if fw == "denied":
+                self.log("⚠ " + cfg_i18n.I18n.t("firewall_denied"))
+            else:
+                self.log("ℹ " + cfg_i18n.I18n.t("firewall_ok"))
             result = self.engine.prepare(recipe, self._wp_lan_ip(), work_dir)
             self.set_progress(45)
             for s in result["steps"]:
@@ -604,19 +628,16 @@ class App:
             self.engine.flash()
             self.set_progress(62)
             self.log("⏳ " + cfg_i18n.I18n.t("waiting"))
-            deadline = time.time() + 240
-            back = False
-            while time.time() < deadline:
-                time.sleep(8)
-                self.set_progress(min(88, self.progress.get() + 2))
-                try:
-                    self.engine.detect()
-                    back = True
-                    break
-                except Exception:
-                    continue
-            if not back:
-                raise RuntimeError("modem did not come back")
+            # v0.7.4 — smarter reboot wait: TCP probe + live feedback + 420s budget.
+            # The old loop (240s, silent 8s sleeps, full telnet login as the probe)
+            # looked 'stuck midway' and timed out on slower GPON re-syncs.
+            back = self.engine.wait_for_reboot(
+                deadline_s=420, poll_s=10,
+                log_cb=lambda m: self.log(cfg_i18n.I18n.t("waiting_reboot_fmt").format(elapsed=m)),
+                progress_cb=self.set_progress)
+            if back is None:
+                raise RuntimeError(cfg_i18n.I18n.t("no_reboot_back"))
+            self.log("✓ " + cfg_i18n.I18n.t("modem_back_fmt").format(elapsed=back))
             self.set_progress(92)
             self.log("▶ " + cfg_i18n.I18n.t("verifying"))
             ver = self.engine.verify(self._wp_lan_ip(), work_dir, recipe)
@@ -629,8 +650,7 @@ class App:
             self._upload_backup_online(bundle, host, model.get("base_model", ""))
         except Exception as e:
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
-        finally:
-            self.busy = False
+        # busy reset is centralized in run_threaded (v0.7.4)
 
     def _save_local_backup(self, model, result):
         """Save the offline backup bundle (Principle 8 — local, no internet needed)."""
