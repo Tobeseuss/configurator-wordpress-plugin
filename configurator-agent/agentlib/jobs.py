@@ -809,8 +809,11 @@ def cfg_test(params, ctx):
         client = cfg_api.ApiClient(base, key, timeout=float(params.get("timeout", 30)))
 
     steps = []
-    for st_name, st_ok, st_info in client.diagnose_iter():
-        steps.append({"step": st_name, "ok": bool(st_ok), "info": str(st_info)[:300]})
+    for st in client.diagnose_iter():
+        # app's diagnose_iter yields dicts: {step, ok, warn?, kind?, detail?}
+        steps.append({"step": str(st.get("step", "?")),
+                      "ok": bool(st.get("ok")),
+                      "info": str(st.get("detail") or st.get("kind") or st.get("warn") or "")[:300]})
     out["steps"] = steps
     out["all_ok"] = all(s["ok"] for s in steps)
     if params.get("do_sync") and out["all_ok"]:
