@@ -120,3 +120,12 @@
 ### مستندات
 - راهنمای جامع: بخش ۴.۴ جدید (جداول کامل یارا با معادل attributeهای درخت کانفیگ + یادداشت‌های NatType/VLANMode/رمزها) + به‌روزرسانی بخش کلید API با کد اتصال.
 - README + project.md (وضعیت 0.5.0) + projecthistory (فصل ۵) + این worklog.
+
+## 2026-10-05 (شب دوم)
+
+### v0.6.0 — اصل ۸: آفلاین‌محوری + لایسنس ماهانه + بکاپ آنلاین اختیاری
+- **API پلاگین:** بلاک license (interval 30/grace 7/server_time) در handshake و sync؛ مسیرهای جدید `GET|POST /license` (چک‌این سبک) و `POST /backup` (آپلود باندل بکاپ؛ 8MB سقف؛ PK check؛ remote-backups/user-{id}/ + meta.json + prune 50تایی)؛ filter `configrator_license_interval_days`؛ نسخه → 0.6.0.
+- **برنامه پایتون:** ماژول `cfglib/license.py` (fresh/ok/warning/expired؛ license.json؛ apply_policy)؛ دروازه لایسنس در __init__ (منقضی → فقط پنجره تمدید با کد اتصال + تمدید سبک)؛ هشدار grace در نوار وضعیت/لاگ؛ تمدید خودکار بعد از handshake/sync/آپلود؛ **رفع باگ ناآگاهانه: بکاپ محلی بعد از اعمال در GUI اصلاً ذخیره نمی‌شد** (save_backup_bundle فقط در تست زنده بود) — اکنون بعد از هر اعمال موفق باندل zip در ~/.configurator/backups ذخیره و لاگ می‌شود؛ آپلود اختیاری همان باندل روی سایت (timeout 30؛ شکست = فقط پیام اطلاع‌رسانی)؛ i18n +۱۲ رشته fa/en.
+- **release.sh:** ساخت و آپلود همزمان `configrator-vX.zip` و `configurator-app-vX.zip` (برنامه + مستندات) در GitHub Releases — الزام اصل ۸.
+- **تست:** test_core.py 56/56 (بخش‌های ۷-۹ جدید: ماشین وضعیت لایسنس، چک‌این/آپلود با mock2، آفلاین‌محوری)؛ باگ یافته در تست: License.__init__ interval/grace ذخیره‌شده را نمی‌خواند → اصلاح؛ تست زنده REST: handshake+license ✓ /license ✓ POST /backup (فایل + meta روی دیسک) ✓ 401 ✓؛ php -l همه سبز.
+- **مستندات:** اصل ۸ در project.md §۲ + وضعیت 0.6.0 §۳ + roadmap §۷؛ README؛ راهنمای جامع §۵.۰ (جدول تفکیک آنلاین/آفلاین + مکانیک لایسنس + بکاپ آنلاین)؛ configurator-app/project.md (قرارداد license/backup + §۲.۱ مکانیک لایسنس + جدول ماژول‌ها)؛ configurator-app/README.md؛ projecthistory فصل ۶؛ RELEASE-NOTES-0.6.0.md.

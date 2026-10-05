@@ -22,4 +22,8 @@ composer.lock
 # پایتون
 __pycache__/
 *.pyc
-configurator-app/tests/_tmp_storage*/
+configurator-app/tests/_tmp_*/
+
+# zipهای نسخه‌دار (فقط در GitHub Releases منتشر می‌شوند)
+configrator-v*.zip
+configurator-app-v*.zip

@@ -1,15 +1,15 @@
 # project.md — برنامه Configurator (نسخه دسکتاپ و نقشه اندروید)
 
-> **این فایل برای ایجنت هوش مصنوعی / توسعه‌دهنده بعدی است.** هر آنچه برای ادامه توسعه — از جمله ساخت نسخه اندروید — لازم است اینجاست. این فایل باید با هر تغییر در برنامه به‌روز شود (اصل اساسی ۶ مالک پروژه).
+> **این فایل برای ایجنت هوش مصنوعی / توسعه‌دهنده بعدی است.** هر آنچه برای ادامه توسعه — از جمله ساخت نسخه اندروید — لازم است اینجاست. این فایل باید با هر تغییر در برنامه به‌روز شود (اصل اساسی ۶ مالک پروژه). در انتشار نسخه، برنامه + همین مستندات به‌صورت zip در GitHub Releases منتشر می‌شود (اصل اساسی ۸).
 
 ## ۱) هدف و معماری کلی
 
-Configurator برنامه‌ای است که تکنسین روی موبایل/کامپیوتر خودش اجرا می‌کند تا **مستقیماً و آفلاین** مودم فیبر نوری متصل به همان دستگاه را پیکربندی کند. سرور (پلاگین وردپرس Configrator) فقط «منبع دانش» است: مدل‌ها، دستورات، اسکیمای تنظیمات و پروفایل‌ها را از طریق REST API می‌دهد؛ اجرای تلنت/TFTP کاملاً محلی است.
+Configurator برنامه‌ای است که تکنسین روی موبایل/کامپیوتر خودش اجرا می‌کند تا **مستقیماً و آفلاین** مودم فیبر نوری متصل به همان دستگاه را پیکربندی کند. سرور (پلاگین وردپرس Configrator) فقط «منبع دانش» است: مدل‌ها، دستورات، اسکیمای تنظیمات و پروفایل‌ها را از طریق REST API می‌دهد؛ اجرای تلنت/TFTP کاملاً محلی است. (اصل اساسی ۸: بعد از یک سینک موفق، برنامه بدون اینترنت هم کار می‌کند — سرور برای کارهای روزمره لازم نیست، فقط برای بروزرسانی/لایسنس/بکاپ اختیاری.)
 
 ```
 [سرور وردپرس: API مرکزی]        ← مدل‌ها، پروفایل‌ها، مستندات (REST + کلید API)
-        ↑ (HTTP — فقط برای sync)
-[برنامه Configurator]           ← کلید ذخیره‌شده، دیتابیس محلی، موتور اجرا
+        ↑ (HTTP — فقط برای sync/لایسنس/بکاپ اختیاری)
+[برنامه Configurator]           ← کلید ذخیره‌شده، دیتابیس محلی، موتور اجرا، لایسنس محلی
         ↓ (تلنت 23 + TFTP UDP — محلی، آفلاین)
 [مودم 192.168.100.1]
 ```
@@ -17,13 +17,23 @@ Configurator برنامه‌ای است که تکنسین روی موبایل/ک
 ## ۲) قرارداد API سرور (نسخه protocol = 1)
 
 - احراز: هدر `X-Configrator-Key: <کلید>` (کلیدها از پنل وردپرس «کاربران و کلیدهای API» ساخته می‌شوند؛ هر کاربر کلید خودش).
-- `GET /wp-json/configrator-api/v1/handshake` → `{ok, protocol, plugin_version, site{name,url}, user{login,display_name}}`
+- `GET /wp-json/configrator-api/v1/handshake` → `{ok, protocol, plugin_version, site{name,url}, user{login,display_name}, api_base, license{interval_days,grace_days,server_time}, last_used_at}`
 - `GET /wp-json/configrator-api/v1/sync` → `{ok, sync:{...}}` با این ساختار:
   - `models[]`: {id, slug, brand, base_model, display_name, wifi, engine, config{main,backup}, sw_hint, schema{groups:[{id,title,description,service?,map?,field_types?,fields:[{id,label,type(bool/text/number/secret/select),options?,value,hint?}]}]}, docs(markdown فارسی), book_url(HTML کتابچه تلنت), access{telnet_user,telnet_pass,su_pass,tftp_port}}
   - `profiles[]`: پروفایل‌های عمومی هر مدل {id, model_id, name, is_default, scope:"global", data{کلید نقطه‌دار مثل tr069.enable یا wan_internet.vlan}}
   - `assignments[]`: پروفایل‌های اختصاصی همین کاربر (همان ساختار، scope:"user")
-  - `sync_hash`، `generated_at`
+  - `license{interval_days,grace_days,server_time}`، `sync_hash`، `generated_at`
+- `GET /wp-json/configrator-api/v1/license` (اصل ۸) → چک‌این سبک لایسنس بدون sync کامل: `{ok, license{interval_days,grace_days,server_time}, last_used_at, user{login}, message}` — GET یا POST.
+- `POST /wp-json/configrator-api/v1/backup` (اصل ۸، اختیاری) → آپلود باندل بکاپ محلی روی سایت. بدنه JSON: `{host, model, created, note, bundle_b64(zip base64)}` → `{ok, saved, file, bytes, message}`. محدودیت: سقف ۸MB، zip (PK)، نگهداری ۵۰ باندل آخر هر کاربر. شکست آن (آفلاین بودن) هیچ‌وقت نباید جریان برنامه را بشکند.
 - خطاها: HTTP 401 با `{code:"configrator_api_auth", message}` برای کلید نامعتبر.
+- **نکته لایسنس:** سمت سرور هر تماس معتبری `last_used_at` را تازه می‌کند — یعنی handshake، sync، /license و حتی POST /backup همگی «تمدید» محسوب می‌شوند. کلاینت بعد از هر کدام از این‌ها `License.record_check()/apply_policy()` را صدا بزند.
+
+### ۲.۱) مکانیک لایسنس کلاینت (اصل ۸ — cfglib/license.py)
+
+- فایل: `~/.configurator/license.json` = `{last_check_local, last_check_server, interval_days, grace_days, checked_at_utc}`.
+- وضعیت‌ها: `fresh` (بدون چک‌این — قفل نیست ولی sync لازم است)، `ok`، `warning` (grace_days آخر بازه)، `expired` (قفل نرم).
+- بعد از انقضا GUI فقط پنجره تمدید باز می‌کند (`show_license_window`): کد اتصال + دکمه تمدید (GET /license) — بعد از موفقیت، برنامه ری‌استارت داخلی می‌شود. هیچ داده محلی پاک نمی‌شود.
+- خط‌مشی از سرور خوانده می‌شود و روی دیسک ماندگار است (باز شدن مجدد برنامه، interval/grace ذخیره‌شده را نگه می‌دارد).
 
 ## ۳) موتور محلی (آنچه در cfglib/ پیاده شده — مرجع پورت اندروید)
 
@@ -33,8 +43,9 @@ Configurator برنامه‌ای است که تکنسین روی موبایل/ک
 | tftp.py | سرور TFTP درون-پردازش (UDP) | WRQ (مودم→اپ) و RRQ (اپ→مودم)، بلاک ۵۱۲، پورت دلخواه (پیش‌فرض ۱۰۶۹)؛ **هرگز transfer() را وسط انتقال reset نکنید** |
 | xmlmod.py | ویرایش درخت کانفیگ (ET) | فقط attributeهای موجود؛ set_management_server؛ WAN: match فقط با X_HW_SERVICELIST؛ ساخت instance با شمارنده‌ها (NumberOfInstances، WANConnectionNumberOfEntries، X_HW_MacId یکتا)؛ WiFi فقط attributeهای موجود |
 | engine.py | خط لوله کامل | detect → pull (اول hw_ctree.xml، fallback hw_ctree_bak.xml که همیشه gzip خواناست) → ویرایش → gzip → push → بکاپ داخلی → cp → sync → اعتبارسنجی zcat → reboot → poll → verify؛ بکاپ محلی باندل zip |
-| storage.py | ~/.configurator/ | credentials.json (کلید — فقط حذف دستی)، db.json (sync)، books/، backups/ |
-| api.py | کلاینت REST | هدر کلید، handshake/sync |
+| storage.py | ~/.configurator/ | credentials.json (کلید — فقط حذف دستی)، db.json (sync)، license.json (اصل ۸)، books/، backups/ (باندل zip بکاپ محلی بعد از هر اعمال) |
+| api.py | کلاینت REST | هدر کلید، handshake/sync، check_license (GET /license)، upload_backup (POST /backup — اختیاری و بی‌خطر برای جریان آفلاین) |
+| license.py | لایسنس آفلاین‌محور (اصل ۸) | fresh/ok/warning/expired؛ apply_policy از سرور؛ قفل نرم محلی؛ مسیر: license.json |
 
 ## ۴) نقشه نسخه اندروید (برای ایجنت آینده)
 
@@ -47,5 +58,6 @@ Configurator برنامه‌ای است که تکنسین روی موبایل/ک
 
 ## ۵) وضعیت فعلی و کارهای باز
 
-- دسکتاپ v0.4.0: sync، ذخیره کلید، اعمال محلی کامل (تست‌شده روی HG8120C)، بکاپ محلی باندل، دوزبانه.
-- باز: بکاپ فریمور در اپ (منطق در پلاگین موجود است — پورت به engine.py)، استریم لاگ، نصب‌پکنر (pyinstaller) برای exe، اندروید.
+- دسکتاپ v0.6.0: sync، ذخیره کلید، اعمال محلی کامل (تست‌شده روی HG8120C)، بکاپ محلی باندل بعد از هر اعمال، لایسنس ماهانه با قفل نرم + پنجره تمدید، آپلود اختیاری بکاپ روی سایت، دوزبانه، کلیپ‌بورد کامل (Ctrl+C/X/V/A + راست‌کلیک)، کد اتصال تک‌رشته‌ای `api_base#key`.
+- تست: `tests/test_core.py` = ۵۶ چک (۹ بخش: XML واقعی، رِسیپی، mock API + storage، کد اتصال، یارا، مهاجرت، ماشین وضعیت لایسنس، چک‌این/آپلود، آفلاین‌محوری).
+- باز: بکاپ فریمور در اپ (منطق در پلاگین موجود است — پورت به engine.py)، استریم لاگ، نصب‌پکنر (pyinstaller) برای exe، اندروید، نمایش بکاپ‌های ریموت در پنل سایت.

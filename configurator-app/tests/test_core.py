@@ -264,5 +264,127 @@ check(migrated is not None and migrated.get("api_base") == "https://site.com/wp-
       "مهاجرت site_url → api_base: {}".format((migrated or {}).get("api_base")))
 check((migrated or {}).get("api_key") == "cfgk_old", "حفظ کلید در مهاجرت")
 
+print("=== 7) Principle 8 — offline licensing state machine ===")
+from cfglib.license import License, FRESH, OK, WARNING, EXPIRED  # noqa: E402
+from cfglib.api import ApiError  # noqa: E402
+import shutil  # noqa: E402
+
+# اجرای مجدد باید مثل نصب تازه باشد → پوشه تست پاک می‌شود (idempotent)
+_tmp_lic_dir = APP / "tests" / "_tmp_license"
+if _tmp_lic_dir.exists():
+    shutil.rmtree(_tmp_lic_dir)
+st_lic = Storage(base=str(_tmp_lic_dir))
+lic = License(st_lic)
+check(lic.state() == FRESH and not lic.is_blocked(), "نصب تازه: fresh و قفل نشده")
+lic.record_check(interval_days=30, grace_days=7)
+check(lic.state() == OK and lic.days_left() == 30, "چک‌این اول: ok و ۳۰ روز")
+lic2 = License(st_lic)
+check(lic2.state() == OK, "بازخوانی از license.json: ok")
+lic2.data["last_check_local"] -= 24 * 86400
+lic2._save()
+lic2b = License(st_lic)
+check(lic2b.state() == WARNING and lic2b.days_left() == 6, "۲۴ روز بعد: هشدار با ۶ روز مانده")
+lic2b.data["last_check_local"] -= 8 * 86400
+lic2b._save()
+lic3 = License(st_lic)
+check(lic3.state() == EXPIRED and lic3.is_blocked(), "۳۲ روز بعد: منقضی و قفل (فقط پنجره تمدید)")
+lic3.record_check(server_time="2026-10-06T10:00:00+00:00", interval_days=30, grace_days=7)
+check(lic3.state() == OK and not lic3.is_blocked(), "چک‌این مجدد: قفل باز شد")
+lic3.apply_policy({"server_time": "2026-10-06T10:00:00+00:00", "interval_days": 45, "grace_days": 10})
+lic4 = License(st_lic)
+check(lic4.interval_days == 45 and lic4.grace_days == 10 and lic4.days_left() == 45,
+      "خط‌مشی سرور (۴۵/۱۰ روزه) اعمال و ذخیره شد")
+
+print("=== 8) Principle 8 — license check-in + optional online backup upload ===")
+
+
+class Mock2(BaseHTTPRequestHandler):
+    def _reply(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authed(self):
+        return self.headers.get("X-Configrator-Key") == "cfgk_test123"
+
+    def do_GET(self):
+        if not self._authed():
+            self._reply({"code": "auth", "message": "bad key"}, 401)
+            return
+        if "license" in self.path:
+            self._reply({"ok": True,
+                         "license": {"interval_days": 30, "grace_days": 7, "server_time": "2026-10-06T09:00:00+00:00"},
+                         "last_used_at": "2026-10-06 09:00:00", "user": {"login": "tech1"},
+                         "message": "license renewed"})
+            return
+        self._reply({"ok": True, "user": {"login": "tech1"}, "protocol": 1, "plugin_version": "0.6.0",
+                     "license": {"interval_days": 30, "grace_days": 7, "server_time": "2026-10-06T09:00:00+00:00"}})
+
+    def do_POST(self):
+        if not self._authed():
+            self._reply({"code": "auth", "message": "bad key"}, 401)
+            return
+        n = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(n).decode("utf-8"))
+        if "backup" in self.path:
+            import base64 as b64mod
+            try:
+                bin_data = b64mod.b64decode(body.get("bundle_b64", ""))
+            except Exception:
+                self._reply({"code": "backup", "message": "bad base64"}, 400)
+                return
+            if not bin_data.startswith(b"PK"):
+                self._reply({"code": "backup", "message": "must be zip"}, 400)
+                return
+            self._reply({"ok": True, "saved": True, "file": "remote-test.zip", "bytes": len(bin_data)})
+            return
+        self._reply({"code": "no_route", "message": "unknown"}, 404)
+
+    def log_message(self, *a):
+        pass
+
+
+srv2 = HTTPServer(("127.0.0.1", 18998), Mock2)
+threading.Thread(target=srv2.serve_forever, daemon=True).start()
+
+client2 = ApiClient("http://127.0.0.1:18998", "cfgk_test123")
+hs2 = client2.handshake()
+check(hs2.get("license", {}).get("interval_days") == 30, "handshake شامل خط‌مشی لایسنس (اصل ۸)")
+licB = License(st_lic)
+licB.apply_policy(hs2["license"])
+check(licB.state() == OK, "اعمال خط‌مشی handshake → تمدید")
+res_lic = client2.check_license()
+check(res_lic.get("ok") and res_lic["license"]["grace_days"] == 7, "چک‌این سبک GET /license (تمدید بدون sync)")
+tmp_bundle = st_lic.save_backup_bundle("192.168.100.1", "HG8120C", "<xml/>", b"\x1f\x8bfake-gz",
+                                       boardinfo=b"BOARDINFO", deviceinfo="hw / sw")
+up = client2.upload_backup(str(tmp_bundle), host="192.168.100.1", model="HG8120C", created="2026-10-06T00:00:00Z")
+check(up.get("ok") and up.get("saved") and up.get("bytes", 0) > 0, "آپلود اختیاری بکاپ روی سایت (POST /backup)")
+bad_client = ApiClient("http://127.0.0.1:18998", "wrong")
+try:
+    bad_client.check_license()
+    check(False, "چک‌این با کلید غلط باید رد شود")
+except ApiError:
+    check(True, "چک‌این با کلید غلط رد شد")
+srv2.shutdown()
+
+print("=== 9) Principle 8 — offline-first: no server needed for daily work ===")
+off = ApiClient("http://127.0.0.1:59998", "cfgk_x", timeout=2)
+try:
+    off.check_license()
+    check(False, "بدون سرور باید خطا بدهد")
+except ApiError:
+    check(True, "عدم دسترسی سرور → ApiError تمیز (برنامه آفلاین ادامه می‌دهد)")
+db_off = st.load_db()
+check(bool(db_off and db_off.get("models")), "داده محلی پس از شکست شبکه سالم ماند")
+r_off = recipe_from_profile(db_off["models"][0], db_off["profiles"][0]["data"])
+check(r_off.get("acs_enable") == 1 and len(r_off.get("wans", [])) == 1,
+      "رِسیپی کامل از کش محلی — بدون هیچ تماس شبکه‌ای (اعمال روی مودم آفلاین ممکن است)")
+off2 = Storage(base=str(APP / "tests" / "_tmp_license"))
+bundle_off = off2.save_backup_bundle("192.168.100.1", "HG8120C", "<x/>", b"\x1f\x8bg", boardinfo=b"B")
+check(bundle_off.is_file() and bundle_off.stat().st_size > 0, "بکاپ محلی آفلاین ذخیره شد: {}".format(bundle_off.name))
+
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

@@ -6,8 +6,10 @@
  * ساخته و به هر کاربر اختصاص می‌یابند (هش sha256 در DB).
  *
  * مسیرها:
- *   GET /wp-json/configrator-api/v1/handshake  → اعتبارسنجی کلید و نسخه‌ها
- *   GET /wp-json/configrator-api/v1/sync       → کل دیتابیس مدل‌ها + پروفایل‌ها + کتابچه‌ها
+ *   GET  /wp-json/configrator-api/v1/handshake  → اعتبارسنجی کلید و نسخه‌ها (+ خط‌مشی لایسنس)
+ *   GET  /wp-json/configrator-api/v1/sync       → کل دیتابیس مدل‌ها + پروفایل‌ها + کتابچه‌ها
+ *   GET  /wp-json/configrator-api/v1/license    → چک‌این سبک لایسنس (اصل ۸ — تمدید ماهانه)
+ *   POST /wp-json/configrator-api/v1/backup     → آپلود اختیاری باندل بکاپ (اصل ۸ — فقط آنلاین)
  *
  * @package configrator
  */
@@ -20,6 +22,24 @@ class Configrator_Api {
 
         const NAMESPACE_V1 = 'configrator-api/v1';
         const PROTOCOL     = 1;
+
+        /* اصل ۸ — لایسنسینگ ماهانه: کاربر باید حداقل هر ماه یک‌بار با کلید به سرور
+         * وصل شود؛ GRACE روز آخر بازه به‌عنوان هشدار نمایش داده می‌شود. */
+        const LICENSE_INTERVAL_DAYS = 30;
+        const LICENSE_GRACE_DAYS    = 7;
+
+        /**
+         * خط‌مشی لایسنس ارسالی به کلاینت‌ها (اصل ۸).
+         *
+         * @return array
+         */
+        public static function license_policy() {
+                return array(
+                        'interval_days' => (int) apply_filters( 'configrator_license_interval_days', self::LICENSE_INTERVAL_DAYS ),
+                        'grace_days'    => (int) apply_filters( 'configrator_license_grace_days', self::LICENSE_GRACE_DAYS ),
+                        'server_time'   => gmdate( 'c' ),
+                );
+        }
 
         public static function init() {
                 // ثبت روتی‌ها در rest_api_init (از configrator.php).
@@ -53,6 +73,18 @@ class Configrator_Api {
                 register_rest_route( self::NAMESPACE_V1, '/sync', array(
                         'methods'             => 'GET',
                         'callback'            => array( __CLASS__, 'route_sync' ),
+                        'permission_callback' => array( __CLASS__, 'auth' ),
+                ) );
+                /* اصل ۸ — چک‌این سبک لایسنس (تمدید ماهانه بدون sync کامل). */
+                register_rest_route( self::NAMESPACE_V1, '/license', array(
+                        'methods'             => array( 'GET', 'POST' ),
+                        'callback'            => array( __CLASS__, 'route_license' ),
+                        'permission_callback' => array( __CLASS__, 'auth' ),
+                ) );
+                /* اصل ۸ — بکاپ آنلاین اختیاری (فقط وقتی کاربر آنلاین است؛ آفلاین هرگز لازم نیست). */
+                register_rest_route( self::NAMESPACE_V1, '/backup', array(
+                        'methods'             => 'POST',
+                        'callback'            => array( __CLASS__, 'route_backup_upload' ),
                         'permission_callback' => array( __CLASS__, 'auth' ),
                 ) );
         }
@@ -147,6 +179,7 @@ class Configrator_Api {
                         'plugin_version' => CONFIGRATOR_VERSION,
                         'site'         => array( 'name' => get_bloginfo( 'name' ), 'url' => home_url( '/' ) ),
                         'user'         => array( 'id' => (int) $user_id, 'login' => $u ? $u->user_login : '', 'display_name' => $u ? $u->display_name : '' ),
+                        'license'      => self::license_policy(),
                         'models'       => $models,
                         'profiles'     => $profiles,
                         'assignments'  => $assignments,
@@ -163,7 +196,99 @@ class Configrator_Api {
                         'site'           => array( 'name' => get_bloginfo( 'name' ), 'url' => home_url( '/' ) ),
                         'user'           => array( 'login' => $user ? $user->user_login : '', 'display_name' => $user ? $user->display_name : '' ),
                         'api_base'       => self::api_base(),
+                        'license'        => self::license_policy(),
+                        'last_used_at'   => isset( $row['last_used_at'] ) ? $row['last_used_at'] : null,
                 ) );
+        }
+
+        /**
+         * چک‌این سبک لایسنس (اصل ۸) — تمدید ماهانه بدون دانلود کل دیتابیس.
+         */
+        public static function route_license( WP_REST_Request $req ) {
+                $row  = self::current_key_row( $req );
+                $user = get_userdata( (int) $row['user_id'] );
+                return rest_ensure_response( array(
+                        'ok'           => true,
+                        'license'      => self::license_policy(),
+                        'last_used_at' => isset( $row['last_used_at'] ) ? $row['last_used_at'] : null,
+                        'user'         => array( 'login' => $user ? $user->user_login : '' ),
+                        'message'      => 'لایسنس تمدید شد',
+                ) );
+        }
+
+        /**
+         * آپلود اختیاری باندل بکاپ از برنامه دسکتاپ (اصل ۸ — فقط آنلاین؛ آفلاین مشکلی ایجاد نمی‌کند).
+         *
+         * بدنه JSON: { host, model, created, bundle_b64 (zip باندل محلی), note? }
+         * ذخیره: uploads/configrator/remote-backups/user-{id}/remote-{host}-{stamp}.zip
+         */
+        public static function route_backup_upload( WP_REST_Request $req ) {
+                $row  = self::current_key_row( $req );
+                $user = get_userdata( (int) $row['user_id'] );
+                $body = $req->get_json_params();
+                if ( ! is_array( $body ) || empty( $body['bundle_b64'] ) ) {
+                        return new WP_Error( 'configrator_api_backup', 'بدنه درخواست نامعتبر است (bundle_b64 خالی)', array( 'status' => 400 ) );
+                }
+                $bin = base64_decode( (string) $body['bundle_b64'], true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
+                if ( false === $bin || '' === $bin ) {
+                        return new WP_Error( 'configrator_api_backup', 'باندل base64 معتبر نیست', array( 'status' => 400 ) );
+                }
+                if ( strlen( $bin ) > 8 * 1024 * 1024 ) {
+                        return new WP_Error( 'configrator_api_backup', 'باندل بزرگ‌تر از سقف ۸ مگابایت است', array( 'status' => 413 ) );
+                }
+                if ( 'PK' !== substr( $bin, 0, 2 ) ) {
+                        return new WP_Error( 'configrator_api_backup', 'فایل باید zip باشد', array( 'status' => 400 ) );
+                }
+                $dir = Configrator_Plugin::storage_path( 'remote-backups/user-' . (int) $row['user_id'] );
+                if ( ! is_dir( $dir ) ) {
+                        wp_mkdir_p( $dir );
+                }
+                $host  = preg_replace( '/[^a-z0-9\-\.]/i', '', (string) ( $body['host'] ?? 'modem' ) );
+                $host  = '' === $host ? 'modem' : $host;
+                $stamp = gmdate( 'Ymd-His' );
+                $name  = 'remote-' . $host . '-' . $stamp . '.zip';
+                $path  = $dir . '/' . $name;
+                file_put_contents( $path, $bin );
+                @file_put_contents( $dir . '/' . $name . '.json', wp_json_encode( array(
+                        'host'    => sanitize_text_field( (string) ( $body['host'] ?? '' ) ),
+                        'model'   => sanitize_text_field( (string) ( $body['model'] ?? '' ) ),
+                        'created' => sanitize_text_field( (string) ( $body['created'] ?? '' ) ),
+                        'note'    => sanitize_text_field( (string) ( $body['note'] ?? '' ) ),
+                        'user'    => $user ? $user->user_login : '',
+                        'bytes'   => strlen( $bin ),
+                ) ) );
+                self::prune_remote_backups( $dir );
+                Configrator_Plugin::log( sprintf( 'remote backup uploaded: user=%d file=%s bytes=%d', (int) $row['user_id'], $name, strlen( $bin ) ) );
+                return rest_ensure_response( array(
+                        'ok'    => true,
+                        'saved' => true,
+                        'file'  => $name,
+                        'bytes' => strlen( $bin ),
+                        'message' => 'بکاپ روی سایت ذخیره شد',
+                ) );
+        }
+
+        /**
+         * نگهداری حداکثر ۵۰ باندل جدید به‌ازای هر کاربر (بقیه حذف می‌شوند).
+         *
+         * @param string $dir پوشه بکاپ‌های ریموت کاربر.
+         * @return int تعداد حذف‌شده.
+         */
+        private static function prune_remote_backups( $dir ) {
+                $files = glob( $dir . '/remote-*.zip' );
+                if ( ! $files || count( $files ) <= 50 ) {
+                        return 0;
+                }
+                usort( $files, function ( $a, $b ) {
+                        return filemtime( $b ) - filemtime( $a );
+                } );
+                $n = 0;
+                foreach ( array_slice( $files, 50 ) as $old ) {
+                        @unlink( $old );
+                        @unlink( $old . '.json' );
+                        $n++;
+                }
+                return $n;
         }
 
         public static function route_sync( WP_REST_Request $req ) {

@@ -5,7 +5,12 @@ Connection code (combined, like a QR payload but textual):
 e.g.  https://site.com/wp-json/configrator-api/v1#cfgk_ab12...
 The app accepts this single string; the address and the key are split on '#'.
 Legacy "site_url + key" credentials are migrated automatically.
+
+Principle 8: the client is used ONLY for online chores (sync / license
+check-in / optional backup upload). Everything else runs offline.
 """
+import base64
+import binascii
 import json
 import re
 import urllib.request
@@ -98,16 +103,72 @@ class ApiClient:
         except urllib.error.URLError as e:
             raise ApiError("اتصال به سایت برقرار نشد: {}".format(e.reason))
 
+    def _post(self, path, payload, timeout=None):
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self._url(path),
+            data=data,
+            method="POST",
+            headers={
+                "X-Configrator-Key": self.api_key,
+                "Accept": "application/json",
+                "Content-Type": "application/json; charset=utf-8",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            try:
+                body = json.loads(e.read().decode("utf-8"))
+                raise ApiError(body.get("message", str(e)))
+            except (ValueError, ApiError):
+                raise ApiError("HTTP {}".format(e.code))
+        except urllib.error.URLError as e:
+            raise ApiError("اتصال به سایت برقرار نشد: {}".format(e.reason))
+
     def handshake(self):
-        """Validate the key/site. Returns dict {user, site, plugin_version, protocol}."""
+        """Validate the key/site. Returns dict {user, site, plugin_version, protocol, license}.
+        The `license` block (Principle 8) carries interval_days/grace_days/server_time."""
         res = self._get("handshake")
         if not res.get("ok"):
             raise ApiError(res.get("message", "handshake failed"))
         return res
 
     def sync(self):
-        """Full sync payload: models + profiles + user assignments (+ sync_hash)."""
+        """Full sync payload: models + profiles + user assignments (+ sync_hash, license)."""
         res = self._get("sync")
         if not res.get("ok"):
             raise ApiError(res.get("message", "sync failed"))
         return res["sync"]
+
+    # ---------- Principle 8: licensing + optional online backup ----------
+    def check_license(self):
+        """Lightweight license check-in (renewal without a full sync).
+        Returns {ok, license{interval_days,grace_days,server_time}, last_used_at}.
+        NOTE: the server stamps last_used_at on ANY authenticated call, so this
+        route is the cheapest way to renew the monthly license."""
+        res = self._get("license")
+        if not res.get("ok"):
+            raise ApiError(res.get("message", "license check failed"))
+        return res
+
+    def upload_backup(self, bundle_path, host="", model="", created="", note="", timeout=120):
+        """Upload a local backup bundle (zip) to the site — OPTIONAL online extra.
+        Failure is never fatal for the caller: offline work stays unaffected."""
+        try:
+            with open(bundle_path, "rb") as f:
+                raw = f.read()
+        except OSError as e:
+            raise ApiError("خواندن باندل بکاپ ناموفق بود: {}".format(e))
+        try:
+            b64 = base64.b64encode(raw).decode("ascii")
+        except (binascii.Error, UnicodeEncodeError) as e:
+            raise ApiError("کدگذاری base64 ناموفق بود: {}".format(e))
+        res = self._post("backup", {
+            "host": host, "model": model, "created": created, "note": note,
+            "bundle_b64": b64,
+        }, timeout=timeout)
+        if not res.get("ok"):
+            raise ApiError(res.get("message", "backup upload failed"))
+        return res

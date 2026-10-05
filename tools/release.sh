@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # ساخت Release گیت‌هاب برای Configrator.
-# استفاده: tools/release.sh <version> "<عنوان>" <فایل-yادداشت.md>
+# استفاده: tools/release.sh <version> "<عنوان>" <فایل-یادداشت.md>
 # پیش‌نیاز: توکن در tools/github-token.txt، تغییرات کامیت و پوش شده باشند.
+# خروجی: configrator-vX.zip (پلاگین) + configurator-app-vX.zip (برنامه + مستندات) — اصل ۸.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${1:?version مثل 0.3.0}"
+VERSION="${1:?version مثل 0.6.0}"
 TITLE="${2:-Configrator v$VERSION}"
 NOTES_FILE="${3:-/dev/null}"
 TOKEN=$(cat tools/github-token.txt | tr -d '\r\n')
@@ -15,7 +16,25 @@ REPO="Tobeseuss/configurator-wordpress-plugin"
 rm -f "configrator-v${VERSION}.zip"
 python -m zipfile -c "configrator-v${VERSION}.zip" configrator/
 
-# ۲) ساخت release (payload در فایل — نقل‌قول مستقیم متن فارسی در bash خطا می‌دهد)
+# ۲) ساخت zip برنامه دسکتاپ + مستنداتش (اصل ۸ — بدون کش‌ها و پوشه‌های موقت تست)
+rm -f "configurator-app-v${VERSION}.zip"
+python - "$VERSION" <<'PYEOF'
+import os, zipfile
+version = os.sys.argv[1]
+skip_dirs = {"__pycache__", "_tmp_storage", "_tmp_storage_migrate", "_tmp_license", ".pytest_cache"}
+skip_ext = (".pyc", ".pyo")
+with zipfile.ZipFile("configurator-app-v{}.zip".format(version), "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk("configurator-app"):
+        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        for f in files:
+            if f.endswith(skip_ext):
+                continue
+            p = os.path.join(root, f)
+            z.write(p, p)
+print("app zip ok")
+PYEOF
+
+# ۳) ساخت release (payload در فایل — نقل‌قول مستقیم متن فارسی در bash خطا می‌دهد)
 python - "$VERSION" "$TITLE" "$NOTES_FILE" <<'PYEOF'
 import json, sys
 version, title, notes_file = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -32,9 +51,11 @@ if [ -z "$RELEASE_ID" ]; then
 fi
 echo "release id: ${RELEASE_ID}"
 
-# ۳) آپلود zip به release
-UPLOAD_URL="https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=configrator-v${VERSION}.zip"
-curl -s -X POST -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/zip" \
-  --data-binary "@configrator-v${VERSION}.zip" "$UPLOAD_URL" | grep -oE '"(name|state)": *"[^"]*"' | head -2
+# ۴) آپلود هر دو zip به release
+for ASSET in "configrator-v${VERSION}.zip" "configurator-app-v${VERSION}.zip"; do
+  UPLOAD_URL="https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${ASSET}"
+  curl -s -X POST -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/zip" \
+    --data-binary "@${ASSET}" "$UPLOAD_URL" | grep -oE '"(name|state)": *"[^"]*"' | head -2
+done
 
 echo "done: https://github.com/${REPO}/releases/tag/v${VERSION}"

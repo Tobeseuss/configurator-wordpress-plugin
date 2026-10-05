@@ -8,6 +8,16 @@ over telnet — fully offline capable.
 
 Clipboard: copy/cut/paste/select-all via keyboard (Ctrl+C/V/X/A) works on every
 field, and right-click shows a context menu with the same actions.
+
+Principle 8 (offline-first + monthly licensing):
+  * After the first successful sync the app needs NO internet: detect/apply/
+    backup/restore all run from local data over the LAN.
+  * The API key doubles as a license: every successful handshake/sync/license
+    call renews it for the server-provided interval (default 30 days). Within
+    the last grace days the status bar warns; after expiry the app opens in a
+    minimal RENEWAL window (internet required once) and the main UI is locked.
+  * When online, a copy of each local backup bundle is ALSO uploaded to the
+    site (best-effort); offline this step is silently skipped — never fatal.
 """
 import json
 import threading
@@ -18,6 +28,7 @@ from tkinter import ttk, messagebox, scrolledtext
 from cfglib import api as cfg_api
 from cfglib import engine as cfg_engine
 from cfglib import i18n as cfg_i18n
+from cfglib.license import License
 from cfglib.storage import Storage
 
 
@@ -178,6 +189,7 @@ class App:
         self.db = self.storage.load_db()
         self.engine = None
         self.busy = False
+        self.license = License(self.storage)
 
         self.root = tk.Tk()
         self.root.title(cfg_i18n.I18n.t("app_title"))
@@ -186,9 +198,13 @@ class App:
 
         if not self.creds:
             self.show_connect_dialog()
+        if self.creds and self.license.is_blocked():
+            # اصل ۸ — بازه تمدید گذشته؛ فقط پنجره تمدید باز می‌شود (اینترنت یک‌بار لازم است)
+            self.show_license_window()
+            return
         self.build_ui()
-        if self.creds:
-            self.set_status()
+        self.set_status()
+        self.notify_license_state()
 
     # ---------- clipboard helpers ----------
     def paste_from_clipboard(self, entry):
@@ -237,12 +253,13 @@ class App:
                     status.config(text=cfg_i18n.I18n.t("invalid_code"))
                     return
                 client = cfg_api.ApiClient(base, key)
-                client.handshake()
+                hs = client.handshake()
             except Exception as e:
                 status.config(text=str(e))
                 return
             self.storage.save_creds(base, key)
             self.creds = self.storage.load_creds()
+            self.license.apply_policy(hs.get("license"))  # اصل ۸ — اتصال موفق = تمدید
             messagebox.showinfo("", cfg_i18n.I18n.t("code_saved"))
             dlg.destroy()
 
@@ -345,10 +362,86 @@ class App:
         db = self.storage.load_db() or {}
         user = (db.get("user") or {}).get("login", "?")
         api_base = (self.creds or {}).get("api_base", "—")
-        self.status_lbl.config(text="{}: {} | {}: {} | {}: {}".format(
+        self.status_lbl.config(text="{}: {} | {}: {} | {}: {} | {}: {}".format(
             cfg_i18n.I18n.t("connected_as"), user,
             cfg_i18n.I18n.t("last_sync"), (db.get("generated_at") or "—")[:19],
-            cfg_i18n.I18n.t("api_base_label"), api_base))
+            cfg_i18n.I18n.t("api_base_label"), api_base,
+            cfg_i18n.I18n.t("license_label"), self.license_text()))
+
+    def license_text(self):
+        st = self.license.state()
+        if st == "expired":
+            return cfg_i18n.I18n.t("license_locked_title")
+        if st == "fresh":
+            return cfg_i18n.I18n.t("license_fresh")
+        return cfg_i18n.I18n.t("license_ok_fmt").format(self.license.days_left())
+
+    def notify_license_state(self):
+        """Log the offline/licensing state once at startup (Principle 8)."""
+        if (self.storage.load_db() or {}).get("models"):
+            self.log("◎ " + cfg_i18n.I18n.t("offline_ready"))
+        st = self.license.state()
+        if st == "warning":
+            self.log(cfg_i18n.I18n.t("license_warning_fmt").format(self.license.days_left()))
+        elif st == "fresh":
+            self.log(cfg_i18n.I18n.t("license_policy_fmt").format(self.license.interval_days, self.license.grace_days))
+
+    # ---------- license renewal window (Principle 8) ----------
+    def show_license_window(self):
+        t = cfg_i18n.I18n.t
+        self.root.title(t("license_locked_title"))
+        frm = ttk.Frame(self.root, padding=18)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text=t("license_locked_title"), font=("", 13, "bold")).pack(anchor="w", pady=(0, 8))
+        ttk.Label(frm, text=t("license_locked_msg"), wraplength=640, foreground="#8a1f1f").pack(anchor="w", pady=(0, 6))
+        ttk.Label(frm, text=t("license_policy_fmt").format(self.license.interval_days, self.license.grace_days),
+                  foreground="#555").pack(anchor="w", pady=(0, 12))
+
+        ttk.Label(frm, text=t("connection_code")).pack(anchor="w")
+        code = ttk.Entry(frm, width=62)
+        code.pack(fill="x", pady=3)
+        if self.creds:
+            code.insert(0, "{}#{}".format(self.creds.get("api_base", ""), self.creds.get("api_key", "")))
+        attach_context_menu(code, t)
+        st_lbl = ttk.Label(frm, text="", foreground="#555")
+        st_lbl.pack(anchor="w", pady=6)
+
+        def renew():
+            raw = code.get().strip()
+            base, key = (self.creds.get("api_base", ""), self.creds.get("api_key", ""))
+            if raw:
+                try:
+                    b, k = cfg_api.parse_connection_code(raw)
+                    base = b or base
+                    key = k or key
+                except Exception as e:
+                    st_lbl.config(text=str(e))
+                    return
+            if not base or not key:
+                st_lbl.config(text=t("invalid_code"))
+                return
+            st_lbl.config(text=t("working"))
+            self.renew_btn.config(state="disabled")
+
+            def worker():
+                try:
+                    client = cfg_api.ApiClient(base, key, timeout=30)
+                    res = client.check_license()
+                    self.license.apply_policy(res.get("license"))
+                    if not self.creds:
+                        self.storage.save_creds(base, key)
+                    self.root.after(0, lambda: (messagebox.showinfo("", t("renewed")),
+                                                self.root.destroy(), App()))
+                except Exception as e:
+                    def on_fail():
+                        st_lbl.config(text="{}: {}".format(t("renew_failed"), e))
+                        self.renew_btn.config(state="normal")
+                    self.root.after(0, on_fail)
+            threading.Thread(target=worker, daemon=True).start()
+
+        self.renew_btn = ttk.Button(frm, text=t("renew"), command=renew)
+        self.renew_btn.pack(anchor="w", pady=(4, 10))
+        ttk.Button(frm, text=t("exit"), command=self.root.destroy).pack(anchor="w")
 
     def run_threaded(self, fn):
         if self.busy:
@@ -367,6 +460,7 @@ class App:
             self.log("⟳ " + cfg_i18n.I18n.t("refresh_db"))
             sync = client.sync()
             self.storage.save_db(sync)
+            self.license.apply_policy(sync.get("license"))  # اصل ۸ — سینک موفق = تمدید
             for m in sync.get("models", []):
                 if m.get("book_url"):
                     slug = m.get("slug") or m.get("base_model", "model").lower()
@@ -376,6 +470,7 @@ class App:
             self.set_status()
         except Exception as e:
             self.log("✗ {}".format(e))
+            self.log("◎ " + cfg_i18n.I18n.t("offline_ready"))
 
     def reset_creds(self):
         self.storage.clear_creds()
@@ -423,7 +518,8 @@ class App:
                 return
             if not self.creds:
                 raise RuntimeError(cfg_i18n.I18n.t("err_key"))
-            self.engine = cfg_engine.Engine(self.host_entry.get().strip(), model, log_cb=self.log)
+            host = self.host_entry.get().strip()
+            self.engine = cfg_engine.Engine(host, model, log_cb=self.log)
             recipe = cfg_engine.recipe_from_profile(model, profile.get("data") or {})
             recipe["fw_backup_enable"] = False
             work_dir = str(self.storage.base / "tmp")
@@ -463,10 +559,53 @@ class App:
             self.log("✓ WANs: {}".format(len(ver.get("wans", []))))
             self.set_progress(100)
             self.log("✔ " + cfg_i18n.I18n.t("done"))
+            # اصل ۸ — بکاپ محلی همیشه (آفلاین کامل) + آپلود اختیاری روی سایت اگر آنلاین باشد
+            bundle = self._save_local_backup(model, result)
+            self._upload_backup_online(bundle, host, model.get("base_model", ""))
         except Exception as e:
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
         finally:
             self.busy = False
+
+    def _save_local_backup(self, model, result):
+        """Save the offline backup bundle (Principle 8 — local, no internet needed)."""
+        try:
+            gz_bytes = None
+            if result.get("config_gz_path"):
+                with open(result["config_gz_path"], "rb") as f:
+                    gz_bytes = f.read()
+            board = None
+            if result.get("boardinfo_path"):
+                try:
+                    with open(result["boardinfo_path"], "rb") as f:
+                        board = f.read()
+                except OSError:
+                    board = None
+            host = self.host_entry.get().strip()
+            path = self.storage.save_backup_bundle(
+                host, model.get("base_model", ""), result.get("config_xml"), gz_bytes,
+                boardinfo=board, deviceinfo="{} / {}".format(
+                    (result.get("info") or {}).get("hw", ""), (result.get("info") or {}).get("sw", "")))
+            self.log("💾 " + cfg_i18n.I18n.t("backup_local_fmt").format(path))
+            return path
+        except Exception as e:
+            self.log("✗ backup: {}".format(e))
+            return None
+
+    def _upload_backup_online(self, bundle_path, host, model_name):
+        """OPTIONAL online extra (Principle 8): copy the bundle to the site.
+        Best-effort with a short timeout — offline failure is silent and harmless."""
+        if not bundle_path or not self.creds:
+            return
+        try:
+            client = cfg_api.ApiClient(self.creds["api_base"], self.creds["api_key"], timeout=30)
+            res = client.upload_backup(
+                str(bundle_path), host=host, model=model_name,
+                created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+            self.license.record_check()  # هر تماس معتبر سمت سرور شمرده می‌شود
+            self.log("☁ " + cfg_i18n.I18n.t("backup_online_fmt").format(res.get("file", "?")))
+        except Exception:
+            self.log("ℹ " + cfg_i18n.I18n.t("backup_online_skip"))
 
     def _wp_lan_ip(self):
         import socket
