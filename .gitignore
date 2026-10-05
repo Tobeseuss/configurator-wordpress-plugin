@@ -18,3 +18,8 @@ tools/release-payload.json
 # Composer / PHPCS (ابزار توسعه)
 vendor/
 composer.lock
+
+# پایتون
+__pycache__/
+*.pyc
+configurator-app/tests/_tmp_storage*/
