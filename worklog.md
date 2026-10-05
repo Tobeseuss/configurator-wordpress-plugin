@@ -139,3 +139,17 @@
 - **ابزار اپراتور:** `/home/z/my-project/scripts/cfgctl.py` (status/jobs/results/new --wait/comment/tail).
 - **مستندات (اصل ۳):** README (0.7.0 + ساختار + بخش توسعه)؛ project.md اصل ۹ §۲ + §۳ + پل توسعه؛ راهنمای جامع بخش ۵.۱؛ projecthistory فصل ۷؛ configurator-agent/README.md؛ RELEASE-NOTES-0.7.0.md؛ release.sh zip سوم.
 - **Release:** v0.7.0 با ۳ asset: configrator-v0.7.0.zip، configurator-app-v0.7.0.zip، configurator-agent-v0.7.0.zip.
+
+## 2026-10-05 (شب چهارم)
+### v0.7.1 — سازگاری هاست‌های رایگان (چالش آنتی‌بات __test) + UI انگلیسی و مقاوم‌سازی ایجنت
+- **گزارش کاربر:** (۱) خطای `Expecting value: line 1 column 1 (char 0)` در برنامه هنگام اتصال با کد اتصال ترکیبی؛ (۲) ایجنت پس از وارد کردن تنظیمات بسته می‌شد (نامعلوم بودن حالت اجرا)؛ (۳) درخواست UI انگلیسی ایجنت. کد اتصال: `https://aakavortex.freedev.app/wp-json/configrator-api/v1#cfgk_...`
+- **تشخیص زنده:** سایت مستقرشده روی هاست رایگان openresty است و هر کلاینت غیرمرورگری را با چالش JS کوکی `__test` (slowAES: cookie = hex(AES-128-CBC-decrypt(c,a,b)) از سه مقدار هگز در HTML) می‌بندد — برنامه HTML می‌گرفت و json.loads می‌مرد؛ سایت/کلید سالم بودند (handshake پس از عبور = 200 + بلاک لایسنس). مقادیر چالش به‌مرور می‌چرخند (دو فیکسچر متفاوت در بازه چند دقیقه‌ای) → حل‌کننده همیشه از صفحه تازه می‌خواند.
+- **cfglib/antibot.py جدید** (+ کپی هم‌سان در agentlib/antibot.py چون هر zip خودکفاست): تشخیص چالش + **AES-128-CBC خالص پایتون (decrypt-only)** تطبیق‌یافته بیت‌به‌بیت با openssl + AntiBot (کوکی به‌ازای host).
+- **cfglib/api.py:** موتور یکپارچه `_open` با UA مرورگری، حل شفاف چالش (200 و HTTPError)، retry خطاهای گذرا (SSLEOF/HTTPException/OSError با backoff) و پیام فارسی خوانای «پاسخ سرور JSON نبود (HTTP x): …» برای هر پاسخ غیر JSON (رفع JSONDecodeError خام)؛ HTTPError با پیام فارسی سرور حفظ می‌شود.
+- **agentlib/httpqueue.py:** همان مکانیزم برای ترنسپورت REST ایجنت.
+- **cfg_agent.py بازنویسی UI:** همه خروجی‌ها/ویزارد انگلیسی (درخواست مالک)؛ ویزارد با اعتبارسنجی (توکن الزامی، کد اتصال پارس و نمایش می‌شود، su_pass اختیاری)؛ `--setup` برای بازنویسی؛ خطای ترنسپورت → RuntimeError با پیام راهنما؛ `main()` هر خطا را چاپ و با `input("Press Enter...")` پنجره را باز نگه می‌دارد (ریشه بسته‌شدن بی‌صدا: uncaught traceback در دابل‌کلیک ویندوز)؛ `--status` از فایل heartbeat جدید `agent_runtime.json` (RUNNING healthy / NOT RUNNING stale)؛ عنوان پنجره ویندوز در حال اجرا؛ بنر با مسیر لاگ.
+- **تست:** test_core.py **۷۰/۷۰** (بخش ۱۰: وکتور AES == openssl، فیکسچر چالش با مقدار تأییدشده روی سایت زنده 52837726bd80caa199dfd582020a2a92، تشخیص/حل/iso کوکی بین host، mock3 «اول چالش بعد JSON» دو مرحله‌ای، HTML غیرچالش → پیام خوانا)؛ test_agent.py ۳۳/۳۳؛ selftest وکتور AES؛ php -l سبز.
+- **e2e زنده روی سایت واقعی کاربر** (کد اتصال خودش، کد تولیدی جدید): parse ✓ → handshake ✓ (plugin 0.7.0، TPPTC، license 30/7) → sync ✓ (HG8120C + «یارا (پیش‌فرض)») → /license ✓ («لایسنس تمدید شد») → HttpQueue ایجنت ✓ (لاگ antibot solved + heartbeat ثبت + poll=0).
+- **نسخه پلاگین → 0.7.1 فقط bump (بدون تغییر عملکردی؛ بازنصب لازم نیست).**
+- **مستندات (اصل ۳):** README (0.7.1 + ساختار)؛ project.md §۳ + وضعیت؛ راهنمای جامع (زیربخش جدید «هاست رایگان/اشتراکی و چالش آنتی‌بات __test» در بخش ۵ + فرمان‌های ایجنت در ۵.۱)؛ configurator-app/README.md + project.md (§۲ قرارداد + §۵)؛ configurator-agent/README.md (--setup/--status/عیب‌یابی/UI انگلیسی)؛ projecthistory فصل ۸؛ RELEASE-NOTES-0.7.1.md.
+- **Release:** v0.7.1 با ۳ asset (configrator / configurator-app / configurator-agent).

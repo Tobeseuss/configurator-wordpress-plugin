@@ -386,5 +386,100 @@ off2 = Storage(base=str(APP / "tests" / "_tmp_license"))
 bundle_off = off2.save_backup_bundle("192.168.100.1", "HG8120C", "<x/>", b"\x1f\x8bg", boardinfo=b"B")
 check(bundle_off.is_file() and bundle_off.stat().st_size > 0, "بکاپ محلی آفلاین ذخیره شد: {}".format(bundle_off.name))
 
+print("=== 10) Anti-bot challenge solver (shared/free hosting __test interstitial) ===")
+from cfglib import antibot as ab  # noqa: E402
+
+# known AES-128-CBC vector — cross-verified against `openssl enc -d -aes-128-cbc`
+_vec = ab.aes_cbc_decrypt_raw(
+    bytes.fromhex("3302811ba49ac873a97dd934b6af3ecc"),
+    bytes.fromhex("f655ba9d09a112d4968c63579db590b4"),
+    bytes.fromhex("98344c2eee86c3994890592585b49f80"),
+)
+check(_vec.hex() == "ef8fb09d7bf104dbfaf61afe275cc74b",
+      "AES-128-CBC خالص پایتون == openssl (وکتور مرجع)")
+
+# real challenge page captured from a freedev.app-style openresty edge
+FIXTURE = ('<html><body><script type="text/javascript" src="/aes.js" ></script><script>'
+           'function toNumbers(d){var e=[];d.replace(/(..)/g,function(d){e.push(parseInt(d,16))});return e}'
+           'function toHex(){for(var d=[],d=1==arguments.length?arguments[0]:arguments,e="",f=0;f<d.length;f++)'
+           'e+=(16>d[f]?"0":"")+d[f].toString(16);return e.toLowerCase()}'
+           'var a=toNumbers("f655ba9d09a112d4968c63579db590b4"),'
+           'b=toNumbers("98344c2eee86c3994890592585b49f80"),'
+           'c=toNumbers("987ee058e7835c64a6375e776215c328");'
+           'document.cookie="__test="+toHex(slowAES.decrypt(c,2,a,b))+"; max-age=21600; path=/";'
+           'location.href="https://site.example/?i=1";</script>'
+           '<noscript>This site requires Javascript</noscript></body></html>')
+check(ab.is_challenge(FIXTURE), "تشخیص صفحه چالش واقعی (__test + slowAES + toNumbers)")
+check(not ab.is_challenge('{"ok":true,"message":"سلام"}'), "JSON عادی چالش تشخیص داده نمی‌شود")
+check(ab.is_challenge("") is False, "پاسخ خالی چالش نیست (بدون کرش)")
+check(ab.solve_challenge(FIXTURE) == "52837726bd80caa199dfd582020a2a92",
+      "حل چالش واقعی → مقدار کوکی تأییدشده روی سایت زنده")
+check(ab.solve_challenge("<html>no challenge here</html>") is None, "صفحه غیرچالش → None")
+
+solver = ab.AntiBot()
+check(solver.cookie_for("https://host.example/wp-json/x") == "", "بدون کوکی حل‌شده → خالی")
+solver.remember("https://host.example/wp-json/x", "abc123")
+check(solver.cookie_for("https://host.example/wp-json/sync") == "__test=abc123",
+      "کوکی حل‌شده به‌ازای همان هاست ضمیمه می‌شود")
+check(solver.cookie_for("https://other.example/wp-json/sync") == "",
+      "کوکی بین هاست‌های مختلف نشت نمی‌کند")
+check(solver.inspect_and_solve(FIXTURE, "https://host.example/") is True, "inspect_and_solve روی چالش → True")
+
+
+class Mock3(BaseHTTPRequestHandler):
+    """Simulates the real hosting: without __test cookie → challenge HTML; with → JSON."""
+
+    def do_GET(self):
+        cookie = self.headers.get("Cookie", "")
+        if "__test=52837726bd80caa199dfd582020a2a92" not in cookie:
+            body = FIXTURE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        body = json.dumps({"ok": True, "user": {"login": "tech"}, "protocol": 1,
+                           "plugin_version": "0.7.1",
+                           "license": {"interval_days": 30, "grace_days": 7,
+                                       "server_time": "2026-10-06T10:00:00+00:00"}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        # always plain HTML (not a challenge) → client must raise a READABLE ApiError
+        body = b"<!DOCTYPE html><html><body>gateway error page</body></html>"
+        self.send_response(502)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+srv3 = HTTPServer(("127.0.0.1", 18997), Mock3)
+threading.Thread(target=srv3.serve_forever, daemon=True).start()
+
+behind_host = ApiClient("http://127.0.0.1:18997", "cfgk_behind_host")
+hs3 = behind_host.handshake()  # first call gets the challenge → auto-solved → JSON
+check(hs3.get("ok") is True, "اتصال از پشت چالش هاست: چالش خودکار حل و handshake موفق شد")
+check(behind_host.antibot.cookie_for("http://127.0.0.1:18997/x").startswith("__test="),
+      "کوکی __test برای درخواست‌های بعدی نگه داشته شد")
+hs3b = behind_host.handshake()
+check(hs3b.get("ok") is True, "درخواست دوم با کوکی ذخیره‌شده مستقیم JSON گرفت")
+bad_html = ApiClient("http://127.0.0.1:18997", "cfgk_x")
+try:
+    bad_html._post("backup", {"x": 1})
+    check(False, "پاسخ HTML غیرچالش باید ApiError بدهد")
+except ApiError as e:
+    check("JSON نبود" in str(e) and "HTTP 502" in str(e),
+          "پاسخ غیر JSON → پیام فارسی قابل‌فهم (نه Expecting value)")
+srv3.shutdown()
+
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

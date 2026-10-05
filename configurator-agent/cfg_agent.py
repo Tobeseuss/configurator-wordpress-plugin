@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""cfg-agent — Configrator Dev Bridge (پل توسعه)
+"""cfg-agent — Configrator Dev Bridge agent.
 
-برنامه‌ای پایتونی (فقط کتابخانه استاندارد) که در زمان توسعه روی سیستمِ متصل به
-مودم اجرا می‌شود و فرمان‌های اپراتور (تلنت/HTTP/TFTP/shell/file/...) را محلی
-اجرا و نتیجه را به صف برمی‌گرداند. صف می‌تواند GitHub Issues ریپوی خصوصی باشد
-(پیش‌فرض توسعه) یا REST پلاگین Configrator (استقرار واقعی).
+A stdlib-only Python program that runs on the PC connected to the real modem
+during development. It polls a job queue (GitHub Issues of the private repo
+for development, or the Configrator plugin REST API for real deployments),
+executes operator commands locally (telnet / http / tftp / shell / file / ...)
+and posts results back to the queue.
 
 Usage:
-    python cfg_agent.py                       # اجرا با agent.json (یا ویزارد ساخت)
-    python cfg_agent.py --once                # فقط یک چرخه poll/اجرا/ارسال
-    python cfg_agent.py --selftest            # تست سلامت داخلی بدون شبکه
-    python cfg_agent.py --interval 10         # تغییر فاصله poll (ثانیه)
+    python cfg_agent.py                 # run with agent.json (or wizard if missing)
+    python cfg_agent.py --setup         # force re-running the settings wizard
+    python cfg_agent.py --once          # one poll cycle and exit
+    python cfg_agent.py --selftest      # internal health check, no network
+    python cfg_agent.py --interval 10   # override poll interval (seconds)
+    python cfg_agent.py --status        # is the agent running? (reads agent_runtime.json)
 
-خاموش کردن: Ctrl+C  (ایجنت با پیام مناسب خارج می‌شود)
+Stop: Ctrl+C (the agent exits with a clean message).
 """
 import argparse
 import json
@@ -51,6 +54,7 @@ DEFAULT_CONFIG = {
 }
 
 STATE_FILE = "agent_state.json"
+RUNTIME_FILE = "agent_runtime.json"
 
 
 def setup_logging(log_file):
@@ -83,30 +87,72 @@ def load_config(path):
     return merged
 
 
+def _ask(prompt, default="", required=False):
+    """Prompt once; empty input returns default. Loops if required and empty."""
+    while True:
+        suffix = " [{}]".format(default) if default != "" else ""
+        val = input("{}{}: ".format(prompt, suffix)).strip()
+        if val:
+            return val
+        if default:
+            return default
+        if not required:
+            return ""
+        print("  This field is required — please enter a value (Ctrl+C to abort).")
+
+
 def wizard(path):
-    """Interactively create agent.json (Windows-friendly)."""
-    print("=== ساخت فایل تنظیمات cfg-agent ({}) ===".format(path))
+    """Interactively create agent.json (Windows-friendly, English UI)."""
+    print("=" * 64)
+    print(" cfg-agent v{} — first-time setup".format(AGENT_VERSION))
+    print(" This creates {} in this folder.".format(os.path.basename(path)))
+    print(" Press Ctrl+C at any time to abort.")
+    print("=" * 64)
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     t = ""
     while t not in ("github", "http"):
-        t = input("ترنسپورت — github (پیش‌فرض توسعه) یا http (سایت واقعی) [github]: ").strip().lower() or "github"
+        t = input("Transport — 'github' (dev bridge, recommended) or 'http' (your site) [github]: ").strip().lower() or "github"
     cfg["transport"] = t
     if t == "github":
-        cfg["github"]["repo"] = input("ریپوی خصوصی [{}]: ".format(cfg["github"]["repo"])).strip() or cfg["github"]["repo"]
-        cfg["github"]["token"] = input("توکن گیت‌هاب (Issues+Contents روی همان ریپو): ").strip()
+        cfg["github"]["repo"] = _ask(
+            "Private repo (owner/name)", cfg["github"]["repo"])
+        while True:
+            token = _ask("GitHub token (classic or fine-grained; needs Issues + Contents on that repo)", required=True)
+            if token and not token.replace("_", "").replace("-", "").isalnum():
+                print("  That does not look like a GitHub token — paste it fully (starts with ghp_/github_pat_...).")
+                continue
+            cfg["github"]["token"] = token
+            break
     else:
-        code = input("کد اتصال (api_base#key — از پنل Configrator): ").strip()
-        base, key = parse_connection_code(code)
-        cfg["http"]["api_base"], cfg["http"]["key"] = base, key
-        cfg["http"]["connection_code"] = code
-    cfg["modem"]["host"] = input("IP مودم [{}]: ".format(cfg["modem"]["host"])).strip() or cfg["modem"]["host"]
-    cfg["modem"]["telnet_user"] = input("کاربر تلنت مودم [{}]: ".format(cfg["modem"]["telnet_user"])).strip() or cfg["modem"]["telnet_user"]
-    cfg["modem"]["telnet_pass"] = input("رمز تلنت مودم [{}]: ".format(cfg["modem"]["telnet_pass"])).strip() or cfg["modem"]["telnet_pass"]
+        while True:
+            code = _ask("Connection code  <api_base>#<key>  (from the Configrator panel)", required=True)
+            try:
+                base, key = parse_connection_code(code)
+            except Exception as e:  # noqa: BLE001
+                base = key = ""
+                print("  Could not parse the code: {}".format(e))
+            if not base or not key:
+                print("  Expected format: https://your-site/wp-json/configrator-api/v1#cfgk_...")
+                continue
+            print("  API base : {}".format(base))
+            print("  API key  : {}...{}".format(key[:8], key[-4:]))
+            cfg["http"]["api_base"], cfg["http"]["key"] = base, key
+            cfg["http"]["connection_code"] = code
+            break
+    cfg["modem"]["host"] = _ask("Modem IP", cfg["modem"]["host"])
+    cfg["modem"]["telnet_user"] = _ask("Modem telnet user", cfg["modem"]["telnet_user"])
+    cfg["modem"]["telnet_pass"] = _ask("Modem telnet password", cfg["modem"]["telnet_pass"])
+    su = _ask("Modem SU password (optional, Enter to skip)", "")
+    cfg["modem"]["su_pass"] = su
     if not cfg["agent_id"]:
         cfg["agent_id"] = "{}-{}".format(socket.gethostname().lower(), AGENT_VERSION)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
-    print("ذخیره شد: {}\n⚠ این فایل شامل توکن/رمز است — آن را کامیت یا به‌اشتراک نگذارید.".format(path))
+    print("-" * 64)
+    print("Saved: {}".format(path))
+    print("WARNING: this file contains your token/passwords — never commit or share it.")
+    print("The agent will now start running with these settings.")
+    print("-" * 64)
     return cfg
 
 
@@ -119,6 +165,7 @@ class Agent(object):
         os.makedirs(self.workdir, exist_ok=True)
         self.ctx = Ctx(self.workdir, cfg, cfg.get("allow_shell", True), log)
         self.state_path = os.path.join(BASE, STATE_FILE)
+        self.runtime_path = os.path.join(BASE, RUNTIME_FILE)
         self.pending_results = []
         self.last_heartbeat = 0.0
         self.started = time.time()
@@ -130,7 +177,9 @@ class Agent(object):
         if t == "github":
             gh = self.cfg.get("github") or {}
             if not gh.get("token"):
-                raise SystemExit("خطا: github.token در agent.json خالی است (یا ویزارد را اجرا کنید: python cfg_agent.py --config agent.json)")
+                raise RuntimeError(
+                    "github.token is empty in agent.json — "
+                    "run 'python cfg_agent.py --setup' to enter it again.")
             q = GitHubQueue(gh.get("repo"), gh["token"], self.state_path, self.log, self.cfg.get("poll_interval", 5))
             q.me()
             q.ensure_issue()
@@ -139,7 +188,33 @@ class Agent(object):
         base, key = h.get("api_base"), h.get("key")
         if not base or not key:
             base, key = parse_connection_code(h.get("connection_code", ""))
+        if not base or not key:
+            raise RuntimeError(
+                "http transport has no valid connection code in agent.json — "
+                "run 'python cfg_agent.py --setup' to enter it again.")
         return HttpQueue(base, key, self.agent_id, AGENT_VERSION, self.log, h.get("insecure", False))
+
+    # ---------------------------------------------------------- runtime file --
+    def write_runtime(self, stage="running"):
+        """Small heartbeat file so 'python cfg_agent.py --status' can report liveness."""
+        try:
+            data = {
+                "pid": os.getpid(),
+                "stage": stage,
+                "agent_id": self.agent_id,
+                "transport": self.cfg.get("transport"),
+                "version": AGENT_VERSION,
+                "started_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
+                "last_poll_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "last_poll_epoch": time.time(),
+                "poll_interval": max(2, int(self.cfg.get("poll_interval", 5))),
+                "jobs_done": self.jobs_done,
+                "pending_results": len(self.pending_results),
+            }
+            with open(self.runtime_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------ results --
     def queue_result(self, result):
@@ -242,6 +317,7 @@ class Agent(object):
                 self.run_one(job, source="http")
         self.flush_results()
         self.heartbeat()
+        self.write_runtime()
 
     def loop(self):
         interval = max(2, int(self.cfg.get("poll_interval", 5)))
@@ -249,6 +325,7 @@ class Agent(object):
         self.log.info("=== cfg-agent v%s | transport=%s | agent_id=%s | workdir=%s | shell=%s ===",
                       AGENT_VERSION, self.cfg.get("transport"), self.agent_id, self.workdir, self.ctx.allow_shell)
         self.log.info("handlers: %s", ", ".join(sorted(HANDLERS)))
+        self.write_runtime(stage="starting")
         self.heartbeat(force=True)
         while True:
             try:
@@ -262,7 +339,35 @@ class Agent(object):
                 self.log.exception("unexpected error: %s", e)
                 time.sleep(backoff)
                 backoff = min(60, backoff * 2)
+            self.write_runtime()
             time.sleep(interval)
+
+
+def print_status():
+    """--status: report agent liveness from agent_runtime.json (cross-platform)."""
+    path = os.path.join(BASE, RUNTIME_FILE)
+    if not os.path.exists(path):
+        print("status: NOT RUNNING (no {} in this folder)".format(RUNTIME_FILE))
+        print("start it with:  python cfg_agent.py")
+        return 1
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        print("status: UNKNOWN ({} is unreadable)".format(RUNTIME_FILE))
+        return 1
+    age = time.time() - float(d.get("last_poll_epoch", 0))
+    interval = max(2, int(d.get("poll_interval", 5)))
+    fresh = age < interval * 3 + 10
+    print("status    : {}".format("RUNNING (healthy)" if fresh else "NOT RUNNING (stale heartbeat)"))
+    print("agent     : {} v{} (pid {})".format(d.get("agent_id"), d.get("version"), d.get("pid")))
+    print("transport : {}".format(d.get("transport")))
+    print("last poll : {:.0f}s ago at {}".format(age, d.get("last_poll_at")))
+    print("started   : {}".format(d.get("started_at")))
+    print("jobs done : {} | pending results: {}".format(d.get("jobs_done"), d.get("pending_results")))
+    if not fresh:
+        print("start it with:  python cfg_agent.py")
+    return 0 if fresh else 1
 
 
 def selftest():
@@ -276,31 +381,54 @@ def selftest():
         print("  [{}] handler {}".format("PASS" if present else "FAIL", name))
     from agentlib.telnet import TelnetClient  # noqa: F401
     from agentlib.tftp import TftpServer  # noqa: F401
+    from agentlib import antibot as ab
+    fixture = ('<html><body><script>var a=toNumbers("f655ba9d09a112d4968c63579db590b4"),'
+               'b=toNumbers("98344c2eee86c3994890592585b49f80"),c=toNumbers("3302811ba49ac873a97dd934b6af3ecc");'
+               'document.cookie="__test="+toHex(slowAES.decrypt(c,2,a,b));</script></body></html>')
+    solved = ab.solve_challenge(fixture)
+    good = solved == "ef8fb09d7bf104dbfaf61afe275cc74b"
+    ok &= good
+    print("  [{}] antibot challenge solver (AES-128-CBC known vector)".format("PASS" if good else "FAIL"))
     print("  [PASS] vendored telnet/tftp modules import")
     print("selftest:", "OK" if ok else "FAILED")
     return 0 if ok else 1
 
 
-def main():
-    if hasattr(sys.stdout, "reconfigure"):
-        try:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
-    ap = argparse.ArgumentParser(description="Configrator Dev Bridge agent")
-    ap.add_argument("--config", default=os.path.join(BASE, "agent.json"))
-    ap.add_argument("--once", action="store_true", help="one poll cycle and exit")
-    ap.add_argument("--interval", type=int, default=0)
-    ap.add_argument("--selftest", action="store_true")
-    args = ap.parse_args()
+def _pause_on_error():
+    """Keep the console window open (Windows double-click) so the error is readable."""
+    try:
+        if sys.stdin and sys.stdin.isatty():
+            input("\nPress Enter to close this window...")
+    except (EOFError, OSError):
+        pass
 
+
+def banner(cfg, agent):
+    print("=" * 64)
+    print(" cfg-agent v{} — Configrator Dev Bridge".format(AGENT_VERSION))
+    print("   transport : {}".format(cfg.get("transport")))
+    print("   agent_id  : {}".format(agent.agent_id))
+    print("   modem     : {} (telnet) ".format(cfg.get("modem", {}).get("host", "?")))
+    print("   workdir   : {}".format(agent.workdir))
+    print("   log file  : {}".format(os.path.join(BASE, cfg.get("log_file") or "agent.log")))
+    if cfg.get("allow_shell"):
+        print("   WARNING   : allow_shell=1 — the operator can run ANY shell command on this PC!")
+    print("   STATUS    : RUNNING — leave this window open. Stop: Ctrl+C")
+    print("   check     : python cfg_agent.py --status")
+    print("=" * 64)
+
+
+def run(args):
+    if args.status:
+        return print_status()
     if args.selftest:
-        sys.exit(selftest())
+        return selftest()
 
-    if not os.path.exists(args.config):
-        if sys.stdin is None or not sys.stdin.isatty():
-            print("خطا: فایل تنظیمات یافت نشد: {}\n(نمونه: config.example.json را به agent.json تغییرنام دهید و توکن را وارد کنید)".format(args.config))
-            sys.exit(2)
+    if args.setup or not os.path.exists(args.config):
+        if not (sys.stdin and sys.stdin.isatty()):
+            print("ERROR: config file not found: {}".format(args.config))
+            print("(create it with the wizard:  python cfg_agent.py --setup  — needs an interactive console)")
+            return 2
         cfg = wizard(args.config)
     else:
         cfg = load_config(args.config)
@@ -308,31 +436,58 @@ def main():
     log = setup_logging(cfg.get("log_file"))
     if args.interval:
         cfg["poll_interval"] = args.interval
-    agent = Agent(cfg, log)
 
-    print("=" * 64)
-    print("cfg-agent v{} — پل توسعه Configrator".format(AGENT_VERSION))
-    print("  transport : {}".format(cfg.get("transport")))
-    print("  agent_id  : {}".format(agent.agent_id))
-    print("  workdir   : {}".format(agent.workdir))
-    if cfg.get("allow_shell"):
-        print("  ⚠ allow_shell=1 — اپراتور می‌تواند فرمان shell روی این سیستم اجرا کند!")
-    print("  خروج: Ctrl+C")
-    print("=" * 64)
+    agent = Agent(cfg, log)  # may raise RuntimeError on bad settings
+    banner(cfg, agent)
+
+    if os.name == "nt":
+        # keep the agent visible in Task Manager / window list
+        os.system("title cfg-agent v{} RUNNING - keep this window open".format(AGENT_VERSION))
 
     if args.once:
-        try:
-            agent.poll_once()
-        except (GitHubError, HttpQueueError) as e:
-            log.warning("cycle failed: %s", e)
-            sys.exit(1)
+        agent.poll_once()
+        agent.write_runtime(stage="once-done")
         print("one cycle done (jobs executed this cycle: {})".format(agent.jobs_done))
-        return
+        return 0
     try:
         agent.loop()
+    finally:
+        agent.write_runtime(stage="stopped")
+    return 0
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
+    ap = argparse.ArgumentParser(description="Configrator Dev Bridge agent")
+    ap.add_argument("--config", default=os.path.join(BASE, "agent.json"))
+    ap.add_argument("--setup", action="store_true", help="(re)run the interactive settings wizard")
+    ap.add_argument("--once", action="store_true", help="one poll cycle and exit")
+    ap.add_argument("--interval", type=int, default=0)
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--status", action="store_true", help="show whether the agent is running")
+    args = ap.parse_args()
+
+    try:
+        code = run(args)
     except KeyboardInterrupt:
-        log.info("stop requested (Ctrl+C) — exiting")
-        print("\nخروج. صف نتیجه خالی: {} آیتم باقی مانده".format(len(agent.pending_results)))
+        print("\nStopped by user (Ctrl+C). Goodbye.")
+        code = 0
+    except (RuntimeError, GitHubError, HttpQueueError) as e:
+        print("\nERROR: {}".format(e))
+        print("Fix the settings and start again:  python cfg_agent.py --setup")
+        code = 1
+        _pause_on_error()
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        print("\nFATAL: {} — the details above have also been written to agent.log".format(e))
+        code = 1
+        _pause_on_error()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

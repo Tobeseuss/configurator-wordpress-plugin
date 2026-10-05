@@ -11,16 +11,26 @@ check-in / optional backup upload). Everything else runs offline.
 """
 import base64
 import binascii
+import http.client
 import json
 import re
-import urllib.request
+import ssl
+import time
 import urllib.error
+import urllib.request
+
+from . import antibot
 
 API_SUFFIX = "/wp-json/configrator-api/v1"
 
 
 class ApiError(Exception):
     pass
+
+
+def _snippet(text, limit=180):
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    return text[:limit] + ("…" if len(text) > limit else "")
 
 
 def normalize_api_base(base):
@@ -70,13 +80,24 @@ def parse_connection_code(code):
 
 
 class ApiClient:
-    """Central-API client. Auth: X-Configrator-Key header."""
+    """Central-API client. Auth: X-Configrator-Key header.
+
+    Hardened for shared/free hostings: sends a browser-like User-Agent,
+    transparently solves the openresty `__test` JS cookie challenge (some
+    hosts put every non-browser client behind it — the raw error used to be
+    `Expecting value: line 1 column 1 (char 0)`), retries transient network
+    failures, and reports non-JSON answers with a readable message instead
+    of a bare JSONDecodeError.
+    """
+
+    ATTEMPTS = 3
 
     def __init__(self, api_base, api_key, timeout=30):
         # Accepts either the full API base or a legacy site URL.
         self.api_base = normalize_api_base(api_base)
         self.api_key = (api_key or "").strip()
         self.timeout = timeout
+        self.antibot = antibot.AntiBot()
 
     @classmethod
     def from_connection_code(cls, code, timeout=30):
@@ -86,22 +107,78 @@ class ApiClient:
     def _url(self, path):
         return "{}/{}".format(self.api_base, path.lstrip("/"))
 
+    # ------------------------------------------------------------ engine --
+    @staticmethod
+    def _non_json_error(status, raw):
+        return ApiError(
+            "پاسخ سرور JSON نبود (HTTP {}): «{}» — احتمالاً هاست یک صفحه "
+            "واسط (فایروال/چالش/اخطار) برمی‌گرداند؛ آدرس سایت را در مرورگر "
+            "باز کنید و دوباره تلاش کنید.".format(status, _snippet(raw))
+        )
+
+    def _parse_json(self, raw, status):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise self._non_json_error(status, raw)
+
+    def _open(self, req, timeout=None):
+        """Send `req` with challenge-solve + transient-retry. Returns parsed JSON."""
+        tmo = timeout or self.timeout
+        last_net_err = None
+        challenge_msg = (
+            "هاست سایت صفحه چالش آنتی‌بات (__test) نشان داد و عبور خودکار از آن "
+            "ممکن نشد. سایت را یک‌بار در مرورگر باز کنید و دوباره تلاش کنید."
+        )
+        for attempt in range(self.ATTEMPTS):
+            cookie = self.antibot.cookie_for(req.full_url)
+            if cookie:
+                req.add_header("Cookie", cookie)
+            try:
+                with urllib.request.urlopen(req, timeout=tmo) as r:
+                    raw = r.read().decode("utf-8", "replace")
+                if self.antibot.is_challenge(raw):
+                    value = antibot.solve_challenge(raw)
+                    if value:
+                        self.antibot.remember(req.full_url, value)
+                        if attempt < self.ATTEMPTS - 1:
+                            continue  # challenge page — retry with the fresh cookie
+                    raise ApiError(challenge_msg)
+                return self._parse_json(raw, 200)
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", "replace")
+                if self.antibot.is_challenge(body):
+                    value = antibot.solve_challenge(body)
+                    if value:
+                        self.antibot.remember(req.full_url, value)
+                        if attempt < self.ATTEMPTS - 1:
+                            continue
+                    raise ApiError(challenge_msg)
+                try:
+                    payload = json.loads(body)
+                except ValueError:
+                    raise self._non_json_error(e.code, body)
+                if isinstance(payload, dict) and payload.get("message"):
+                    raise ApiError(str(payload["message"]))
+                raise ApiError("HTTP {}".format(e.code))
+            except (urllib.error.URLError, ssl.SSLError, http.client.HTTPException,
+                    ConnectionError, OSError) as e:
+                # transient network problem — retry with a small backoff
+                last_net_err = e
+                if attempt < self.ATTEMPTS - 1:
+                    time.sleep(0.7 * (attempt + 1))
+        raise ApiError("اتصال به سایت برقرار نشد: {}".format(last_net_err))
+
     def _get(self, path):
         req = urllib.request.Request(
             self._url(path),
-            headers={"X-Configrator-Key": self.api_key, "Accept": "application/json"},
+            headers={
+                "X-Configrator-Key": self.api_key,
+                "Accept": "application/json",
+                "User-Agent": antibot.BROWSER_UA,
+            },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            try:
-                body = json.loads(e.read().decode("utf-8"))
-                raise ApiError(body.get("message", str(e)))
-            except (ValueError, ApiError):
-                raise ApiError("HTTP {}".format(e.code))
-        except urllib.error.URLError as e:
-            raise ApiError("اتصال به سایت برقرار نشد: {}".format(e.reason))
+        return self._open(req)
 
     def _post(self, path, payload, timeout=None):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -113,19 +190,10 @@ class ApiClient:
                 "X-Configrator-Key": self.api_key,
                 "Accept": "application/json",
                 "Content-Type": "application/json; charset=utf-8",
+                "User-Agent": antibot.BROWSER_UA,
             },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            try:
-                body = json.loads(e.read().decode("utf-8"))
-                raise ApiError(body.get("message", str(e)))
-            except (ValueError, ApiError):
-                raise ApiError("HTTP {}".format(e.code))
-        except urllib.error.URLError as e:
-            raise ApiError("اتصال به سایت برقرار نشد: {}".format(e.reason))
+        return self._open(req, timeout=timeout)
 
     def handshake(self):
         """Validate the key/site. Returns dict {user, site, plugin_version, protocol, license}.

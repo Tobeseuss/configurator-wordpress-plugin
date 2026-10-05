@@ -21,7 +21,7 @@
 
 9. **اصل ۹ (2026-10-05):** **پل توسعه — دسترسی امن توسعه‌دهنده به سیستم و مودم واقعی کاربر در زمان توسعه.** با اجرای اختیاری ایجنت پایتونی (`configurator-agent/cfg_agent.py`، فقط stdlib) توسط کاربر، توسعه‌دهنده از طریق صف فرمان (کامنت‌های `!job`/`!result` در issue خصوصی ریپو، یا REST پلاگین `/agent/*`) تلنت/HTTP/TFTP/shell/file را روی سیستم و مودم واقعی اجرا و نتیجه می‌گیرد — صرفاً برای توسعه و با آگاهی کاربر؛ ایجنت فقط وقتی کاربر آن را اجرا کند فعال است، همه فرمان‌ها لاگ می‌شوند و file.* محدود به workdir است.
 
-## ۳) وضعیت فعلی (نسخه 0.7.0 — پل توسعه)
+## ۳) وضعیت فعلی (نسخه 0.7.1 — سازگاری هاست‌های رایگان)
 
 - پلاگین کامل فاز ۱ روی مودم واقعی تست شده (اجرای کامل سبز + تست ایمنی) — جزئیات در worklog و projecthistory.
 - مدل ثبت‌شده: **Zoltrix HG8120C** (پلتفرم هوآوی، فریمور V3R018C10S100، بدون وایفای).
@@ -31,6 +31,7 @@
 - Release ها: پس از هر تغییر، zip نسخه‌دار در GitHub Releases (`tools/release.sh <version> <title> <notes-file>`).
 - **API مرکزی + برنامه دسکتاپ:** `configrator-api/v1` (handshake/sync با کلید X-Configrator-Key) + برنامه پایتون `configurator-app/` (اجرا محلی آفلاین) — قرارداد کامل API و نقشه اندروید در `configurator-app/project.md` (اصل ۶).
 - **پل توسعه (0.7.0):** جدول `configrator_agent_jobs` + مسیرهای `POST /agent/poll|results|heartbeat|jobs` و `GET /agent/jobs[/{id}]` (احراز همان کلید API) + صفحه «پل توسعه» در پنل + ایجنت پایتونی `configurator-agent/` با ۱۵ نوع job (telnet.run/http.request/shell.run/tftp.recv|send/file.*/net.discover/...) و دو ترنسپورت (GitHub Issues و REST). اپراتور سندباکس: `scripts/cfgctl.py`. راهنمای کاربر: `configurator-agent/README.md`.
+- **سازگاری هاست‌های رایگان (0.7.1):** سایت مستقرشده کاربر روی هاست رایگان freedev.app با چالش آنتی‌بات openresty است (`__test` + slowAES) — هر کلاینت غیرمرورگری به‌جای JSON صفحه HTML می‌گرفت (خطای `Expecting value`). ماژول `cfglib/antibot.py` (و کپی خودکار آن در `agentlib/antibot.py`) چالش را تشخیص و با AES-128-CBC خالص پایتون حل می‌کند؛ UA مرورگری + retry خطاهای گذرا + پیام فارسی خوانا برای پاسخ غیر JSON. تست زنده روی سایت واقعی کاربر: handshake/sync/license/heartbeat/poll همه سبز. رابط ایجنت انگلیسی شد + `--setup`/`--status` + heartbeat فایلی (`agent_runtime.json`) + پنجره روی خطا باز می‌ماند. نسخه پلاگین فقط bump شد (بدون تغییر عملکردی — نیاز به بازنصب نیست).
 - **کد اتصال ترکیبی (0.5.0):** هنگام ساخت کلید، رشته `آدرس-API#کلید` نمایش داده می‌شود؛ در برنامه فقط همین کد پیست می‌شود. آدرس پایه API هم در پنل نمایش داده می‌شود (در handshake هم هست).
 - **تنظیمات یارای پیش‌فرض (0.5.0):** کلاس `Configrator_Yara` منبع واحد مقادیر رسمی یاراست (۲ WAN + TR-069 — جزئیات کامل در راهنمای جامع §۴.۴)؛ برای هر مدل پروفایل «یارا (پیش‌فرض)» خودکار ساخته می‌شود (در seed، در discovery مدل جدید و روزانه)؛ فیلدهای گمشده پر می‌شوند و مقادیر مدیر بازنویسی نمی‌شود. XmlMod (PHP و پایتون) همه فیلدهای یارا را می‌فهمد: ExServiceList، 802.1p Policy، MRU/MTU، LCP، Binding bitmask، NAT Type، DNS Override، Multicast VLAN، IPMode/IPv4/v6، VendorID/ClientID، PeriodicInformTime، DSCP.
 - **کلیپ‌بورد برنامه (0.5.0):** Ctrl+C/X/V/A روی همه فیلدها + منوی راست‌کلیک (کپی/برش/پیست/انتخاب همه) + دکمه پیست در دیالوگ کد اتصال.
