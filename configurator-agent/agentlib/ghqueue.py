@@ -134,45 +134,59 @@ class GitHubQueue(object):
 
     # -------------------------------------------------------------- polling --
     def fetch_jobs(self):
-        """Return new runnable jobs [(comment_id, job_dict, by)]."""
+        """Return new runnable jobs [(comment_id, job_dict, by)].
+
+        v0.7.4 fix: pages DESCENDING (newest first) until it reaches the last
+        seen comment id. The old code read only page 1 ASCENDING — once the
+        queue issue passed 100 comments every new job landed on page 2 and the
+        agent went blind while its heartbeat stayed green (field incident on
+        issue #4)."""
         issue = self.ensure_issue()
-        path = "/repos/{}/issues/{}/comments?per_page=100&sort=created&direction=asc".format(self.repo, issue)
-        code, data = self.api("GET", path, conditional=True)
-        if code == 304:
-            return []
-        if code != 200:
-            return []
-        jobs = []
         fresh = self.state.get("last_comment_id", 0) == 0
-        max_id = self.state.get("last_comment_id", 0)
-        for c in data:
-            cid = c.get("id", 0)
-            max_id = max(max_id, cid)
-            if cid <= self.state.get("last_comment_id", 0):
-                continue
-            body = (c.get("body") or "").strip()
-            login = (c.get("user") or {}).get("login", "")
-            if body.startswith((RESULT_PREFIX, STATUS_PREFIX, ACK_PREFIX)):
-                continue
-            # توجه: چک login حذف شد — وقتی اپراتور و ایجنت از یک توکن استفاده
-            # می‌کنند یک login هستند؛ تفکیک فقط با پیشوند بدنه انجام می‌شود
-            # (کامنت‌های خود ایجنت همیشه !result/!ack/!status هستند).
-            if body.startswith("!job"):
-                payload = body[4:].strip()
-                if payload.startswith("```"):
-                    payload = payload.strip("`").lstrip("json\r\n").rsplit("```", 1)[0].strip()
-                try:
-                    job = json.loads(payload)
-                except ValueError as e:
-                    jobs.append((cid, {"id": "parse-error-{}".format(cid), "type": "__invalid__", "raw_error": str(e)}, login))
+        seen = self.state.get("last_comment_id", 0)
+        max_id = seen
+        jobs = []
+        reached_seen = fresh  # fresh install: read everything (then maybe skip)
+        for page in range(1, 6):  # up to 500 comments — plenty for a job queue
+            path = "/repos/{}/issues/{}/comments?per_page=100&sort=created&direction=desc&page={}".format(
+                self.repo, issue, page)
+            code, data = self.api("GET", path, conditional=(page == 1))
+            if code == 304:
+                return []
+            if code != 200 or not data:
+                break
+            for c in data:
+                cid = c.get("id", 0)
+                max_id = max(max_id, cid)
+                if cid <= seen:
+                    reached_seen = True
                     continue
-                jobs.append((cid, job, login))
+                body = (c.get("body") or "").strip()
+                login = (c.get("user") or {}).get("login", "")
+                if body.startswith((RESULT_PREFIX, STATUS_PREFIX, ACK_PREFIX)):
+                    continue
+                # توجه: چک login حذف شد — وقتی اپراتور و ایجنت از یک توکن استفاده
+                # می‌کنند یک login هستند؛ تفکیک فقط با پیشوند بدنه انجام می‌شود
+                # (کامنت‌های خود ایجنت همیشه !result/!ack/!status هستند).
+                if body.startswith("!job"):
+                    payload = body[4:].strip()
+                    if payload.startswith("```"):
+                        payload = payload.strip("`").lstrip("json\r\n").rsplit("```", 1)[0].strip()
+                    try:
+                        job = json.loads(payload)
+                    except ValueError as e:
+                        jobs.append((cid, {"id": "parse-error-{}".format(cid), "type": "__invalid__", "raw_error": str(e)}, login))
+                        continue
+                    jobs.append((cid, job, login))
+            if reached_seen:
+                break  # descending: everything older is already seen
         if fresh and self.skip_history and self.state.get("last_comment_id", 0) == 0:
             # اولین poll بعد از نصب تازه: کامنت‌های تاریخی صف را اجرا نکن
-            self.log.info("first poll: skipping %s historical comment(s) (fresh install)", max_id)
+            self.log.info("first poll: skipping history up to comment %s (fresh install)", max_id)
             self.state["last_comment_id"] = max_id
             self._save_state()
             return []
+        jobs.sort(key=lambda j: j[0])  # oldest-first execution order
         self.state["last_comment_id"] = max_id
         self._save_state()
         return jobs
