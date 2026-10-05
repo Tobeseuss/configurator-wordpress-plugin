@@ -60,6 +60,8 @@ python cfg_agent.py --once       # فقط یک چرخه poll و خروج (برا
 | `modem.telnet_port/user/pass` | تلنت مودم | `23` / `root` / `admin` |
 | `modem.su_pass` | رمز su برای شل BusyBox (خالی = بدون رمز) | — |
 | `allow_shell` | اجازه اجرای فرمان shell از راه دور | `true` |
+| `allow_outside_paths` | اجازهٔ دسترسی فایل به مسیرهای مطلق (بیرون workdir) | `true` |
+| `app_dir` | پوشهٔ برنامهٔ Configurator (برای job `cfg.test`) | — |
 | `poll_interval` | فاصله poll (ثانیه) | `5` |
 | `workdir` | ریشه امن برای file.* | `work` |
 
@@ -70,13 +72,19 @@ python cfg_agent.py --once       # فقط یک چرخه poll و خروج (برا
 | نوع job | کار | پارامترهای مهم |
 |---------|-----|----------------|
 | `sys.info` | مشخصات سیستم + IPهای LAN + گیت‌وی | — |
+| `sys.env` | محیط/PATH/دسکتاپ/مسیر پایتون + فلگ‌های امنیتی | — |
 | `net.discover` | جستجوی مودم/دستگاه‌ها در شبکه | `hosts[]`, `cidr`, `ports[]` |
 | `tcp.check` | تست باز بودن یک پورت | `host`, `port` |
 | `ping` | پینگ (فرمان سیستمی) | `host`, `count` |
 | `telnet.run` | ورود تلنت مودم و اجرای چند دستور | `commands[]`, `enter_shell`, `su` |
 | `http.request` | درخواست HTTP به رابط وب مودم (Basic/Digest) | `url`/`path`, `method`, `auth` |
 | `shell.run` | فرمان shell روی سیستم شما | `argv[]` یا `cmd` |
-| `file.read/write/list/delete` | فایل‌ها — فقط داخل `workdir` | `path` |
+| `py.exec` | اجرای کد/فایل پایتون با مفسر ایجنت (راندن کد اپ) | `code` یا `file`+`args`, `cwd`, `timeout` |
+| `proc.list` / `proc.kill` | فهرست/بستن پروسه‌ها | `filter`/`pid` |
+| `file.read/write/list/delete` | فایل‌ها — داخل workdir یا هر مسیر مطلق با `allow_outside_paths` | `path` |
+| `file.zipdir` | zip کل یک پوشه برای pull یکجا | `path`, `zip_name`, `max_file_mb` |
+| `screen.shot` | اسکرین‌شات دسکتاپ (JPEG b64) | — |
+| `cfg.test` | تست اپ کانفیگوراتور: import cfglib از `app_dir` + تشخیص اتصال + sync | `app_dir`, `do_sync`, `connection_code` |
 | `tftp.recv` | مودم فایل را push می‌کند (بکاپ hw_ctree.xml) | `port`, `seconds`, `filename` |
 | `tftp.send` | مودم فایل را pull می‌کند (restore) | `port`, `seconds`, `filename` |
 | `log.tail` | آخرین خطوط لاگ ایجنت | `lines` |

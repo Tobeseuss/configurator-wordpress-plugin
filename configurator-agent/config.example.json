@@ -21,6 +21,8 @@
     "tftp_port": 1069
   },
   "allow_shell": true,
+  "allow_outside_paths": true,
+  "app_dir": "C:\\Users\\you\\Desktop\\configurator-app",
   "poll_interval": 5,
   "heartbeat_interval": 120,
   "max_result_chars": 45000,

@@ -27,12 +27,13 @@ class GitHubError(Exception):
 class GitHubQueue(object):
     ARTIFACT_TAG = "agent-artifacts"
 
-    def __init__(self, repo, token, state_path, logger, poll_interval=5):
+    def __init__(self, repo, token, state_path, logger, poll_interval=5, skip_history=True):
         self.repo = repo
         self.token = token
         self.state_path = state_path
         self.log = logger
         self.poll_interval = poll_interval
+        self.skip_history = bool(skip_history)  # fresh install: don't replay old !job comments
         self._me = None
         self._etags = {}  # per-path conditional GET
         self.state = {"issue": None, "last_comment_id": 0, "status_comment_id": None, "me": ""}
@@ -142,11 +143,13 @@ class GitHubQueue(object):
         if code != 200:
             return []
         jobs = []
+        fresh = self.state.get("last_comment_id", 0) == 0
+        max_id = self.state.get("last_comment_id", 0)
         for c in data:
             cid = c.get("id", 0)
+            max_id = max(max_id, cid)
             if cid <= self.state.get("last_comment_id", 0):
                 continue
-            self.state["last_comment_id"] = cid
             body = (c.get("body") or "").strip()
             login = (c.get("user") or {}).get("login", "")
             if body.startswith((RESULT_PREFIX, STATUS_PREFIX, ACK_PREFIX)):
@@ -164,6 +167,13 @@ class GitHubQueue(object):
                     jobs.append((cid, {"id": "parse-error-{}".format(cid), "type": "__invalid__", "raw_error": str(e)}, login))
                     continue
                 jobs.append((cid, job, login))
+        if fresh and self.skip_history and self.state.get("last_comment_id", 0) == 0:
+            # اولین poll بعد از نصب تازه: کامنت‌های تاریخی صف را اجرا نکن
+            self.log.info("first poll: skipping %s historical comment(s) (fresh install)", max_id)
+            self.state["last_comment_id"] = max_id
+            self._save_state()
+            return []
+        self.state["last_comment_id"] = max_id
         self._save_state()
         return jobs
 

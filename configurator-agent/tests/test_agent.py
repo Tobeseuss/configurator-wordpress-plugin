@@ -310,7 +310,7 @@ wp.shutdown()
 # ------------------------------------------------------------- ghqueue ----
 print("=== 6) ghqueue: تجزیه !job و رد کردن کامنت خودم ===")
 tmpdir = tempfile.mkdtemp(prefix="cfgagent_gh_")
-gh = GitHubQueue("acme/repo", "tok", os.path.join(tmpdir, "state.json"), LOG)
+gh = GitHubQueue("acme/repo", "tok", os.path.join(tmpdir, "state.json"), LOG, skip_history=False)
 gh._me = "me"
 gh.state["issue"] = 12
 COMMENTS = [
@@ -342,6 +342,54 @@ b2, k2 = parse_connection_code("cfgk_only_key")
 check(b2 == "" and k2 == "cfgk_only_key", "parse_connection_code کلید خالی")
 b3, k3 = parse_connection_code("https://site.com/wp-json/configrator-api/v1")
 check(b3.endswith("/v1") and k3 == "", "parse_connection_code فقط URL")
+
+# ------------------------------------------------------------ v0.7.3 ----
+print("=== 8) v0.7.3: shell.run اعتبارسنجی + allow_outside + هندلرهای جدید ===")
+ok, _, err = run_job("shell.run", {"command": "echo x"}, ctx_f)
+check(not ok and "needs 'cmd'" in err, "shell.run بدون cmd/argv → خطای ساختارمند (نه TypeError)")
+
+ctx_out = Ctx(TMP, {"modem": {}}, True, LOG, allow_outside=True)
+ok, data, _ = run_job("file.write", {"path": os.path.join(TMP, "outside.txt"), "text": "OUT"}, ctx_out)
+check(ok and os.path.isfile(os.path.join(TMP, "outside.txt")), "allow_outside=1: مسیر مطلق مجاز")
+ok, data, _ = run_job("file.read", {"path": os.path.join(TMP, "outside.txt")}, ctx_out)
+check(ok and data.get("text") == "OUT", "allow_outside=1: خواندن مسیر مطلق")
+ok, _, err = run_job("file.read", {"path": os.path.join(TMP, "outside.txt")}, ctx_f)
+check(not ok and "allow_outside_paths" in err, "allow_outside=0: مسیر مطلق رد می‌شود")
+
+ok, data, _ = run_job("sys.env", {}, ctx_f)
+check(ok and data["python_exe"] and "allow_outside" in data, "sys.env: مسیر پایتون و فلگ‌ها")
+ok, data, _ = run_job("proc.list", {"max": 20}, ctx_f)
+check(ok and isinstance(data["processes"], list) and len(data["processes"]) > 0, "proc.list: فهرست پروسه‌ها")
+
+code = "import sys; print('PYEXEC-OK', sys.version.split()[0])"
+ok, data, _ = run_job("py.exec", {"code": code}, ctx_f)
+check(ok and "PYEXEC-OK" in data["stdout"], "py.exec: کد پایتون اجرا شد")
+ok, _, err = run_job("py.exec", {}, ctx_f)
+check(not ok and "needs 'code'" in err, "py.exec بدون ورودی → خطای ساختارمند")
+ok, _, err = run_job("py.exec", {"code": "print(1)"}, ctx_nosh)
+check(not ok and "allow_shell" in err, "py.exec با allow_shell=false رد می‌شود")
+
+ok, data, _ = run_job("file.zipdir", {"path": "a", "zip_name": "t.zip"}, ctx_f)
+check(ok and data["files"] >= 1 and os.path.isfile(data["zip"]), "file.zipdir: پوشه zip شد ({})".format(data.get("size") if ok else ""))
+ok, data, _ = run_job("file.zipdir", {"path": os.path.join(TMP, "a"), "zip_name": "t2.zip"}, ctx_out)
+check(ok and data["files"] >= 1, "file.zipdir با مسیر مطلق (allow_outside=1)")
+
+# ghqueue: نصب تازه تاریخچه را اجرا نمی‌کند
+gh2 = GitHubQueue("acme/repo", "tok", os.path.join(tmpdir, "state2.json"), LOG, skip_history=True)
+gh2._me = "me"
+gh2.state["issue"] = 12
+gh2.api = lambda method, path, **kw: (200, COMMENTS if "/comments" in path else {})
+check(gh2.fetch_jobs() == [], "نصب تازه: کامنت‌های تاریخی اجرا نمی‌شوند (skip_history)")
+check(gh2.state["last_comment_id"] == 16, "نصب تازه: last_comment_id به آخرین کامنت رسید")
+gh2.state["last_comment_id"] = 10
+check(len(gh2.fetch_jobs()) == 2, "بعد از نصب تازه: کامنت‌های جدیدتر عادی اجرا می‌شوند")
+
+# cfg.test در برابر اپ واقعی ریپو (بدون credentials → خطای ساختارمند، نه کرش)
+APP_DIR = str(Path(__file__).resolve().parent.parent.parent / "configurator-app")
+ok, data, err = run_job("cfg.test", {"app_dir": APP_DIR}, ctx_f)
+check(not ok and "credentials" in err.lower(), "cfg.test بدون credentials → خطای تمیز ({})".format(err[:60] if not ok else "?!"))
+ok, data, err = run_job("cfg.test", {"app_dir": "Z:/no/such/dir"}, ctx_f)
+check(not ok and "not found" in err, "cfg.test با app_dir ناموجود → خطای تمیز")
 
 print("\n=== نتیجه: {} PASS / {} FAIL ===".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

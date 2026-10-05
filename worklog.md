@@ -163,3 +163,14 @@
 - **e2e زنده با کد واقعی کاربر (با همان «6»)** — `scripts/e2e_user_site.py`: پارس ✓ → تشخیص روی aakavortex.freedev.app: DNS ✓ TLS ✓ چالش خودکار حل (⚠→✓) → handshake ✓ (TPPTC / plugin 0.7.1 / admin) → sync ✓ (HG8120C + یارا) → /license ✓ → **E2E PASS** — تأیید رسمی سلامت سایت/کلید و قدیمی‌بودن اپ کاربر.
 - **مستندات (اصل ۳):** README (بلاک 0.7.2 + ساختار)؛ project.md §۳ + بولت 0.7.2؛ configurator-app/README (پارس مقاوم + تشخیص) + project.md (§۲ + §۵؛ ۸۲ چک/۱۱ بخش)؛ راهنمای جامع (زیربخش جدید «دکمه تشخیص اتصال و پارس مقاوم کد اتصال (0.7.2)»)؛ projecthistory فصل ۹؛ RELEASE-NOTES-0.7.2.md.
 - **نسخه‌ها → 0.7.2** (پلاگین/ایجنت فقط bump). Release v0.7.2 با سه zip.
+---
+
+## 2026-10-06 — v0.7.3: دسترسی گستردهٔ ایجنت + تست زندهٔ پل روی سیستم واقعی کاربر + پلی‌بوک
+
+- تست زندهٔ صف (#4): ایجنت کاربر (DESKTOP-ENF56CA, Win11, Py3.14.7) فعال؛ مودم واقعی HG8120C telnet شد (display version/deviceInfo سبز)؛ دو باگ واقعی: کرش `shell.run` با `command` به‌جای `cmd` (TypeError خام) + replay تاریخچه در نصب تازه (۵ job قدیمی دوباره اجرا شد)
+- agentlib/jobs.py: +۷ هندلر (`py.exec`, `cfg.test`, `sys.env`, `proc.list`, `proc.kill`, `file.zipdir`, `screen.shot`)؛ `Ctx.allow_outside` + `allow_outside_paths` (مسیر مطلق برای file.*/zipdir؛ رد صریح وقتی false)؛ shell.run/py.exec ورودی ناقص → JobError ساختارمند؛ cfg.test با credentials خود اپ (`~/.configurator/credentials.json`)
+- agentlib/ghqueue.py: `skip_history=True` — اولین poll با state خالی تا آخرین کامنت پرش می‌کند (بدون re-run)؛ cfg_agent.py: config جدید (allow_outside_paths/app_dir) + ویزارد app_dir + banner + selftest ۲۲ هندلر؛ نسخه → 0.7.3
+- scripts/cfgctl.py بازنویسی شد (گم‌شده بود): status/tail/results/new --wait/say
+- تست‌ها: test_agent ۴۹/۴۹ (بخش ۸ — ۱۶ چک جدید)، test_core ۸۲/۸۲، php -l سبز، selftest OK
+- docs/AGENT-PLAYBOOK.md (جدید — پلی‌بوک ۱۱بخشی بازتولید سیستم ایجنت در پروژه‌های دیگر) + README + project.md §۳ + راهنمای جامع §۵.۱ + README ایجنت + projecthistory فصل ۱۰ + RELEASE-NOTES-0.7.3.md
+- پلاگین فقط bump به 0.7.3 (بدون تغییر عملکردی)

@@ -32,18 +32,31 @@ class JobError(Exception):
 class Ctx(object):
     """Execution context shared by all handlers."""
 
-    def __init__(self, workdir, config, allow_shell, logger):
+    def __init__(self, workdir, config, allow_shell, logger, allow_outside=False):
         self.workdir = os.path.abspath(workdir)
         self.config = config or {}
         self.allow_shell = bool(allow_shell)
+        self.allow_outside = bool(allow_outside)
         self.logger = logger
 
     def safe_path(self, rel):
-        """Resolve *rel* inside workdir; refuse escapes (file.* safety)."""
+        r"""Resolve *rel* inside workdir; refuse escapes (file.* safety).
+
+        v0.7.3: absolute paths (C:\..., \\server\share, /usr/...) are allowed
+        when the operator enabled allow_outside_paths in agent.json — needed to
+        reach the desktop app folder / modem tools outside the workdir.
+        """
+        rel = str(rel).replace("\\", os.sep)
+        if os.path.isabs(rel) and not self.allow_outside:
+            raise JobError(
+                "absolute path refused (set allow_outside_paths=true in agent.json): {}".format(rel))
+        if self.allow_outside and os.path.isabs(rel):
+            return os.path.realpath(rel)
         base = os.path.realpath(self.workdir)
-        p = os.path.realpath(os.path.join(base, str(rel).replace("\\", os.sep).lstrip("/\\")))
+        p = os.path.realpath(os.path.join(base, rel.lstrip("/\\")))
         if p != base and not p.startswith(base + os.sep):
-            raise JobError("path escapes agent workdir: {}".format(rel))
+            raise JobError(
+                "path escapes agent workdir: {} (set allow_outside_paths=true in agent.json for absolute paths)".format(rel))
         if not os.path.exists(base):
             os.makedirs(base)
         return p
@@ -413,6 +426,8 @@ def shell_run(params, ctx):
         raise JobError("shell.run disabled by agent config (allow_shell=false)")
     argv = params.get("argv")
     cmd = params.get("cmd")
+    if not cmd and not argv:
+        raise JobError("shell.run needs 'cmd' (string) or 'argv' (list) — e.g. {\"cmd\": \"dir\"}")
     cwd = params.get("cwd") or ctx.workdir
     timeout = float(params.get("timeout", 120))
     use_shell = bool(params.get("shell", bool(cmd) and not argv))
@@ -550,6 +565,265 @@ def tftp_recv(params, ctx):
 def tftp_send(params, ctx):
     """مودم فایل را از ایجنت pull می‌کند (restore روی مودم)."""
     return _tftp(params, ctx, "send")
+
+
+# ------------------------------------------------- system deep (v0.7.3) ---
+
+@job("sys.env")
+def sys_env(params, ctx):
+    """Environment + interpreter + key folders (helps locate the app/tools)."""
+    keep = [
+        "PATH", "PATHEXT", "COMPUTERNAME", "USERNAME", "USERPROFILE",
+        "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES",
+        "PROGRAMDATA", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "WINDIR",
+        "HOME", "USER", "SHELL", "LANG", "TZ",
+    ]
+    env = {k: os.environ.get(k, "") for k in keep if os.environ.get(k)}
+    userprofile = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+    info = {
+        "env": env,
+        "python_exe": sys.executable,
+        "python_version": sys.version.split()[0],
+        "home": userprofile,
+        "desktop": os.path.join(userprofile, "Desktop") if os.path.isdir(os.path.join(userprofile, "Desktop")) else "",
+        "cwd": os.getcwd(),
+        "workdir": ctx.workdir,
+        "allow_shell": ctx.allow_shell,
+        "allow_outside": ctx.allow_outside,
+    }
+    app_dir = ctx.config.get("app_dir") or ""
+    if app_dir:
+        info["app_dir"] = app_dir
+        info["app_dir_exists"] = os.path.isdir(app_dir)
+    return info
+
+
+@job("proc.list")
+def proc_list(params, ctx):
+    """Running processes (tasklist on Windows / ps on POSIX), optional filter."""
+    filt = str(params.get("filter", "")).lower()
+    max_rows = int(params.get("max", 200))
+    rows = []
+    if platform.system() == "Windows":
+        r = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace", timeout=30)
+        for line in (r.stdout or "").splitlines():
+            parts = [p.strip('"') for p in line.split('","')]
+            if len(parts) < 2:
+                continue
+            name, pid, mem = parts[0], parts[1], (parts[4] if len(parts) > 4 else "")
+            if filt and filt not in name.lower():
+                continue
+            rows.append({"name": name, "pid": pid, "mem": mem})
+            if len(rows) >= max_rows:
+                break
+    else:
+        r = subprocess.run(["ps", "-eo", "pid,pcpu,pmem,comm"], capture_output=True, text=True, errors="replace", timeout=30)
+        for line in (r.stdout or "").splitlines()[1:]:
+            parts = line.split(None, 4)
+            if len(parts) < 4:
+                continue
+            name = parts[3]
+            if filt and filt not in name.lower():
+                continue
+            rows.append({"pid": parts[0], "cpu": parts[1], "mem": parts[2], "name": name})
+            if len(rows) >= max_rows:
+                break
+    return {"count": len(rows), "filter": filt, "processes": rows}
+
+
+@job("proc.kill")
+def proc_kill(params, ctx):
+    """Kill one process by pid (dev-bridge escape hatch; careful!)."""
+    if not ctx.allow_shell:
+        raise JobError("proc.kill disabled by agent config (allow_shell=false)")
+    pid = int(_require(params, "pid"))
+    if pid in (os.getpid(), os.getppid()):
+        raise JobError("refusing to kill the agent itself (pid {})".format(pid))
+    if platform.system() == "Windows":
+        argv = ["taskkill", "/PID", str(pid), "/F"]
+    else:
+        argv = ["kill", "-9", str(pid)]
+    r = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=15)
+    return {"pid": pid, "exit": r.returncode, "output": ((r.stdout or "") + (r.stderr or "")).strip()[:2000]}
+
+
+@job("py.exec")
+def py_exec(params, ctx):
+    """Run a Python snippet/file with the agent's own interpreter.
+    This is how the operator drives the configurator app code (cfglib engine,
+    diagnose, apply) directly on the user's PC — gated by allow_shell."""
+    if not ctx.allow_shell:
+        raise JobError("py.exec disabled by agent config (allow_shell=false)")
+    code = params.get("code")
+    file_path = params.get("file")
+    if not code and not file_path:
+        raise JobError("py.exec needs 'code' (python source) or 'file' (script path)")
+    cwd = params.get("cwd") or ctx.workdir
+    timeout = float(params.get("timeout", 180))
+    env = dict(os.environ)
+    env["CFG_AGENT"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    if code:
+        argv = [sys.executable, "-c", str(code)]
+    else:
+        script = ctx.safe_path(file_path)
+        if not os.path.isfile(script):
+            raise JobError("script not found: {}".format(file_path))
+        argv = [sys.executable, script] + [str(a) for a in (params.get("args") or [])]
+    t0 = time.time()
+    try:
+        r = subprocess.run(argv, shell=False, cwd=cwd if os.path.isdir(cwd) else None,
+                           capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
+        exit_code, out, err = r.returncode, r.stdout or "", r.stderr or ""
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"")
+        out = out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
+        raise JobError("py.exec timeout after {}s; partial stdout: {}".format(timeout, out[-2000:]))
+    out, cut1 = _truncate_text(out, 60000)
+    err, cut2 = _truncate_text(err, 20000)
+    return {
+        "exit": exit_code,
+        "stdout": out,
+        "stderr": err,
+        "duration_ms": int((time.time() - t0) * 1000),
+        "truncated": cut1 or cut2,
+    }
+
+
+@job("file.zipdir")
+def file_zipdir(params, ctx):
+    """Zip a directory (inside workdir or outside if allowed) so the operator
+    can pull a whole folder (app dir, logs, backups) with one file.read."""
+    import zipfile
+    src = ctx.safe_path(_require(params, "path"))
+    if not os.path.isdir(src):
+        raise JobError("not a directory: {}".format(params.get("path")))
+    zip_name = params.get("zip_name") or (os.path.basename(src.rstrip("\\/")) or "folder") + ".zip"
+    dest = ctx.safe_path("zips/{}".format(zip_name)) if not os.path.isabs(str(zip_name)) else os.path.realpath(zip_name)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    max_files = int(params.get("max_files", 5000))
+    max_file_mb = float(params.get("max_file_mb", 64))
+    n, skipped = 0, 0
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for root, dirs, files in os.walk(src):
+            dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git", "node_modules")]
+            for f in files:
+                p = os.path.join(root, f)
+                try:
+                    if os.path.getsize(p) > max_file_mb * 1048576:
+                        skipped += 1
+                        continue
+                    z.write(p, os.path.relpath(p, src))
+                    n += 1
+                except OSError:
+                    skipped += 1
+                if n >= max_files:
+                    break
+            if n >= max_files:
+                break
+    import hashlib
+    h = hashlib.sha256(open(dest, "rb").read()).hexdigest()[:16]
+    return {"zip": dest, "files": n, "skipped": skipped, "size": os.path.getsize(dest), "sha16": h}
+
+
+@job("screen.shot")
+def screen_shot(params, ctx):
+    """Screenshot of the user's desktop (GUI debugging) — JPEG b64.
+    Windows: PowerShell CopyFromScreen; POSIX: scrot/gnome-screenshot/import."""
+    if not ctx.allow_shell:
+        raise JobError("screen.shot disabled by agent config (allow_shell=false)")
+    out = ctx.safe_path("shots/screen-{}.jpg".format(int(time.time())))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if platform.system() == "Windows":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+            "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;"
+            "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+            "$g=[System.Drawing.Graphics]::FromImage($bmp);"
+            "$g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);"
+            "$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|?{$_.MimeType -eq 'image/jpeg'};"
+            "$ep=New-Object System.Drawing.Imaging.EncoderParameters(1);"
+            "$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality,[long]60);"
+            "$bmp.Save('{path}',$enc,$ep)".format(path=out.replace("\\", "\\\\"))
+        )
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, errors="replace", timeout=60)
+        if r.returncode != 0 or not os.path.isfile(out):
+            raise JobError("screenshot failed: {} {}".format((r.stderr or r.stdout or "").strip()[:500], out))
+    else:
+        for argv in (["scrot", "-z", out], ["gnome-screenshot", "-f", out], ["import", "-window", "root", out]):
+            try:
+                r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+                if r.returncode == 0 and os.path.isfile(out):
+                    break
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+        else:
+            raise JobError("no screenshot tool on this system (scrot/gnome-screenshot/import)")
+    import base64 as _b64
+    raw = open(out, "rb").read()
+    return {"path": out, "size": len(raw), "b64": _b64.b64encode(raw).decode("ascii")}
+
+
+@job("cfg.test")
+def cfg_test(params, ctx):
+    """Test the configurator desktop app code (cfglib) headlessly on this PC:
+    parse the saved connection code and run the full step-by-step diagnose
+    (dns → tls → http/antibot → auth) + optional sync/models count.
+    Params: app_dir (or config app_dir), connection_code (else app credentials),
+    do_sync (bool), timeout."""
+    import importlib
+    app_dir = params.get("app_dir") or ctx.config.get("app_dir") or ""
+    if not app_dir:
+        raise JobError("cfg.test needs app_dir (folder of configurator-app) or app_dir in agent.json")
+    if not os.path.isdir(app_dir):
+        raise JobError("app_dir not found: {}".format(app_dir))
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    try:
+        import cfglib.api as cfg_api
+        importlib.reload(cfg_api)
+    except Exception as e:
+        raise JobError("cannot import cfglib from {}: {}".format(app_dir, e))
+
+    out = {"app_dir": app_dir}
+    code = params.get("connection_code") or ""
+    if not code:
+        # read the app's saved credentials (~/.configurator/credentials.json)
+        try:
+            import cfglib.storage as cfg_storage
+            creds = cfg_storage.Storage().load_creds()
+        except Exception as e:
+            creds = None
+            out["creds_error"] = str(e)
+        if not creds or not creds.get("api_base") or not creds.get("api_key"):
+            raise JobError("no connection_code param and no saved app credentials found (~/.configurator/credentials.json)")
+        out["api_base"] = creds["api_base"]
+        out["key_prefix"] = creds["api_key"][:8]
+        client = cfg_api.ApiClient(creds["api_base"], creds["api_key"], timeout=float(params.get("timeout", 30)))
+    else:
+        base, key = cfg_api.parse_connection_code(code)
+        if not base or not key:
+            raise JobError("connection_code did not parse to base+key")
+        out["api_base"] = base
+        out["key_prefix"] = key[:8]
+        client = cfg_api.ApiClient(base, key, timeout=float(params.get("timeout", 30)))
+
+    steps = []
+    for st_name, st_ok, st_info in client.diagnose_iter():
+        steps.append({"step": st_name, "ok": bool(st_ok), "info": str(st_info)[:300]})
+    out["steps"] = steps
+    out["all_ok"] = all(s["ok"] for s in steps)
+    if params.get("do_sync") and out["all_ok"]:
+        try:
+            data = client.sync()
+            models = (data or {}).get("models") or []
+            out["sync_ok"] = True
+            out["models_count"] = len(models)
+            out["models"] = [m.get("model") or m.get("name") or "?" for m in models][:20]
+        except Exception as e:
+            out["sync_ok"] = False
+            out["sync_error"] = str(e)[:300]
+    return out
 
 
 # ---------------------------------------------------------------- misc ---

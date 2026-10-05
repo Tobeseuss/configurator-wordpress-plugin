@@ -46,6 +46,8 @@ DEFAULT_CONFIG = {
         "http_port": 80, "tftp_port": 1069,
     },
     "allow_shell": True,
+    "allow_outside_paths": True,
+    "app_dir": "",
     "poll_interval": 5,
     "heartbeat_interval": 120,
     "max_result_chars": 45000,
@@ -144,6 +146,7 @@ def wizard(path):
     cfg["modem"]["telnet_pass"] = _ask("Modem telnet password", cfg["modem"]["telnet_pass"])
     su = _ask("Modem SU password (optional, Enter to skip)", "")
     cfg["modem"]["su_pass"] = su
+    cfg["app_dir"] = _ask("Configurator app folder (optional — enables the cfg.test job, e.g. C:\\Users\\you\\Desktop\\configurator-app)", "")
     if not cfg["agent_id"]:
         cfg["agent_id"] = "{}-{}".format(socket.gethostname().lower(), AGENT_VERSION)
     with open(path, "w", encoding="utf-8") as f:
@@ -163,7 +166,8 @@ class Agent(object):
         self.agent_id = cfg.get("agent_id") or "{}-{}".format(socket.gethostname().lower(), AGENT_VERSION)
         self.workdir = os.path.join(BASE, cfg.get("workdir") or "work")
         os.makedirs(self.workdir, exist_ok=True)
-        self.ctx = Ctx(self.workdir, cfg, cfg.get("allow_shell", True), log)
+        self.ctx = Ctx(self.workdir, cfg, cfg.get("allow_shell", True), log,
+                       allow_outside=cfg.get("allow_outside_paths", True))
         self.state_path = os.path.join(BASE, STATE_FILE)
         self.runtime_path = os.path.join(BASE, RUNTIME_FILE)
         self.pending_results = []
@@ -374,8 +378,10 @@ def selftest():
     print("cfg-agent selftest — v{}".format(AGENT_VERSION))
     print("python:", sys.version.split()[0], "| handlers:", len(HANDLERS))
     ok = True
-    for name in ("sys.info", "tcp.check", "telnet.run", "http.request", "shell.run",
-                 "file.read", "file.write", "file.list", "tftp.recv", "tftp.send", "ping", "log.tail"):
+    for name in ("sys.info", "sys.env", "tcp.check", "telnet.run", "http.request", "shell.run",
+                 "py.exec", "proc.list", "proc.kill",
+                 "file.read", "file.write", "file.list", "file.delete", "file.zipdir",
+                 "tftp.recv", "tftp.send", "ping", "log.tail", "cfg.test", "screen.shot"):
         present = name in HANDLERS
         ok &= present
         print("  [{}] handler {}".format("PASS" if present else "FAIL", name))
@@ -413,6 +419,10 @@ def banner(cfg, agent):
     print("   log file  : {}".format(os.path.join(BASE, cfg.get("log_file") or "agent.log")))
     if cfg.get("allow_shell"):
         print("   WARNING   : allow_shell=1 — the operator can run ANY shell command on this PC!")
+    if cfg.get("allow_outside_paths", True):
+        print("   access    : file jobs can read/write ANY path on this PC (allow_outside_paths=1)")
+    if cfg.get("app_dir"):
+        print("   app_dir   : {} (cfg.test target)".format(cfg.get("app_dir")))
     print("   STATUS    : RUNNING — leave this window open. Stop: Ctrl+C")
     print("   check     : python cfg_agent.py --status")
     print("=" * 64)
