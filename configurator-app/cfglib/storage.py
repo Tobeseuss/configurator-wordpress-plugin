@@ -80,8 +80,14 @@ class Storage:
             return False
 
     # --- local backup bundles ---
-    def save_backup_bundle(self, host, model, config_xml, config_gz_bytes, boardinfo=None, deviceinfo=""):
-        """Minimal zip bundle (config + meta) saved locally. Returns path."""
+    def save_backup_bundle(self, host, model, config_xml, config_gz_bytes, boardinfo=None, deviceinfo="",
+                           extra_files=None):
+        """Minimal zip bundle (config + meta) saved locally. Returns path.
+
+        v0.7.5: extra_files — list of (arcname, path) raw files (e.g. the
+        format-agnostic raw pulls of hw_ctree.xml / hw_ctree_bak.xml, which may
+        be the device's native encrypted container — still a valid restore
+        point because the device re-loads its own native format)."""
         import zipfile
         from datetime import datetime
         stamp = datetime.utcnow().strftime("%Y%m%d-%H%M%S")
@@ -99,4 +105,9 @@ class Storage:
                 z.writestr("hw_boardinfo", boardinfo)
             if deviceinfo:
                 z.writestr("deviceinfo.txt", deviceinfo)
+            for arcname, fpath in (extra_files or []):
+                try:
+                    z.write(fpath, arcname)
+                except OSError:
+                    pass
         return path

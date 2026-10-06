@@ -670,7 +670,9 @@ class App:
             path = self.storage.save_backup_bundle(
                 host, model.get("base_model", ""), result.get("config_xml"), gz_bytes,
                 boardinfo=board, deviceinfo="{} / {}".format(
-                    (result.get("info") or {}).get("hw", ""), (result.get("info") or {}).get("sw", "")))
+                    (result.get("info") or {}).get("hw", ""), (result.get("info") or {}).get("sw", "")),
+                extra_files=[("raw-{}".format(n), rp)
+                             for n, (_, rp) in enumerate(result.get("raw_backups") or [])])
             self.log("💾 " + cfg_i18n.I18n.t("backup_local_fmt").format(path))
             return path
         except Exception as e:

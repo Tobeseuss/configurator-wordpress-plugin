@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.7.4", "نسخهٔ برنامه 0.7.4 است (در عنوان پنجره نمایش داده می‌شود)")
+check(APP_VERSION == "0.7.5", "نسخهٔ برنامه 0.7.5 است (در عنوان پنجره نمایش داده می‌شود)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -677,6 +677,145 @@ for lang in ("fa", "en"):
                 "waiting_reboot_fmt", "modem_back_fmt", "no_reboot_back",
                 "firewall_ok", "firewall_denied"):
         check(key in _STRINGS[lang], "i18n[{lang}]: کلید {key} تعریف شده".format(lang=lang, key=key))
+
+# === 13) v0.7.5 — native encrypted config format + bundled-baseline fallback ==
+print("=== 13) v0.7.5 — native config format, raw backups, baseline fallback ===")
+
+import os  # noqa: E402
+
+from cfglib.engine import Engine, EngineError, NativeConfigError, NATIVE_MAGIC  # noqa: E402
+
+ENG13 = Engine("127.0.0.1", {"access": {"tftp_port": 18990}})
+
+# 13-a: format detection
+_gz_tree = gzip.compress(REAL_XML.encode("utf-8"))
+check(len(ENG13._load_tree_from_raw(_gz_tree, "ct")) > 1000, "فرمت gzip → درخت TR-069 خوانده شد")
+try:
+    ENG13._load_tree_from_raw(NATIVE_MAGIC + b"\x11" * 64, "ct")
+    check(False, "فرمت native → باید NativeConfigError بدهد")
+except NativeConfigError:
+    check(True, "فرمت native (هدر 01 00 00 00) → NativeConfigError تشخیص داده شد")
+except EngineError:
+    check(False, "فرمت native → نوع خطا باید NativeConfigError باشد")
+check(len(ENG13._load_tree_from_raw(REAL_XML.encode("utf-8"), "ct")) > 1000,
+      "فرمت XML خام → مستقیم خوانده شد")
+try:
+    ENG13._load_tree_from_raw(b"\xde\xad\xbe\xef" * 4, "ct")
+    check(False, "فرمت ناشناخته → باید خطا بدهد")
+except EngineError:
+    check(True, "فرمت ناشناخته → EngineError با hex هدر")
+try:
+    ENG13._load_tree_from_raw(b"\x1f\x8b" + b"truncated", "ct")
+    check(False, "gzip خراب → باید خطا بدهد")
+except EngineError:
+    check(True, "gzip خراب/ناقص → EngineError دوستانه (دیگر crash خام نیست)")
+check(isinstance(NativeConfigError("x"), EngineError), "NativeConfigError زیرکلاس EngineError است (fallback باید آن را بگیرد)")
+
+# 13-b: prepare() with BOTH files native → bundled-baseline continuation (no crash!)
+_baseline_path = APP / "cfglib" / "baselines" / "hg8120c_v3r018.xml.gz"
+check(_baseline_path.exists(), "baseline باندل‌شدهٔ HG8120C داخل برنامه هست (hg8120c_v3r018.xml.gz)")
+check(ENG13._load_baseline("HG8120C") is not None, "baseline باندل‌شده بارگذاری و اعتبارسنجی شد")
+
+
+class FakeTelnet13:
+    def __init__(self):
+        self.cmds = []
+
+    def run(self, cmd, *a):
+        self.cmds.append(cmd)
+        if "wc -c /var/vchk.xml" in cmd:
+            return "     140691 /var/vchk.xml"
+        return "OK"
+
+    def send_line(self, cmd, *a):
+        self.cmds.append(cmd)
+
+    def read(self, *a):
+        return ""
+
+    def close(self):
+        pass
+
+
+def _mk_engine13(pull_behavior):
+    """pull_behavior(dest_path) simulates what the modem TFTP-uploads."""
+    eng = Engine("127.0.0.1", {"access": {"tftp_port": 18990}})
+    eng.detect = lambda: {"model": "HG8120C", "hw": "1326.A", "sw": "V3R018C10S100", "raw": ""}
+    ft = FakeTelnet13()
+    eng._open = lambda shell=False, attempts=6: ft
+    sent = {"gz": None}
+
+    def fake_round(telnet, mode, local_path, wp_ip, what, cmd_builder, attempts=2):
+        if mode == "recv":
+            pull_behavior(local_path)
+        else:
+            sent["gz"] = local_path
+        return None
+
+    eng._tftp_round = fake_round
+    return eng, sent
+
+
+_wd13 = str(APP / "tests" / "_tmp_native13")
+os.makedirs(_wd13, exist_ok=True)
+
+# scenario 1: both files native (the REAL field state found on 2026-10-06)
+_eng1, _sent1 = _mk_engine13(lambda dest: open(dest, "wb").write(NATIVE_MAGIC + b"\xa5" * 2000))
+_recipe13 = {"acs_url": "http://yaraacs.tci.ir:7547", "acs_user": "yaraacs",
+             "acs_pass": "yaraacs@Acs", "acs_enable": 1, "wan_internet_enable": 1,
+             "wan_tr069_enable": 1, "wifi_apply": False, "wans": []}
+_res1 = _eng1.prepare(_recipe13, "127.0.0.1", _wd13)
+check(_res1["base_source"] == "bundled-baseline",
+      "هر دو فایل native → با baseline باندل‌شده ادامه داد (دیگر وسط کار نمی‌میرد)")
+check(any("native" in s for s in _res1["steps"]), "در steps هشدار شفاف فرمت native هست")
+check(len(_res1["raw_backups"]) == 2, "بکاپ خامِ هر دو فایل کانفیگ ذخیره شد (فرمت‌آگنوستیک)")
+_sent_gz = _sent1["gz"]
+check(_sent_gz and os.path.exists(_sent_gz), "درخت ویرایش‌شده به‌صورت gzip آمادهٔ پوش شد")
+_pushed = gzip.decompress(open(_sent_gz, "rb").read()).decode("utf-8", "replace")
+check("<InternetGatewayDevice" in _pushed and 'URL="http://yaraacs.tci.ir:7547"' in _pushed,
+      "درخت پوش‌شده بر پایهٔ baseline است و رسیپی TR-069 در آن اعمال شده")
+check(open(_res1["config_gz_path"], "rb").read()[:4] == NATIVE_MAGIC,
+      "config_gz_path به همان بکاپ خام native اشاره می‌کند (نقطهٔ بازگشت بایت‌به‌بایت)")
+
+# scenario 2: hw_ctree.xml readable gzip → fresh read wins (no baseline needed)
+_eng2, _sent2 = _mk_engine13(lambda dest: open(dest, "wb").write(
+    gzip.compress(REAL_XML.encode("utf-8"))))
+_res2 = _eng2.prepare(_recipe13, "127.0.0.1", _wd13)
+check(_res2["base_source"] == "/mnt/jffs2/hw_ctree.xml",
+      "وقتی hw_ctree.xml gzip باشد → درخت تازه از خود مودم مبناست (نه baseline)")
+
+# 13-c: verify/_read_config_xml — native on early attempts, gzip after boot settle
+_state13 = {"n": 0}
+
+
+def _pull_after_boot(dest):
+    _state13["n"] += 1
+    if _state13["n"] <= 2:  # first full attempt: both files still native
+        open(dest, "wb").write(NATIVE_MAGIC + b"\x5a" * 100)
+    else:                    # device has re-written bak as gzip (self-heal)
+        open(dest, "wb").write(gzip.compress(REAL_XML.encode("utf-8")))
+
+
+_eng3, _ = _mk_engine13(_pull_after_boot)
+_x3, _r3, _p3 = _eng3._read_config_xml("127.0.0.1", _wd13, attempts=3, gap=0.3)
+check("<InternetGatewayDevice" in _x3, "verify: تلاش مجدد بعد از بوت → bak دوباره gzip و خوانا شد (خودترمیمی)")
+
+# 13-d: verify never lies — if both files stay native it must fail CLEARLY
+_eng4, _ = _mk_engine13(lambda dest: open(dest, "wb").write(NATIVE_MAGIC + b"\x01" * 50))
+try:
+    _eng4._read_config_xml("127.0.0.1", _wd13, attempts=2, gap=0.2)
+    check(False, "verify: هر دو فایل همچنان native → باید خطای شفاف بدهد")
+except EngineError as e:
+    check("config pull failed" in str(e), "verify: پیام شکست شفاف و حاوی جزئیات است")
+
+# 13-e: backup bundle includes the raw pulls (restore points)
+_st13 = Storage(base=str(APP / "tests" / "_tmp_native13"))
+_bundle = _st13.save_backup_bundle(
+    "192.168.100.1", "HG8120C", REAL_XML, _gz_tree, boardinfo=b"BI", deviceinfo="1326.A / V3R018C10S100",
+    extra_files=[("raw-0", _res1["raw_backups"][0][1]), ("raw-1", _res1["raw_backups"][1][1])])
+import zipfile as _zf
+_names = _zf.ZipFile(str(_bundle)).namelist()
+check("raw-0" in _names and "raw-1" in _names, "باندل بکاپ شامل فایل‌های خام native است (نقطهٔ بازگشت سالم)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

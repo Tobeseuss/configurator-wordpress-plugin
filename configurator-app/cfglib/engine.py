@@ -9,12 +9,29 @@ v0.7.4 hardening (fixes 'apply stops midway' field reports):
   * wait_for_reboot() polls a cheap TCP probe with live progress feedback and
     a 420s budget (GPON re-sync after reboot can take longer than the old
     fixed 240s);
-  * ensure_firewall_rule() best-effort opens the firewall once before apply."""
+  * ensure_firewall_rule() best-effort opens the firewall once before apply.
+
+v0.7.5 — native encrypted config format (REAL field finding on the user's
+HG8120C / V3R018C10S100, see research/HG8120C-RESEARCH.md §3):
+  * after a boot in which the device loaded its own native-format config, BOTH
+    hw_ctree.xml AND hw_ctree_bak.xml are in the device's private binary format
+    (header 01 00 00 00 + AES, root attr DBEncrypt="1") — neither is gzip, so
+    the old unguarded gzip.decompress() crashed the whole apply midway;
+  * backups are now saved RAW (format-agnostic) — the device happily re-loads
+    its own native file, so a raw copy is a valid on-flash restore point;
+  * when no readable tree can be pulled, the apply continues on the bundled
+    baseline tree (hg8120c_v3r018.xml.gz — full snapshot of this exact device)
+    instead of dying; the push path (plain gzip accepted at boot) is unchanged
+    and field-proven, and after a successful apply the device re-writes
+    hw_ctree_bak.xml as gzip again — the read path self-heals."""
 import gzip
 import os
 import re
 import socket
 import time
+
+# device's own encrypted binary config container (v0.7.5)
+NATIVE_MAGIC = b"\x01\x00\x00\x00"
 
 from .telnet import TelnetClient, TelnetError
 from .tftp import TftpServer
@@ -22,6 +39,13 @@ from .xmlmod import XmlMod
 
 
 class EngineError(Exception):
+    pass
+
+
+class NativeConfigError(EngineError):
+    """The pulled hw_ctree file is in the device's private native format
+    (header 01 00 00 00 + AES). Not readable by us — but a valid restore point
+    and harmless to keep as a raw backup."""
     pass
 
 
@@ -125,24 +149,103 @@ class Engine:
         self._tftp_round(telnet, "recv", dest_path, wp_ip, "pull",
                          lambda r: "tftp -p -l {} -r {} {} {}".format(flash_file, r, wp_ip, self.tftp_port))
 
-    def _read_config_xml(self, wp_ip, work_dir):
-        """Read current config: try hw_ctree.xml, fall back to always-readable hw_ctree_bak.xml."""
-        t = self._open(shell=True)
+    # ---------- config format handling (v0.7.5) ----------
+    @staticmethod
+    def _load_tree_from_raw(raw, what):
+        """Decode a pulled flash file into the TR-069 XML tree string.
+
+        Handles: gzip (normal state), plain XML, and raises NativeConfigError
+        for the device's private binary container (header 01 00 00 00 + AES).
+        NEVER lets raw OS errors escape — everything becomes EngineError."""
         try:
-            for flash_file in ("/mnt/jffs2/hw_ctree.xml", "/mnt/jffs2/hw_ctree_bak.xml"):
-                dest = "{}/cfg-read-{}.gz".format(work_dir, int(time.time() * 1000 % 10000000))
-                try:
-                    self._pull_via(t, flash_file, dest, wp_ip)
-                    raw = open(dest, "rb").read()
-                    if raw[:2] == b"\x1f\x8b":
-                        xml = gzip.decompress(raw).decode("utf-8", "replace")
-                        if "<InternetGatewayDevice" in xml:
-                            return xml, raw, dest
-                except EngineError as e:
-                    self.log("pull {} failed: {}".format(flash_file, e))
-        finally:
-            t.close()
-        raise EngineError("config pull failed from both hw_ctree.xml and hw_ctree_bak.xml")
+            raw = raw or b""
+            if raw[:2] == b"\x1f\x8b":
+                xml = gzip.decompress(raw).decode("utf-8", "replace")
+                if "<InternetGatewayDevice" in xml:
+                    return xml
+                raise EngineError("{}: gzip خوانده شد ولی درخت TR-069 نبود".format(what))
+            if raw[:4] == NATIVE_MAGIC:
+                raise NativeConfigError(
+                    "{}: کانفیگ در فرمت native رمزشدهٔ دستگاه است ({} بایت، هدر 01 00 00 00 + AES)".format(what, len(raw)))
+            head = raw[:4000]
+            if raw.lstrip()[:5] == b"<?xml" or b"<InternetGatewayDevice" in head:
+                return raw.decode("utf-8", "replace")
+            raise EngineError("{}: فرمت ناشناخته ({} بایت، head={})".format(what, len(raw), raw[:8].hex()))
+        except NativeConfigError:
+            raise
+        except EngineError:
+            raise
+        except Exception as e:  # gzip CRC errors, decode explosions, …
+            raise EngineError("{}: خواندن کانفیگ ناموفق ({})".format(what, e))
+
+    def _baseline_dir(self):
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "baselines")
+
+    BASELINES = {"HG8120C": "hg8120c_v3r018.xml.gz"}
+
+    def _load_baseline(self, model_name=""):
+        """Bundled last-known-good tree for this exact device/firmware.
+        Returns the XML string or None (never raises)."""
+        try:
+            fname = None
+            for key, fn in self.BASELINES.items():
+                if key.lower() in (model_name or "").lower():
+                    fname = fn
+                    break
+            if not fname and len(self.BASELINES) == 1:
+                fname = next(iter(self.BASELINES.values()))
+            if not fname:
+                return None
+            path = os.path.join(self._baseline_dir(), fname)
+            if not os.path.exists(path):
+                return None
+            with open(path, "rb") as f:
+                xml = gzip.decompress(f.read()).decode("utf-8", "replace")
+            return xml if "<InternetGatewayDevice" in xml else None
+        except Exception:
+            return None
+
+    def _pull_both_configs(self, telnet, wp_ip, work_dir):
+        """v0.7.5 — pull hw_ctree.xml AND hw_ctree_bak.xml as RAW files first
+        (format-agnostic backup: even native files are valid on-flash restore
+        points because the device reloads its own format). Returns a list of
+        (flash_file, raw_path, raw_bytes) for every file that transferred."""
+        out = []
+        for n, flash_file in enumerate(("/mnt/jffs2/hw_ctree.xml", "/mnt/jffs2/hw_ctree_bak.xml")):
+            raw_path = "{}/raw-{}-{}.bin".format(work_dir, n, int(time.time() * 1000) % 10000000)
+            try:
+                self._pull_via(telnet, flash_file, raw_path, wp_ip)
+                with open(raw_path, "rb") as f:
+                    out.append((flash_file, raw_path, f.read()))
+            except EngineError as e:
+                self.log("pull {} failed (non-critical): {}".format(flash_file, e))
+        return out
+
+    def _read_config_xml(self, wp_ip, work_dir, attempts=3, gap=12):
+        """Read the CURRENT config for verification — tries both flash files,
+        retries a few times (right after boot the device re-writes
+        hw_ctree_bak.xml as gzip; giving it a moment makes verify robust).
+        Verifies the REAL device state — never falls back to the baseline."""
+        last = ""
+        for i in range(attempts):
+            t = self._open(shell=True)
+            try:
+                for flash_file in ("/mnt/jffs2/hw_ctree.xml", "/mnt/jffs2/hw_ctree_bak.xml"):
+                    dest = "{}/cfg-read-{}-{}.bin".format(work_dir, int(time.time() * 1000 % 10000000), i)
+                    try:
+                        self._pull_via(t, flash_file, dest, wp_ip)
+                        with open(dest, "rb") as f:
+                            raw = f.read()
+                        xml = self._load_tree_from_raw(raw, flash_file)
+                        return xml, raw, dest
+                    except EngineError as e:
+                        last = str(e)
+                        self.log("read {} failed: {}".format(flash_file, e))
+            finally:
+                t.close()
+            if i < attempts - 1:
+                time.sleep(gap)
+        raise EngineError("config pull failed from both hw_ctree.xml and hw_ctree_bak.xml — {}".format(last))
 
     def _pull_via(self, telnet, flash_file, dest_path, wp_ip):
         self._tftp_round(telnet, "recv", dest_path, wp_ip, "pull",
@@ -154,18 +257,43 @@ class Engine:
         info = self.detect()
         steps.append("مدل شناسایی شد: {} / {}".format(info["model"], info["sw"]))
 
-        gz_path = "{}/ctree-{}.xml.gz".format(work_dir, int(time.time()))
         t = self._open(shell=True)
-        self._pull_via(t, "/mnt/jffs2/hw_ctree.xml", gz_path, wp_ip)
-        try:
-            xml = gzip.decompress(open(gz_path, "rb").read()).decode("utf-8", "replace")
-            if "<InternetGatewayDevice" not in xml:
-                raise EngineError("bad tree from hw_ctree.xml")
-        except (OSError, EngineError):
-            self.log("hw_ctree.xml unreadable (native format) — using hw_ctree_bak.xml")
-            self._pull_via(t, "/mnt/jffs2/hw_ctree_bak.xml", gz_path, wp_ip)
-            xml = gzip.decompress(open(gz_path, "rb").read()).decode("utf-8", "replace")
-        steps.append("درخت کانفیگ دریافت شد ({} بایت)".format(len(xml)))
+        # v0.7.5 — RAW backup of both config files FIRST (format-agnostic;
+        # even native/encrypted files are kept — the device re-loads its own
+        # native format, so a raw copy is a valid restore point).
+        pulls = self._pull_both_configs(t, wp_ip, work_dir)
+
+        xml = None
+        base_source = ""
+        # the FIRST successful raw pull is the original as-on-flash backup
+        # (byte-for-byte restore point, whatever format it is)
+        gz_path = pulls[0][1] if pulls else ""
+        for flash_file, raw_path, raw in pulls:
+            try:
+                xml = self._load_tree_from_raw(raw, flash_file)
+                base_source = flash_file
+                break
+            except NativeConfigError as e:
+                steps.append("⚠ " + str(e))
+            except EngineError as e:
+                steps.append("⚠ {}".format(e))
+
+        if xml is None:
+            bl = self._load_baseline((self.model or {}).get("base_model", "") or info.get("model", ""))
+            if not bl:
+                raise EngineError(
+                    "هر دو فایل کانفیگ در فرمت native رمزشده‌اند و baseline باندل‌شده هم یافت نشد — "
+                    "بکاپ‌های خام ذخیره شده‌اند؛ برای رفع، نسخهٔ جدید برنامه را از Releases بردارید")
+            xml = bl
+            base_source = "bundled-baseline"
+            steps.append(
+                "ℹ هر دو فایل کانفیگ در فرمت native رمزشدهٔ خود دستگاه‌اند (بازنویسی خودکار پس از بوت) — "
+                "ادامه با درخت پایهٔ باندل‌شدهٔ همین دستگاه؛ بکاپ‌های خام ذخیره شد و پس از این اعمال، "
+                "مسیر خواندن کانفیگ خودش ترمیم می‌شود (bak دوباره gzip خواهد شد)")
+        else:
+            steps.append("درخت کانفیگ از {} دریافت شد ({} بایت)".format(base_source, len(xml)))
+        steps.append("بکاپ خام فایل‌های کانفیگ ذخیره شد ({})".format(
+            ", ".join(os.path.basename(p) for _, p, _ in pulls) or "—"))
 
         # boardinfo backup
         board_path = "{}/boardinfo-{}.bin".format(work_dir, int(time.time()))
@@ -221,7 +349,8 @@ class Engine:
 
         return {
             "steps": steps, "info": info, "config_xml": xml, "config_gz_path": gz_path,
-            "boardinfo_path": board_path, "wifi": wifi_info,
+            "boardinfo_path": board_path, "wifi": wifi_info, "base_source": base_source,
+            "raw_backups": [(ff, rp) for ff, rp, _ in pulls],
             "pre_wans": mod.list_wans(), "pre_tr069": mod.get_management_server(),
         }
 
