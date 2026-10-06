@@ -246,3 +246,10 @@
 - agentlib/jobs.py: sys_info مودم‌محور + کلید `lan_ip` (اینترفیس مسیر مودم).
 - تست‌ها: test_core 176/176 (بخش ۱۵ — ۲۲ چک)، test_agent 73/73، php -l، smoke GUI (Xvfb) سبز. نسخه‌ها → 0.8.2 (پلاگین فقط bump).
 - مستندات: RELEASE-NOTES-0.8.2.md، README (بلاک 0.8.2 + وضعیت عملیاتی به‌روز: پل فعال)، project.md §۳، README+project.md اپ، راهنمای جامع (پاراگراف v0.8.2 + ۲ ردیف عیب‌یابی)، projecthistory فصل ۱۵.
+
+### اعمال میدانی یارا از طریق پل — موفق (فصل ۱۶ projecthistory)
+- pre-flight (py.exec روی PC کاربر): lan_ip=192.168.100.56 (فیکس 0.8.2 در عمل)، اپ 0.8.2، مودم HG8120C/1326.A/V3R018C10S100 در دسترس.
+- runner جدا (apply_yara.py + run_apply.cmd با مفسر ایجنت) → لانچ hidden → پایش apply.log از طریق file.read پل.
+- تلاش اول: کرش UnicodeEncodeError (cp1252) روی اولین پرینت فارسی — مودم سالم؛ رفع: reconfigure utf-8 در runner + PYTHONIOENCODING در cmd. درس‌های ۱۵ و ۱۶ پلی‌بول (b64 در file.read برای لاگ حاوی بایت کنترلی).
+- تلاش دوم: **موفق کامل** — prepare (بکاپ خام) → push → reboot (55s) → verify از دستگاه: TR-069=yaraacs.tci.ir:7547 ✓، ۲ WAN ✓، PPPoE yaraacs@acs/MRU1492/ex_service ✓، nat_type=0 ✓، بکاپ محلی bundle + آپلود آنلاین remote-...-201759.zip روی tpptc.ir ✓.
+- مستندات: projecthistory فصل ۱۶، README/project.md وضعیت عملیاتی، درس‌های ۱۵/۱۶ AGENT-PLAYBOOK.
