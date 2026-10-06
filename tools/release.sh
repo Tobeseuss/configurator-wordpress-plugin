@@ -40,7 +40,7 @@ python - "$VERSION" "configurator-agent-v${VERSION}.zip" "configurator-agent" <<
 import os, sys, zipfile
 version, out, src = sys.argv[1], sys.argv[2], sys.argv[3]
 skip_dirs = {"__pycache__", "work", ".pytest_cache"}
-skip_files = {"agent.json", "agent_state.json", "agent.log", "_tmp_storage"}
+skip_files = {"agent.json", "agent_state.json", "agent_runtime.json", "agent.log", "_tmp_storage"}
 skip_ext = (".pyc", ".pyo")
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     for root, dirs, files in os.walk(src):
