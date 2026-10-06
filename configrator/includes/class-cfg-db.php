@@ -473,6 +473,21 @@ class Configrator_DB {
         }
 
         /**
+         * شمارش کارها بر اساس وضعیت (برای پایش پل).
+         *
+         * @param string $status وضعیت (pending/claimed/done/failed) — خالی = همه.
+         * @return int
+         */
+        public static function count_agent_jobs( $status = '' ) {
+                global $wpdb;
+                $t = self::agent_jobs_table();
+                if ( '' === (string) $status ) {
+                        return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t}" );
+                }
+                return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE status = %s", (string) $status ) );
+        }
+
+        /**
          * حذف کارهای تمام‌شده قدیمی (نگهداری روزانه).
          *
          * @param int $days روز نگهداری.

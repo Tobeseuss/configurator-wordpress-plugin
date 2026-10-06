@@ -66,14 +66,15 @@ class HttpQueue(object):
             return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
         return urllib.request.build_opener()
 
-    def _post(self, path, body):
+    def _request(self, method, path, body=None):
         url = self.api_base + path
-        data = json.dumps(body).encode("utf-8")
+        data = json.dumps(body).encode("utf-8") if body is not None else None
         challenge_msg = ("hosting anti-bot challenge (__test) could not be passed — "
                          "open the site once in a browser, then retry")
         last_net_err = None
+        raw = ""
         for attempt in range(self.ATTEMPTS):
-            req = urllib.request.Request(url, data=data, method="POST", headers={
+            req = urllib.request.Request(url, data=data, method=method, headers={
                 "Content-Type": "application/json",
                 "X-Configrator-Key": self.key,
                 "Accept": "application/json",
@@ -112,6 +113,13 @@ class HttpQueue(object):
             except ValueError:
                 raise HttpQueueError("bad JSON from server {}: {}".format(path, _snippet(raw, 200)))
         raise HttpQueueError("server unreachable: {}".format(last_net_err))
+
+    def _post(self, path, body):
+        return self._request("POST", path, body)
+
+    def get(self, path):
+        """GET helper (e.g. /agent/bridge status probe)."""
+        return self._request("GET", path)
 
     def heartbeat(self, meta=None):
         return self._post("/agent/heartbeat", {

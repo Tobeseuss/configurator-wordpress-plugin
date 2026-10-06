@@ -20,6 +20,7 @@ class Configrator_Admin {
                 add_action( 'admin_post_configrator_download_all', array( __CLASS__, 'handle_download_all' ) );
                 add_action( 'admin_post_configrator_download_firmware', array( __CLASS__, 'handle_download_firmware' ) );
                 add_action( 'admin_post_configrator_upload_backup', array( __CLASS__, 'handle_upload_backup' ) );
+                add_action( 'admin_post_configrator_bridge_key', array( __CLASS__, 'handle_bridge_key' ) );
         }
 
         public static function add_menu() {
@@ -307,25 +308,143 @@ class Configrator_Admin {
         }
 
         /**
-         * صفحه پایش پل توسعه (ایجنت) — حضور و کارهای اخیر.
+         * مدیریت کلید پل (ساخت/بازتولید/لغو) — admin-post با nonce.
+         */
+        public static function handle_bridge_key() {
+                if ( ! current_user_can( 'manage_options' ) ) {
+                        wp_die( 'دسترسی مجاز نیست' );
+                }
+                if ( ! isset( $_POST['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'cfg_bridge_manage' ) ) {
+                        wp_die( 'nonce نامعتبر است' );
+                }
+                $action = isset( $_POST['bridge_action'] ) ? sanitize_key( wp_unslash( $_POST['bridge_action'] ) ) : '';
+                $status = '';
+                if ( 'create' === $action || 'regen' === $action ) {
+                        Configrator_Agent::generate_bridge_key();
+                        $status = 'created';
+                } elseif ( 'revoke' === $action ) {
+                        Configrator_Agent::revoke_bridge_key();
+                        $status = 'revoked';
+                } elseif ( 'manual_job' === $action ) {
+                        $type   = isset( $_POST['job_type'] ) ? sanitize_text_field( wp_unslash( $_POST['job_type'] ) ) : '';
+                        $params = array();
+                        if ( ! empty( $_POST['job_params'] ) ) {
+                                $decoded = json_decode( wp_unslash( (string) $_POST['job_params'] ), true );
+                                if ( is_array( $decoded ) ) {
+                                        $params = $decoded;
+                                }
+                        }
+                        if ( '' !== $type ) {
+                                $jid = Configrator_Agent::enqueue( $type, $params, 300 );
+                                $status = 'job' . (int) $jid;
+                        }
+                }
+                wp_safe_redirect( admin_url( 'admin.php?page=configrator-agent&bridge=' . rawurlencode( $status ) ) );
+                exit;
+        }
+
+        /**
+         * صفحه پایش پل توسعه (ایجنت) — کلید پل + حضور + کارهای اخیر.
          */
         public static function render_agent() {
                 if ( ! current_user_can( 'manage_options' ) ) {
                         return;
                 }
-                $hb   = get_transient( 'configrator_agent_heartbeat' );
-                $jobs = Configrator_Agent::recent_jobs( 30 );
+                $hb    = get_transient( 'configrator_agent_heartbeat' );
+                $jobs  = Configrator_Agent::recent_jobs( 30 );
+                $bkey  = Configrator_Agent::bridge_key();
+                $bcode = Configrator_Agent::bridge_connection_code();
+                $fresh = is_array( $hb ) && ( time() - (int) strtotime( (string) ( $hb['at'] ?? '' ) ) ) < 10 * MINUTE_IN_SECONDS;
                 ?>
                 <div class="wrap cfg-admin" dir="rtl">
                         <h1><?php Configrator_I18n::e( 'agent_title' ); ?></h1>
-                        <p class="cfg-hint">ایجنت پایتونی روی سیستمِ متصل به مودم اجرا می‌شود و فرمان‌های telnet/HTTP/TFTP/shell را محلی اجرا و نتیجه را برمی‌گرداند. فرمان جدید: POST /agent/jobs یا ابزار cfgctl.</p>
-                        <table class="widefat striped" style="max-width:640px">
+                        <?php if ( isset( $_GET['bridge'] ) && 'created' === $_GET['bridge'] ) : ?>
+                                <div class="notice notice-success"><p><?php Configrator_I18n::e( 'bridge_notice_created' ); ?></p></div>
+                        <?php elseif ( isset( $_GET['bridge'] ) && 'revoked' === $_GET['bridge'] ) : ?>
+                                <div class="notice notice-warning"><p><?php Configrator_I18n::e( 'bridge_notice_revoked' ); ?></p></div>
+                        <?php elseif ( isset( $_GET['bridge'] ) && 0 === strpos( (string) $_GET['bridge'], 'job' ) ) : ?>
+                                <div class="notice notice-success"><p><?php echo esc_html( sprintf( Configrator_I18n::t( 'bridge_notice_job' ), (string) substr( sanitize_text_field( $_GET['bridge'] ), 3 ) ) ); ?></p></div>
+                        <?php endif; ?>
+
+                        <h2 class="cfg-sec" style="margin-top:14px"><?php Configrator_I18n::e( 'bridge_key_title' ); ?></h2>
+                        <p class="cfg-hint"><?php Configrator_I18n::e( 'bridge_key_desc' ); ?></p>
+                        <table class="widefat striped" style="max-width:860px">
                                 <tbody>
-                                        <tr><th style="width:180px"><?php Configrator_I18n::e( 'agent_last_seen' ); ?></th><td><?php
-                                                echo $hb ? esc_html( $hb['at'] . ' — ' . ( $hb['agent_id'] ?? '' ) . ' v' . ( $hb['version'] ?? '' ) ) : esc_html( Configrator_I18n::t( 'agent_offline' ) );
-                                        ?></td></tr>
+                                        <tr>
+                                                <th style="width:180px"><?php Configrator_I18n::e( 'bridge_status' ); ?></th>
+                                                <td><?php
+                                                if ( $fresh ) {
+                                                        echo '<span style="color:#00a32a;font-weight:600">● ' . esc_html( Configrator_I18n::t( 'bridge_status_online' ) ) . '</span> — '
+                                                                . esc_html( ( $hb['agent_id'] ?? '' ) . ' v' . ( $hb['version'] ?? '' ) . ' · ' . ( $hb['at'] ?? '' ) );
+                                                } elseif ( is_array( $hb ) ) {
+                                                        echo '<span style="color:#dba617;font-weight:600">○ ' . esc_html( Configrator_I18n::t( 'bridge_status_stale' ) ) . '</span> — '
+                                                                . esc_html( ( $hb['agent_id'] ?? '' ) . ' v' . ( $hb['version'] ?? '' ) . ' · ' . ( $hb['at'] ?? '' ) );
+                                                } else {
+                                                        echo '<span style="color:#8c8f94">○</span> ' . esc_html( Configrator_I18n::t( 'agent_offline' ) );
+                                                }
+                                                ?></td>
+                                        </tr>
+                                        <?php if ( '' !== $bcode ) : ?>
+                                        <tr>
+                                                <th><?php Configrator_I18n::e( 'bridge_code_label' ); ?></th>
+                                                <td>
+                                                        <input type="text" readonly class="cfg-input" id="cfg-bridge-code" style="width:100%;max-width:720px;direction:ltr;font-family:monospace" value="<?php echo esc_attr( $bcode ); ?>" onclick="this.select()">
+                                                        <p>
+                                                                <button type="button" class="button button-primary" onclick="var e=document.getElementById('cfg-bridge-code');e.select();try{document.execCommand('copy');}catch(err){}if(navigator.clipboard){navigator.clipboard.writeText(e.value);}"><?php Configrator_I18n::e( 'bridge_copy' ); ?></button>
+                                                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline" onsubmit="return confirm('<?php echo esc_js( Configrator_I18n::t( 'bridge_regen_confirm' ) ); ?>');">
+                                                                        <input type="hidden" name="action" value="configrator_bridge_key">
+                                                                        <input type="hidden" name="bridge_action" value="regen">
+                                                                        <?php wp_nonce_field( 'cfg_bridge_manage' ); ?>
+                                                                        <button type="submit" class="button"><?php Configrator_I18n::e( 'bridge_regen' ); ?></button>
+                                                                </form>
+                                                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline" onsubmit="return confirm('<?php echo esc_js( Configrator_I18n::t( 'bridge_revoke_confirm' ) ); ?>');">
+                                                                        <input type="hidden" name="action" value="configrator_bridge_key">
+                                                                        <input type="hidden" name="bridge_action" value="revoke">
+                                                                        <?php wp_nonce_field( 'cfg_bridge_manage' ); ?>
+                                                                        <button type="submit" class="button button-link-delete"><?php Configrator_I18n::e( 'bridge_revoke' ); ?></button>
+                                                                </form>
+                                                        </p>
+                                                </td>
+                                        </tr>
+                                        <?php else : ?>
+                                        <tr>
+                                                <th><?php Configrator_I18n::e( 'bridge_status' ); ?></th>
+                                                <td>
+                                                        <?php Configrator_I18n::e( 'bridge_key_missing' ); ?>
+                                                        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:8px">
+                                                                <input type="hidden" name="action" value="configrator_bridge_key">
+                                                                <input type="hidden" name="bridge_action" value="create">
+                                                                <?php wp_nonce_field( 'cfg_bridge_manage' ); ?>
+                                                                <button type="submit" class="button button-primary"><?php Configrator_I18n::e( 'bridge_create' ); ?></button>
+                                                        </form>
+                                                </td>
+                                        </tr>
+                                        <?php endif; ?>
                                 </tbody>
                         </table>
+
+                        <h2 class="cfg-sec" style="margin-top:18px"><?php Configrator_I18n::e( 'bridge_steps_title' ); ?></h2>
+                        <ol style="max-width:860px">
+                                <li><?php Configrator_I18n::e( 'bridge_step1' ); ?></li>
+                                <li><?php Configrator_I18n::e( 'bridge_step2' ); ?></li>
+                                <li><?php Configrator_I18n::e( 'bridge_step3' ); ?></li>
+                        </ol>
+
+                        <h2 class="cfg-sec" style="margin-top:18px"><?php Configrator_I18n::e( 'bridge_manual_title' ); ?></h2>
+                        <p class="cfg-hint"><?php Configrator_I18n::e( 'bridge_manual_desc' ); ?></p>
+                        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="max-width:860px">
+                                <input type="hidden" name="action" value="configrator_bridge_key">
+                                <input type="hidden" name="bridge_action" value="manual_job">
+                                <?php wp_nonce_field( 'cfg_bridge_manage' ); ?>
+                                <table class="form-table" role="presentation">
+                                        <tr><th><?php Configrator_I18n::e( 'bridge_manual_type' ); ?></th>
+                                                <td><input type="text" name="job_type" class="regular-text" placeholder="sys.info" required></td></tr>
+                                        <tr><th><?php Configrator_I18n::e( 'bridge_manual_params' ); ?></th>
+                                                <td><textarea name="job_params" rows="3" class="large-text code" placeholder='{"host":"192.168.100.1"}'></textarea></td></tr>
+                                </table>
+                                <?php submit_button( Configrator_I18n::t( 'bridge_manual_send' ), 'primary', 'submit', false ); ?>
+                        </form>
+
                         <h2 style="margin-top:18px"><?php Configrator_I18n::e( 'agent_jobs' ); ?></h2>
                         <table class="widefat striped">
                                 <thead><tr>

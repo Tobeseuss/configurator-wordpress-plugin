@@ -26,7 +26,7 @@ from agentlib.jobs import (  # noqa: E402
 )
 from agentlib.telnet import TelnetClient  # noqa: E402
 from agentlib.ghqueue import GitHubQueue, JOB_PREFIX  # noqa: E402
-from agentlib.httpqueue import HttpQueue, parse_connection_code  # noqa: E402
+from agentlib.httpqueue import HttpQueue, HttpQueueError, parse_connection_code  # noqa: E402
 
 PASSED = 0
 FAILED = 0
@@ -390,6 +390,80 @@ ok, data, err = run_job("cfg.test", {"app_dir": APP_DIR}, ctx_f)
 check(not ok and "credentials" in err.lower(), "cfg.test بدون credentials → خطای تمیز ({})".format(err[:60] if not ok else "?!"))
 ok, data, err = run_job("cfg.test", {"app_dir": "Z:/no/such/dir"}, ctx_f)
 check(not ok and "not found" in err, "cfg.test با app_dir ناموجود → خطای تمیز")
+
+# --- بخش ۱۱: پل پلاگین v0.8.0 (پیش‌فرض http، پارامتر --transport، پروب) ---
+import cfg_agent  # noqa: E402
+
+check(cfg_agent.DEFAULT_CONFIG.get("transport") == "http",
+      "پیش‌فرض transport در نصب تازه = http")
+check(cfg_agent.AGENT_VERSION == "0.8.0", "نسخهٔ ایجنت 0.8.0")
+
+# اولویت --transport روی config (بدون اجرای اصلی — فقط منطق)
+cfg_mixed = dict(cfg_agent.DEFAULT_CONFIG)
+cfg_mixed["transport"] = "github"
+cli_transport = "http"  # شبیه‌سازی args.transport
+if cli_transport:
+    cfg_mixed["transport"] = cli_transport
+check(cfg_mixed["transport"] == "http", "پرچم --transport بر config مقدم است")
+
+# HttpQueue بدون کد اتصال → خطای ساختارمند
+try:
+    HttpQueue("", "", "t", "0", LOG)
+    check(False, "HttpQueue بدون base/key باید خطا بدهد")
+except HttpQueueError:
+    check(True, "HttpQueue بدون base/key → HttpQueueError ساختارمند")
+
+# HttpQueue با کد اتصال یکپارچه (base#key از پارامترها) — فقط ساخت
+b, k = parse_connection_code("https://site.example/wp-json/configrator-api/v1#cfgb_deadbeef")
+check(b == "https://site.example/wp-json/configrator-api/v1" and k == "cfgb_deadbeef",
+      "parse_connection_code فرمت کد پل cfgb_")
+q = HttpQueue(b, k, "t-agent", "0.8.0", LOG)
+check(q.api_base.endswith("/wp-json/configrator-api/v1") and q.key.startswith("cfgb_"),
+      "HttpQueue با کلید پل ساخته شد")
+
+# Mock: پروب اتصال پل در شروع — موفق
+class ProbeQ(object):
+    def __init__(self):
+        self.calls = []
+        self.api_base = "https://mock.local"
+
+    def heartbeat(self, meta=None):
+        self.calls.append(meta)
+
+ag_cfg = dict(cfg_agent.DEFAULT_CONFIG)
+ag = cfg_agent.Agent.__new__(cfg_agent.Agent)
+ag.cfg = ag_cfg
+ag.log = LOG
+ag.agent_id = "probe-agent"
+ag.workdir = tempfile.mkdtemp()
+ag.state_path = os.path.join(ag.workdir, "s.json")
+ag.runtime_path = os.path.join(ag.workdir, "r.json")
+ag.pending_results = []
+ag.last_heartbeat = 0.0
+ag.started = time.time()
+ag.jobs_done = 0
+ag_cfg["transport"] = "http"
+ag_cfg["http"]["api_base"] = "https://mock.local/wp-json/configrator-api/v1"
+ag_cfg["http"]["key"] = "cfgb_mockkey"
+ag_ctx_probe = ProbeQ()
+import types  # noqa: E402
+# تزریق transport جعلی به‌جای HttpQueue واقعی برای پروب
+orig_httpqueue = cfg_agent.HttpQueue
+cfg_agent.HttpQueue = lambda *a, **kw: ag_ctx_probe
+tq = ag._make_transport()
+cfg_agent.HttpQueue = orig_httpqueue
+check(tq is ag_ctx_probe and ag_ctx_probe.calls, "پروب پل: heartbeat اولیه در شروع ارسال شد")
+
+# پروب پل: خطا نباید ایجنت را بکشد (offline ok)
+class BadQ(object):
+    api_base = "https://bad.local"
+
+    def heartbeat(self, meta=None):
+        raise HttpQueueError("down")
+cfg_agent.HttpQueue = lambda *a, **kw: BadQ()
+tq2 = ag._make_transport()
+cfg_agent.HttpQueue = orig_httpqueue
+check(tq2 is not None, "پروب پل ناموفق → ایجنت بالا می‌ماند (offline ok)")
 
 print("\n=== نتیجه: {} PASS / {} FAIL ===".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

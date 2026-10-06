@@ -11,6 +11,7 @@ and posts results back to the queue.
 Usage:
     python cfg_agent.py                 # run with agent.json (or wizard if missing)
     python cfg_agent.py --setup         # force re-running the settings wizard
+    python cfg_agent.py --transport http  # override transport for this run (http|github)
     python cfg_agent.py --once          # one poll cycle and exit
     python cfg_agent.py --selftest      # internal health check, no network
     python cfg_agent.py --interval 10   # override poll interval (seconds)
@@ -36,7 +37,7 @@ from agentlib.ghqueue import GitHubQueue, GitHubError  # noqa: E402
 from agentlib.httpqueue import HttpQueue, HttpQueueError, parse_connection_code  # noqa: E402
 
 DEFAULT_CONFIG = {
-    "transport": "github",
+    "transport": "http",
     "agent_id": "",
     "github": {"repo": "Tobeseuss/configurator-wordpress-plugin", "token": ""},
     "http": {"connection_code": "", "api_base": "", "key": "", "insecure": False},
@@ -112,8 +113,8 @@ def wizard(path):
     print("=" * 64)
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     t = ""
-    while t not in ("github", "http"):
-        t = input("Transport — 'github' (dev bridge, recommended) or 'http' (your site) [github]: ").strip().lower() or "github"
+    while t not in ("http", "github"):
+        t = input("Transport — 'http' (your site's plugin bridge — recommended) or 'github' (legacy dev bridge) [http]: ").strip().lower() or "http"
     cfg["transport"] = t
     if t == "github":
         cfg["github"]["repo"] = _ask(
@@ -127,14 +128,14 @@ def wizard(path):
             break
     else:
         while True:
-            code = _ask("Connection code  <api_base>#<key>  (from the Configrator panel)", required=True)
+            code = _ask("Bridge connection code  <api_base>#<key>  (from Configrator panel → Dev Bridge)", required=True)
             try:
                 base, key = parse_connection_code(code)
             except Exception as e:  # noqa: BLE001
                 base = key = ""
                 print("  Could not parse the code: {}".format(e))
             if not base or not key:
-                print("  Expected format: https://your-site/wp-json/configrator-api/v1#cfgk_...")
+                print("  Expected format: https://your-site/wp-json/configrator-api/v1#cfgb_...")
                 continue
             print("  API base : {}".format(base))
             print("  API key  : {}...{}".format(key[:8], key[-4:]))
@@ -177,7 +178,7 @@ class Agent(object):
         self.transport = self._make_transport()
 
     def _make_transport(self):
-        t = self.cfg.get("transport", "github")
+        t = self.cfg.get("transport", "http")
         if t == "github":
             gh = self.cfg.get("github") or {}
             if not gh.get("token"):
@@ -196,7 +197,13 @@ class Agent(object):
             raise RuntimeError(
                 "http transport has no valid connection code in agent.json — "
                 "run 'python cfg_agent.py --setup' to enter it again.")
-        return HttpQueue(base, key, self.agent_id, AGENT_VERSION, self.log, h.get("insecure", False))
+        q = HttpQueue(base, key, self.agent_id, AGENT_VERSION, self.log, h.get("insecure", False))
+        try:
+            q.heartbeat({"startup": True})
+            self.log.info("plugin bridge OK — %s", q.api_base)
+        except Exception as e:  # noqa: BLE001
+            self.log.warning("bridge probe failed for %s (offline ok, will retry in the loop): %s", q.api_base, e)
+        return q
 
     # ---------------------------------------------------------- runtime file --
     def write_runtime(self, stage="running"):
@@ -446,6 +453,8 @@ def run(args):
     log = setup_logging(cfg.get("log_file"))
     if args.interval:
         cfg["poll_interval"] = args.interval
+    if args.transport:
+        cfg["transport"] = args.transport
 
     agent = Agent(cfg, log)  # may raise RuntimeError on bad settings
     banner(cfg, agent)
@@ -475,6 +484,8 @@ def main():
     ap = argparse.ArgumentParser(description="Configrator Dev Bridge agent")
     ap.add_argument("--config", default=os.path.join(BASE, "agent.json"))
     ap.add_argument("--setup", action="store_true", help="(re)run the interactive settings wizard")
+    ap.add_argument("--transport", choices=("http", "github"), default="",
+                    help="override the transport for this run (http = your site's plugin bridge)")
     ap.add_argument("--once", action="store_true", help="one poll cycle and exit")
     ap.add_argument("--interval", type=int, default=0)
     ap.add_argument("--selftest", action="store_true")

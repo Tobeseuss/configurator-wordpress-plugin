@@ -1,4 +1,4 @@
 """cfg-agent — Configrator Dev Bridge agent package (stdlib only)."""
 from . import jobs, ghqueue, httpqueue  # noqa: F401
 
-AGENT_VERSION = "0.7.4"
+AGENT_VERSION = "0.8.0"

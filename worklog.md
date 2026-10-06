@@ -204,3 +204,16 @@
 - **تست‌ها:** test_core بخش ۱۳ جدید (۱۸ چک — شبیه‌سازی کامل سناریوی میدانی native→baseline→پوش، self-heal verify، باندل خام) → **۱۳۳/۱۳۳**؛ test_agent ۴۹/۴۹؛ هارنس ۵۷/۵۸؛ php -l سبز؛ GUI smoke v0.7.5. نسخه‌ها → 0.7.5 (پلاگین/اپ bump؛ ایجنت فقط bump).
 - **مستندات:** README (بلاک 0.7.5 + روش نوشتن کانفیگ)، project.md §۳، راهنمای جامع (§۴.۳ هشدار native + ردیف عیب‌یابی)، projecthistory فصل ۱۲، RELEASE-NOTES-0.7.5.md.
 - **عملیات میدانی:** پس از انتشار، فایل‌های اصلاح‌شده از طریق پل به `C:\Users\Admin\Desktop\configurator-app` پوش و اعمال یارا دوباره اجرا می‌شود (پل گیت‌هاب حین این نشست هنوز در حالت فریز لیست بود — پروب شد؛ اگر رفع نشده باشد کاربر zip v0.7.5 را از Releases برمی‌دارد و «اعمال پروفایل» را می‌زند — همین جریان اصلاح‌شده اجرا می‌شود).
+
+---
+## 2026-10-06 — v0.8.0: پل ارتباطی روی خود پلاگین (درخواست کاربر) + کشف تعلیق هاست
+
+- **درخواست:** «بجای پل گیت‌هاب، سیستم پل را روی پلاگین پیاده کن تا من یک کلید از پلاگین بگیرم و اتصال بینمان برقرار شود.»
+- **پلاگین 0.8.0:** کلید پل `cfgb_` (Configrator_Agent::generate/revoke/connection_code؛ آپشن configrator_bridge_key)؛ auth دو-کانالهٔ `/agent/*` (کلید پل hash_equals یا کلید لایسنس)؛ روت `GET/POST /agent/bridge` (وضعیت پل؛ count_agent_jobs جدید در DB)؛ صفحهٔ «پل توسعه» بازطراحی (وضعیت ●/○ ۱۰ دقیقه، کد اتصال کپی، regen/revoke با nonce+confirm، ۳ گام، فرم «فرمان دستی به صف پل» manual_job)؛ i18n +۲۶ رشته fa/en؛ bump 0.8.0.
+- **ایجنت 0.8.0:** DEFAULT transport=http؛ ویزارد http-first (متن cfgb_)؛ پرچم `--transport`؛ پروب شروع (heartbeat اولیه، شکست غیرمهلک)؛ HttpQueue._request عمومی + get(). cfg_agent داک‌استرینگ به‌روز.
+- **cfgctl:** حالت `--bridge` (BridgeClient با آنتی‌بات cfglib؛ resolve: پرچم → CFG_BRIDGE → .secrets/bridge_code.txt)؛ status/tail/results/new؛ github فقط legacy. اسکریپت e2e جدید: scripts/e2e_bridge_080.py.
+- **تست‌ها:** test_agent ۵۷/۵۷ (بخش ۱۱ — ۸ چک جدید: پیش‌فرض http، نسخه، اولویت پرچم، HttpQueueError، پارس cfgb_، ساخت queue، پروب موفق/ناموفق)؛ test_core ۱۳۳/۱۳۳؛ php -l سبز؛ selftest سبز.
+- **e2e سندباکس (localhost:8080):** کلید پل با WP-CLI ساخته شد → GET /agent/bridge ✓ (plugin 0.8.0, bridge_key active) → کلید غلط ۴۰۱ ✓ → enqueue #3 → poll/claim ✓ → submit نتیجه ✓ → job detail done ✓ → **اجرای واقعی ایجنت `--once` با http transport: job #4 (ping) سبز 2ms + heartbeat ok** → cfgctl bridge mode status/results هر دو ✓.
+- **e2e سایت واقعی کاربر — تعلیق هاست کشف شد:** چالش __test حل می‌شود ولی بک‌اند 403 Imunify360 («IPs used for automation should be whitelisted»)؛ POST بدون کوکی → 302 suspended-domain.net؛ **مرورگر واقعی Chromium هم به suspended-domain.net ریدایرکت شد** (قطعی). یعنی حساب هاستینگ رایگان معلق است — مستقل از کد؛ تا رفع تعلیق/میزبانی جدید اپ/ایجنت وصل نمی‌شوند. IP خروجی سندباکس این جلسه: 8.212.10.159 (برای Imunify360 whitelist).
+- **مستندات:** RELEASE-NOTES-0.8.0.md، README (بلاک 0.8.0 + هشدار تعلیق + bump نسخه بوت‌استرپ)، project.md §۳ (وضعیت 0.8.0 + تعلیق)، AGENT-PLAYBOOK §۳ (REST اصلی/gh legacy + e2e مرجع)، راهنمای جامع §۵.۱ (کلید از پنل + ۴ گام) + ۲ ردیف عیب‌یابی (تعلیق هاست، Imunify360)، README ایجنت (http اصلی + بخش «گرفتن کلید پل»)، projecthistory فصل ۱۳.
+- **باز:** رفع تعلیق هاست توسط کاربر → نصب پلاگین 0.8.0 روی سایت → کلید پل → وصل شدن ایجنت؛ اعمال یارا همچنان معلق (سریع‌ترین مسیر: دکمهٔ GUI اپ 0.7.5).
