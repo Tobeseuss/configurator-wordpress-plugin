@@ -23,7 +23,13 @@ HG8120C / V3R018C10S100, see research/HG8120C-RESEARCH.md §3):
     baseline tree (hg8120c_v3r018.xml.gz — full snapshot of this exact device)
     instead of dying; the push path (plain gzip accepted at boot) is unchanged
     and field-proven, and after a successful apply the device re-writes
-    hw_ctree_bak.xml as gzip again — the read path self-heals."""
+    hw_ctree_bak.xml as gzip again — the read path self-heals.
+
+v0.8.2 — LAN IP for the TFTP path is now resolved against the MODEM (v0.8.0
+field bug: a UDP probe to 8.8.8.8 returned the WiFi/default-route IP on
+dual-adapter PCs, so the modem was told to fetch from an unreachable
+subnet). wp_ip is optional everywhere: None → resolve_lan_ip(self.host),
+which picks the interface that routes to the modem (see lanip.py)."""
 import gzip
 import os
 import re
@@ -33,6 +39,7 @@ import time
 # device's own encrypted binary config container (v0.7.5)
 NATIVE_MAGIC = b"\x01\x00\x00\x00"
 
+from .lanip import is_ipv4, resolve_lan_ip
 from .telnet import TelnetClient, TelnetError
 from .tftp import TftpServer
 from .xmlmod import XmlMod
@@ -75,6 +82,22 @@ class Engine:
     def log(self, msg):
         if self.log_cb:
             self.log_cb(msg)
+
+    # ---------- LAN IP (v0.8.2) ----------
+    def resolve_wp_ip(self, wp_ip=None, announce=True):
+        """Pick the PC IP the modem must reach for TFTP.
+
+        Priority: an explicit valid override (GUI combobox / caller) wins;
+        otherwise the interface that routes to self.host — NOT the default
+        route (which is the WiFi adapter on dual-NIC machines)."""
+        if wp_ip and is_ipv4(wp_ip):
+            if announce:
+                self.log("⚠ IP دستی برای TFTP: {}".format(wp_ip))
+            return wp_ip
+        ip = resolve_lan_ip(self.host)
+        if announce:
+            self.log("IP شبکهٔ PC برای TFTP: {} (بر اساس مسیر رسیدن به مودم {})".format(ip, self.host))
+        return ip
 
     # ---------- sessions ----------
     def _open(self, shell=False, attempts=6):
@@ -145,7 +168,7 @@ class Engine:
                 srv.stop()
         raise EngineError(friendly_tftp_error("TFTP {} failed: {}".format(what, last_err), self.tftp_port))
 
-    def _pull_flash_file(self, telnet, flash_file, dest_path, wp_ip):
+    def _pull_flash_file(self, telnet, flash_file, dest_path, wp_ip):  # noqa: kept for scripts
         self._tftp_round(telnet, "recv", dest_path, wp_ip, "pull",
                          lambda r: "tftp -p -l {} -r {} {} {}".format(flash_file, r, wp_ip, self.tftp_port))
 
@@ -252,7 +275,11 @@ class Engine:
                          lambda r: "tftp -p -l {} -r {} {} {}".format(flash_file, r, wp_ip, self.tftp_port))
 
     # ---------- prepare ----------
-    def prepare(self, recipe, wp_ip, work_dir):
+    def prepare(self, recipe, wp_ip=None, work_dir=None):
+        if work_dir is None:
+            import tempfile
+            work_dir = tempfile.mkdtemp(prefix="cfg-")
+        wp_ip = self.resolve_wp_ip(wp_ip)
         steps = []
         info = self.detect()
         steps.append("مدل شناسایی شد: {} / {}".format(info["model"], info["sw"]))
@@ -412,7 +439,8 @@ class Engine:
             return "denied"
 
     # ---------- verify ----------
-    def verify(self, wp_ip, work_dir, recipe):
+    def verify(self, wp_ip=None, work_dir=None, recipe=None):
+        wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
         xml, raw, path = self._read_config_xml(wp_ip, work_dir)
         mod = XmlMod().load(xml)
         tr069 = mod.get_management_server()
@@ -425,18 +453,19 @@ class Engine:
         }
 
     # ---------- restore ----------
-    def restore(self, gz_path, wp_ip, work_dir):
+    def restore(self, gz_path, wp_ip=None, work_dir=None):
         steps = ["بکاپ وضعیت فعلی قبل از بازگردانی..."]
         self.prepare({
             "acs_enable": False, "wan_internet_enable": False, "wan_voip_enable": False,
             "wan_tr069_enable": False, "wifi_apply": False,
         }, wp_ip, work_dir)
         steps.append("بارگذاری کانفیگ باندل و ریبوت...")
-        self.restore_only(gz_path)
+        self.restore_only(gz_path, wp_ip)
         self.flash()
         return steps
 
-    def restore_only(self, gz_path, wp_ip):
+    def restore_only(self, gz_path, wp_ip=None):
+        wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
         t = self._open(shell=True)
         self._tftp_round(t, "send", gz_path, wp_ip, "restore",
                          lambda r: "tftp -g -l /var/cfg_restore.xml.gz -r {} {} {}".format(r, wp_ip, self.tftp_port))

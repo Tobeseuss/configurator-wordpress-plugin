@@ -51,6 +51,31 @@ class Storage:
         if p.is_file():
             p.unlink()
 
+    # --- generic settings (v0.8.2: e.g. the manual LAN IP choice) ---
+    def settings_path(self):
+        return self.base / "settings.json"
+
+    def _read_settings(self):
+        p = self.settings_path()
+        if not p.is_file():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except ValueError:
+            return {}
+
+    def get_setting(self, key, default=None):
+        return self._read_settings().get(key, default)
+
+    def set_setting(self, key, value):
+        data = self._read_settings()
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+        self.settings_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
     # --- synced database (models + profiles from the server) ---
     def db_path(self):
         return self.base / "db.json"

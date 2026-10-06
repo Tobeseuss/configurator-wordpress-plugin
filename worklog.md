@@ -234,3 +234,15 @@
 - **e2e زندهٔ tpptc.ir ALL GREEN** (scripts/e2e_tpptc_081.py): handshake/sync/diagnose روی گواهی سلف‌ساین واقعی + heartbeat/poll ایجنت + پارس پیست کثیف.
 - **مستندات:** RELEASE-NOTES-0.8.1.md، README (بلاک 0.8.1 + وضعیت مهاجرت)، project.md §۳، راهنمای جامع (نکتهٔ SSL پل + ۲ ردیف عیب‌یابی)، README اپ/ایجنت، projecthistory فصل ۱۴.
 - **باز برای کاربر:** (۱) نصب configrator-v0.8.1.zip روی tpptc.ir (فعلاً 0.7.5 — پل فعال نمی‌شود تا این کار)؛ (۲) اپ/ایجنت 0.8.1 را از Releases بگیرد و کد اتصال جدید را وارد کند؛ (۳) توصیه: گواهی معتبر (Let's Encrypt) — نردبان بعدش خودش به پلهٔ امن برمی‌گردد.
+
+## 2026-10-07 (v0.8.2)
+
+### باگ میدانی «انتخاب آی‌پی وای‌فای به‌جای کارت شبکه» → تشخیص آی‌پی مودم‌محور
+- گزارش کاربر: برنامه خطا می‌دهد؛ آی‌پی وای‌فای به‌جای کارت شبکه گرفته می‌شود. حدس کاربر دقیق بود: `_wp_lan_ip` با UDP-connect به 8.8.8.8 آی‌پی **مسیر پیش‌فرض** (وای‌فای متصل به اینترنت) را برمی‌گرداند؛ مودم روی اترنت 192.168.100.x است و TFTP به زیرشبکهٔ غیرقابل‌دسترس می‌رسید → «no request from modem» در میانهٔ اعمال (تلنت/شناسایی سالم می‌ماند).
+- بررسی زندهٔ tpptc.ir: پلاگین 0.8.1 نصب است، `GET /agent/bridge` → `bridge_key: active`، ایجنت `desktop-enf56ca-0.8.1` با heartbeat زنده — سمت API/پل سالم؛ مشکل صرفاً محلی/TFTP بود.
+- `cfglib/lanip.py` (جدید): probe_ip / list_local_ips / resolve_lan_ip / is_ipv4 — UDP connect بدون ارسال بسته، آفلاین‌سازگار (اصل ۸)، مودم اول.
+- engine.py: `resolve_wp_ip` (آورراید برنده، خودکار مودم‌محور، اعلام در لاگ)؛ wp_ip و work_dir اختیاری در prepare/verify/restore/restore_only.
+- configurator.py: ردیف «آی‌پی شبکه (TFTP)» (auto + فهرست زنده + ↻ + ذخیرهٔ انتخاب در settings.json)، حذف `_wp_lan_ip` باگ‌دار، پایدارسازی تایپ دستی؛ storage.py: get_setting/set_setting عمومی؛ i18n: lan_ip_label (fa/en).
+- agentlib/jobs.py: sys_info مودم‌محور + کلید `lan_ip` (اینترفیس مسیر مودم).
+- تست‌ها: test_core 176/176 (بخش ۱۵ — ۲۲ چک)، test_agent 73/73، php -l، smoke GUI (Xvfb) سبز. نسخه‌ها → 0.8.2 (پلاگین فقط bump).
+- مستندات: RELEASE-NOTES-0.8.2.md، README (بلاک 0.8.2 + وضعیت عملیاتی به‌روز: پل فعال)، project.md §۳، README+project.md اپ، راهنمای جامع (پاراگراف v0.8.2 + ۲ ردیف عیب‌یابی)، projecthistory فصل ۱۵.

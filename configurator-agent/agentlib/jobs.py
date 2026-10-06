@@ -139,8 +139,14 @@ def sys_info(params, ctx):
         "handlers": sorted(HANDLERS.keys()),
     }
     # Local IPs per active interface (UDP connect trick — no packets sent).
+    # v0.8.2: the configured modem host is probed FIRST so 'lan_ip' is the
+    # interface that can actually reach the modem — not the default route
+    # (WiFi) that the old 8.8.8.8-only probe returned on dual-adapter PCs.
+    modem_host = (ctx.config.get("modem") or {}).get("host", "192.168.100.1")
+    probes = [modem_host, "192.168.100.254", "192.168.1.1", "192.168.0.1", "10.0.0.138", "8.8.8.8"]
     ips = ["127.0.0.1"]
-    for probe in ("192.168.100.1", "192.168.1.1", "10.0.0.138", "8.8.8.8"):
+    lan_ip = ""
+    for probe in probes:
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.settimeout(0.5)
@@ -149,9 +155,14 @@ def sys_info(params, ctx):
             s.close()
             if ip not in ips:
                 ips.append(ip)
+            if not lan_ip and ip != "127.0.0.1" and probe == modem_host:
+                lan_ip = ip
         except OSError:
             continue
+    if not lan_ip and len(ips) > 1:
+        lan_ip = ips[1]
     info["local_ips"] = ips
+    info["lan_ip"] = lan_ip  # interface that routes to the modem (TFTP source IP)
     # Default gateway (best effort).
     gw = ""
     try:

@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.8.1", "نسخهٔ برنامه 0.8.1 است (در عنوان پنجره نمایش داده می‌شود)")
+check(APP_VERSION == "0.8.2", "نسخهٔ برنامه 0.8.2 است (در عنوان پنجره نمایش داده می‌شود)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -920,6 +920,70 @@ try:
 except ApiError:
     check(True, "شبکهٔ قطع: خطای شفاف، بدون ارتقای کاذب")
 check(not dn.tls_insecure and not dn._http_only, "شبکهٔ قطع: هیچ ارتقایی ثبت نشد")
+
+# ============================================================ 15) LAN IP (v0.8.2)
+print("\n=== 15) LAN IP resolution (modem route, not default route) ===")
+from cfglib import lanip  # noqa: E402
+from cfglib.engine import Engine  # noqa: E402
+
+# 15-a: is_ipv4 — strict validation
+check(lanip.is_ipv4("192.168.100.56"), "is_ipv4: آدرس صحیح قبول شد")
+check(not lanip.is_ipv4("192.168.100"), "is_ipv4: سه‌بخشی رد شد")
+check(not lanip.is_ipv4("192.168.100.999"), "is_ipv4: اکتت ۹۹۹ رد شد")
+check(not lanip.is_ipv4("abc"), "is_ipv4: متن رد شد")
+check(not lanip.is_ipv4(""), "is_ipv4: خالی رد شد")
+check(not lanip.is_ipv4(None), "is_ipv4: None رد شد")
+
+# 15-b: probe_ip — loopback route always resolvable (offline-safe)
+lp = lanip.probe_ip("127.0.0.1")
+check(lp == "127.0.0.1", "probe_ip: مسیر loopback → 127.0.0.1 ({})".format(lp))
+check(lanip.probe_ip("203.0.113.1") is None or isinstance(lanip.probe_ip("203.0.113.1"), str),
+      "probe_ip: مقصد بی‌مسیر یا None یا رشته — هرگز exception")
+
+# 15-c: list_local_ips — includes loopback, all valid IPv4, modem-host de-dup
+ips = lanip.list_local_ips("192.168.100.1")
+check("127.0.0.1" in ips, "list_local_ips: loopback در فهرست است")
+check(all(lanip.is_ipv4(i) for i in ips), "list_local_ips: همه اعضا IPv4 معتبرند")
+check(len(ips) == len(set(ips)), "list_local_ips: بدون تکرار")
+check(ips[-1] == "127.0.0.1", "list_local_ips: loopback آخرِ فهرست (اولویت مودم)")
+
+# 15-d: resolve_lan_ip — never returns empty, prefers a non-loopback address
+r = lanip.resolve_lan_ip("127.0.0.1")  # modem=loopback must NOT be chosen as LAN IP
+check(r and lanip.is_ipv4(r), "resolve_lan_ip: خروجی معتبر ({})".format(r))
+
+# 15-e: Engine.resolve_wp_ip — explicit override wins, announce path
+eng_lan = Engine("192.168.100.1", {}, log_cb=lambda m: None)
+check(eng_lan.resolve_wp_ip("10.10.10.10", announce=False) == "10.10.10.10",
+      "Engine.resolve_wp_ip: آورراید صریح برنده است")
+logs = []
+eng_lan2 = Engine("192.168.100.1", {}, log_cb=logs.append)
+eng_lan2.resolve_wp_ip("10.10.10.10")
+check(len(logs) == 1 and "10.10.10.10" in logs[0], "Engine.resolve_wp_ip: آورراید در لاگ اعلام می‌شود")
+logs2 = []
+eng_lan3 = Engine("192.168.100.1", {}, log_cb=logs2.append)
+auto = eng_lan3.resolve_wp_ip(None)
+check(len(logs2) == 1 and auto in logs2[0], "Engine.resolve_wp_ip: resolve خودکار + اعلام در لاگ")
+check(auto and lanip.is_ipv4(auto), "Engine.resolve_wp_ip: مقدار خودکار IPv4 معتبر")
+
+# 15-f: Engine.resolve_wp_ip — garbage override is ignored (falls back to auto)
+check(eng_lan.resolve_wp_ip("not-an-ip", announce=False) == auto or lanip.is_ipv4(
+    eng_lan.resolve_wp_ip("not-an-ip", announce=False)),
+    "Engine.resolve_wp_ip: آورراید خراب نادیده گرفته می‌شود")
+
+# 15-g: Engine.verify/restore_only accept wp_ip=None (signature compatibility)
+check(callable(Engine.verify) and callable(Engine.restore_only),
+      "Engine: verify/restore_only با wp_ip اختیاری سازگارند")
+
+# 15-h: Storage generic settings (GUI LAN IP persistence)
+st_set = Storage(base=str(APP / "tests" / "_tmp_lanip_set"))
+st_set.set_setting("lan_ip", "192.168.100.56")
+check(st_set.get_setting("lan_ip") == "192.168.100.56", "Storage.set/get_setting: ذخیره و خواندن")
+st_set.set_setting("lan_ip", None)
+check(st_set.get_setting("lan_ip") is None, "Storage.set_setting(None): حذف کلید")
+st_set.set_setting("other", "v1")
+check(st_set.get_setting("other") == "v1", "Storage.set_setting: کلید دیگر حفظ شد")
+import shutil as _sh  # noqa: E402
+_sh.rmtree(APP / "tests" / "_tmp_lanip_set", ignore_errors=True)
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

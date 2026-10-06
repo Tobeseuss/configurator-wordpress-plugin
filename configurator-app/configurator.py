@@ -29,6 +29,7 @@ from cfglib import api as cfg_api
 from cfglib import engine as cfg_engine
 from cfglib import i18n as cfg_i18n
 from cfglib import __version__ as APP_VERSION
+from cfglib.lanip import is_ipv4, list_local_ips
 from cfglib.license import License
 from cfglib.storage import Storage
 
@@ -368,7 +369,19 @@ class App:
         ttk.Button(mid, text=cfg_i18n.I18n.t("conn_test"), command=self.conn_test).grid(row=2, column=1, sticky="w", padx=(16, 0))
         ttk.Button(mid, text=cfg_i18n.I18n.t("detect"), command=self.detect).grid(row=3, column=1, sticky="w", padx=(16, 0))
 
-        ttk.Button(mid, text=cfg_i18n.I18n.t("apply"), command=self.apply_profile).grid(row=4, column=0, sticky="w", pady=8)
+        # v0.8.2 — LAN IP used in the TFTP commands ('auto' = resolve via the
+        # modem route; manual pick for exotic multi-NIC setups).
+        ttk.Label(mid, text=cfg_i18n.I18n.t("lan_ip_label")).grid(row=4, column=1, sticky="w", padx=(16, 0))
+        lan_row = ttk.Frame(mid)
+        lan_row.grid(row=5, column=1, sticky="w", padx=(16, 0))
+        self.lan_ip_box = ttk.Combobox(lan_row, width=16)
+        self.lan_ip_box.pack(side="left")
+        self.lan_ip_box.bind("<<ComboboxSelected>>", self._on_lan_ip_pick)
+        ttk.Button(lan_row, text="↻", width=3, command=self.refresh_lan_ips).pack(side="left", padx=(4, 0))
+        self.host_entry.bind("<FocusOut>", lambda e: self.refresh_lan_ips())
+
+        ttk.Button(mid, text=cfg_i18n.I18n.t("apply"), command=self.apply_profile).grid(
+            row=4, column=0, rowspan=2, sticky="we", pady=8)
 
         mid.columnconfigure(0, weight=1)
 
@@ -379,9 +392,43 @@ class App:
         self.progress.pack(fill="x", padx=8, pady=(0, 8))
 
         attach_context_menu(self.host_entry, cfg_i18n.I18n.t)
+        attach_context_menu(self.lan_ip_box, cfg_i18n.I18n.t)
         attach_context_menu(self.log_box, cfg_i18n.I18n.t)
 
+        self.refresh_lan_ips()
         self.reload_models()
+
+    # ---------- LAN IP (v0.8.2) ----------
+    def refresh_lan_ips(self, keep=None):
+        """(Re)list local IPv4s — modem-routed interface first. Keeps the
+        current selection when still valid, else falls back to the saved pick
+        or 'auto'."""
+        host = self.host_entry.get().strip()
+        ips = [ip for ip in list_local_ips(host) if ip != "127.0.0.1"] or ["127.0.0.1"]
+        values = ["auto"] + ips
+        self.lan_ip_box["values"] = values
+        cur = (self.lan_ip_box.get() or "").strip() if hasattr(self, "lan_ip_box") else ""
+        saved = (self.storage.get_setting("lan_ip") or "").strip()
+        pick = "auto"
+        for cand in (keep, cur, saved):
+            cand = (cand or "").strip()
+            if cand == "auto" or cand in ips:
+                pick = cand
+                break
+            if is_ipv4(cand):  # manually typed address not present in the probe list
+                pick = cand
+                break
+        self.lan_ip_box.set(pick)
+
+    def _on_lan_ip_pick(self, _event=None):
+        val = (self.lan_ip_box.get() or "auto").strip()
+        self.storage.set_setting("lan_ip", None if val == "auto" else val)
+
+    def _selected_wp_ip(self):
+        """None → Engine auto-resolves via the modem route (v0.8.2)."""
+        val = (self.lan_ip_box.get() if hasattr(self, "lan_ip_box") else "auto") or "auto"
+        val = val.strip()
+        return val if (val and val != "auto" and is_ipv4(val)) else None
 
     # ---------- helpers ----------
     def log(self, text):
@@ -622,7 +669,10 @@ class App:
                 self.log("⚠ " + cfg_i18n.I18n.t("firewall_denied"))
             else:
                 self.log("ℹ " + cfg_i18n.I18n.t("firewall_ok"))
-            result = self.engine.prepare(recipe, self._wp_lan_ip(), work_dir)
+            wp_ip = self._selected_wp_ip()
+            if wp_ip:
+                self.storage.set_setting("lan_ip", wp_ip)  # typed manual pick persists too
+            result = self.engine.prepare(recipe, wp_ip, work_dir)
             self.set_progress(45)
             for s in result["steps"]:
                 self.log("  • " + s)
@@ -646,7 +696,7 @@ class App:
             self.log("✓ " + cfg_i18n.I18n.t("modem_back_fmt").format(elapsed=back))
             self.set_progress(92)
             self.log("▶ " + cfg_i18n.I18n.t("verifying"))
-            ver = self.engine.verify(self._wp_lan_ip(), work_dir, recipe)
+            ver = self.engine.verify(self._selected_wp_ip(), work_dir, recipe)
             self.log("✓ TR-069 URL: {}".format(ver.get("tr069", {}).get("URL", "—")))
             self.log("✓ WANs: {}".format(len(ver.get("wans", []))))
             self.set_progress(100)
@@ -699,18 +749,6 @@ class App:
             self.log("☁ " + cfg_i18n.I18n.t("backup_online_fmt").format(res.get("file", "?")))
         except Exception:
             self.log("ℹ " + cfg_i18n.I18n.t("backup_online_skip"))
-
-    def _wp_lan_ip(self):
-        import socket
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-        except OSError:
-            ip = "127.0.0.1"
-        finally:
-            s.close()
-        return ip
 
     def run(self):
         self.root.mainloop()
