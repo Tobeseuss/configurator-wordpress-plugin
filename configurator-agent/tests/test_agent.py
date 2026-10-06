@@ -396,7 +396,7 @@ import cfg_agent  # noqa: E402
 
 check(cfg_agent.DEFAULT_CONFIG.get("transport") == "http",
       "پیش‌فرض transport در نصب تازه = http")
-check(cfg_agent.AGENT_VERSION == "0.8.0", "نسخهٔ ایجنت 0.8.0")
+check(cfg_agent.AGENT_VERSION == "0.8.1", "نسخهٔ ایجنت 0.8.1")
 
 # اولویت --transport روی config (بدون اجرای اصلی — فقط منطق)
 cfg_mixed = dict(cfg_agent.DEFAULT_CONFIG)
@@ -464,6 +464,100 @@ cfg_agent.HttpQueue = lambda *a, **kw: BadQ()
 tq2 = ag._make_transport()
 cfg_agent.HttpQueue = orig_httpqueue
 check(tq2 is not None, "پروب پل ناموفق → ایجنت بالا می‌ماند (offline ok)")
+
+# ============================================================= v0.8.1 ======
+print("=== 11) v0.8.1: SSL-tolerant ladder (auto insecure + HTTP fallback) ===")
+import ssl as _ssl  # noqa: E402
+from agentlib.httpqueue import (  # noqa: E402
+    _swap_http, _is_tls_error, _is_cert_error,
+)
+
+# 11-a: helpers
+check(_swap_http("https://tpptc.ir:443/wp-json/x") == "http://tpptc.ir/wp-json/x",
+      "swap: پورت ۴۴۳ حذف و scheme عوض شد")
+check(_swap_http("https://tpptc.ir/x") == "http://tpptc.ir/x", "swap: بدون پورت")
+check(_swap_http("http://x/y") == "http://x/y", "swap: http دست‌نخورده")
+
+_ce = _ssl.SSLCertVerificationError(1, "certificate verify failed: self-signed certificate")
+_se = _ssl.SSLError(1, "wrong version number")
+check(_is_cert_error(_ce) and _is_tls_error(_ce), "classification: cert error = cert+tls")
+check(_is_tls_error(_se) and not _is_cert_error(_se), "classification: ssl error فقط tls است")
+
+
+def _ssl_q(base):
+    return HttpQueue(base, "cfgk_test", "test-agent", "0.8.1", LOG)
+
+
+# 11-b: certificate verification failure → auto insecure → success
+c = _ssl_q("https://broken.local/wp-json/configrator-api/v1")
+c_calls = []
+
+
+def _c_send(url, req, timeout):
+    c_calls.append(url)
+    if len(c_calls) == 1:
+        return 0, "", _ce
+    return 200, json.dumps({"ok": True, "message": "ثبت شد"}), None
+
+
+c._send_once = _c_send
+hb = c.heartbeat()
+check(hb["ok"] is True, "ladder: گواهی خراب → خودکار insecure → heartbeat موفق")
+check(c.insecure and any("certificate verification" in n for n in c.notes),
+      "ladder: حالت insecure چسبنده + یادداشت")
+check(len(c_calls) == 2 and c_calls[1].startswith("https://"),
+      "ladder: تلاش دوم روی همان https (بدون سقوط به http)")
+
+# 11-c: HTTPS entirely dead (from insecure rung) → plain HTTP fallback
+h = _ssl_q("https://notls.local/wp-json/configrator-api/v1")
+h.insecure = True  # config-forced insecure; rung starts at 2
+h_calls = []
+
+
+def _h_send(url, req, timeout):
+    h_calls.append(url)
+    if url.startswith("https://"):
+        return 0, "", _se
+    return 200, json.dumps({"ok": True}), None
+
+
+h._send_once = _h_send
+hb = h.heartbeat()
+check(hb["ok"] is True and h._http_only, "ladder: HTTPS مرده → خودکار HTTP")
+check(h.api_base.startswith("http://notls.local/wp-json"), "ladder: api_base به http بازنویسی شد")
+check(any("plain HTTP" in n for n in h.notes), "ladder: یادداشت HTTP fallback")
+check(h_calls[-1].startswith("http://notls.local"), "ladder: تلاش آخر روی http://")
+
+# 11-d: HTTP 401 keeps readable message (regression)
+r401 = _ssl_q("https://auth.local/wp-json/configrator-api/v1")
+r401._send_once = lambda url, req, timeout: (
+    401, json.dumps({"code": "x", "message": "کلید API نامعتبر یا غیرفعال است"}, ensure_ascii=False), None)
+try:
+    r401.heartbeat()
+    check(False, "401 باید HttpQueueError بدهد")
+except HttpQueueError as e:
+    check("401" in str(e) and "کلید" in str(e), "401: پیام خوانا حفظ شد")
+
+# 11-e: non-TLS network error → no promotion (no false downgrade)
+n = _ssl_q("https://down.local/wp-json/configrator-api/v1")
+n._send_once = lambda url, req, timeout: (0, "", ConnectionRefusedError("refused"))
+try:
+    n.heartbeat()
+    check(False, "شبکهٔ قطع باید خطا بدهد")
+except HttpQueueError:
+    check(True, "شبکهٔ قطع: خطای شفاف")
+check(not n.insecure and not n._http_only, "ladder: خطای غیر-TLS ارتقا نمی‌دهد")
+
+# 11-f: real loopback sanity over plain http (ladder must not interfere)
+_port2 = free_port()
+wp2 = ThreadingHTTPServer(("127.0.0.1", _port2), MockWP)  # section-5 server was shut down
+threading.Thread(target=wp2.serve_forever, daemon=True).start()
+q2 = HttpQueue("http://127.0.0.1:{}/wp-json/configrator-api/v1".format(_port2),
+               "cfgk_test", "test-agent", "0.8.1", LOG)
+hb = q2.heartbeat({"os": "ssl-test"})
+check(hb["ok"] is True and not q2.insecure and not q2._http_only,
+      "loopback http: بدون ارتقا و بدون هشدار")
+wp2.shutdown()
 
 print("\n=== نتیجه: {} PASS / {} FAIL ===".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

@@ -316,6 +316,9 @@ class App:
             self.storage.save_creds(base, key)
             self.creds = self.storage.load_creds()
             self.license.apply_policy(hs.get("license"))  # اصل ۸ — اتصال موفق = تمدید
+            warn = client.transport_warning()  # v0.8.1 — SSL-tolerant
+            if warn:
+                messagebox.showwarning(cfg_i18n.I18n.t("conn_warn_title"), warn)
             messagebox.showinfo("", cfg_i18n.I18n.t("code_saved"))
             dlg.destroy()
 
@@ -547,6 +550,9 @@ class App:
                     slug = m.get("slug") or m.get("base_model", "model").lower()
                     self.storage.save_book(slug, m["book_url"], client)
             self.log("✓ " + cfg_i18n.I18n.t("sync_done"))
+            warn = client.transport_warning()  # v0.8.1 — SSL-tolerant
+            if warn:
+                self.log("⚠ " + warn)
             self.reload_models()
             self.set_status()
         except Exception as e:

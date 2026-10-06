@@ -69,11 +69,16 @@ class Storage:
         except ValueError:
             return None
 
-    def save_book(self, slug, url, api):
-        """Download a telnet book HTML for offline reading."""
+    def save_book(self, slug, url, api=None):
+        """Download a telnet book HTML for offline reading.
+        v0.8.1: goes through the client's SSL ladder when available so
+        broken-certificate hosts still work."""
         try:
-            import urllib.request
-            data = urllib.request.urlopen(url, timeout=30).read()
+            if api is not None and hasattr(api, "download"):
+                data = api.download(url, timeout=30)
+            else:
+                import urllib.request
+                data = urllib.request.urlopen(url, timeout=30).read()
             (self.books / "{}.html".format(slug)).write_bytes(data)
             return True
         except Exception:

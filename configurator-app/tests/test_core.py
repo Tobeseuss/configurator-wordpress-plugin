@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.7.5", "نسخهٔ برنامه 0.7.5 است (در عنوان پنجره نمایش داده می‌شود)")
+check(APP_VERSION == "0.8.1", "نسخهٔ برنامه 0.8.1 است (در عنوان پنجره نمایش داده می‌شود)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -816,6 +816,110 @@ _bundle = _st13.save_backup_bundle(
 import zipfile as _zf
 _names = _zf.ZipFile(str(_bundle)).namelist()
 check("raw-0" in _names and "raw-1" in _names, "باندل بکاپ شامل فایل‌های خام native است (نقطهٔ بازگشت سالم)")
+
+# === 14) v0.8.1 — SSL-tolerant transport (self-signed / broken SSL hosts) ====
+print("=== 14) v0.8.1 — SSL-tolerant transport (ladder) ===")
+import ssl as _ssl  # noqa: E402
+from cfglib.api import (  # noqa: E402
+    ApiError, _swap_http, _is_tls_error, _is_cert_error,
+    TLS_INSECURE_NOTE, HTTP_FALLBACK_NOTE,
+)
+
+# 14-a: helpers
+check(_swap_http("https://tpptc.ir:443/wp-json/configrator-api/v1")
+      == "http://tpptc.ir/wp-json/configrator-api/v1", "swap_http: پورت ۴۴۳ حذف و scheme عوض شد")
+check(_swap_http("https://tpptc.ir/x") == "http://tpptc.ir/x", "swap_http: بدون پورت")
+check(_swap_http("http://x/y") == "http://x/y", "swap_http: http دست‌نخورده")
+
+ce = _ssl.SSLCertVerificationError(1, "certificate verify failed: self-signed certificate")
+se = _ssl.SSLError(1, "wrong version number")
+check(_is_cert_error(ce) and _is_tls_error(ce), "classification: cert error = cert+tls")
+check(_is_tls_error(se) and not _is_cert_error(se), "classification: ssl error فقط tls است")
+
+# 14-b: clean client state
+c = ApiClient("https://ssl.local/wp-json/configrator-api/v1", "cfgk_test")
+check(c.transport_warning() == "" and not c.tls_insecure and not c._http_only,
+      "کلاینت تمیز: بدون هشدار و بدون ارتقا")
+
+HS_JSON = json.dumps({"ok": True, "protocol": 1, "plugin_version": "0.8.1",
+                      "site": {"name": "T", "url": "https://ssl.local"},
+                      "user": {"login": "admin"}})
+calls = []
+
+
+def _c_send(url, data, method, headers, timeout, tls_mode):
+    calls.append((url, tls_mode))
+    if tls_mode == "verify":
+        return 0, b"", ce          # strict TLS → CERTIFICATE_VERIFY_FAILED
+    return 200, HS_JSON.encode(), None
+
+
+c._send_once = _c_send
+hs = c.handshake()
+check(hs["ok"] is True, "نردبان: گواهی خراب → خودکار insecure → handshake موفق")
+check(c.tls_insecure and TLS_INSECURE_NOTE in c.transport_warning(),
+      "نردبان: حالت insecure چسبنده + یادداشت ثبت شد")
+check(len(calls) == 2 and calls[0][1] == "verify" and calls[1][1] == "insecure"
+      and calls[1][0].startswith("https://"), "نردبان: ترتیب verify→insecure روی همان https")
+
+# 14-c: sticky — the next call skips the dead verify rung entirely
+calls.clear()
+c.handshake()
+check(len(calls) == 1 and calls[0][1] == "insecure", "نردبان چسبنده: تماس بعدی مستقیم insecure")
+
+# 14-d: HTTPS dead entirely → plain HTTP fallback + api_base rewrite
+w = ApiClient("https://notls.local:443/wp-json/configrator-api/v1", "cfgk_test")
+wcalls = []
+
+
+def _w_send(url, data, method, headers, timeout, tls_mode):
+    wcalls.append((url, tls_mode))
+    if url.startswith("https://"):
+        return 0, b"", se          # handshake-level SSL failure (no usable TLS)
+    return 200, HS_JSON.encode(), None
+
+
+w._send_once = _w_send
+hs = w.handshake()
+check(hs["ok"] is True and w._http_only, "نردبان: HTTPS کلاً مرده → HTTP موفق")
+check(w.api_base.startswith("http://notls.local/wp-json"), "نردبان: api_base به http بازنویسی شد (:443 حذف)")
+check(HTTP_FALLBACK_NOTE in w.transport_warning(), "نردبان: یادداشت http_fallback ثبت شد")
+check(wcalls[-1][0].startswith("http://notls.local/wp-json"), "نردبان: تلاش آخر روی http://")
+
+# 14-e: 401 keeps the server's Persian message (regression)
+u = ApiClient("https://ssl.local/wp-json/configrator-api/v1", "cfgk_bad")
+u._send_once = lambda url, data, method, headers, timeout, tls_mode: (
+    401, json.dumps({"code": "configrator_api_auth", "message": "کلید API نامعتبر یا غیرفعال است"}).encode(), None)
+try:
+    u.handshake()
+    check(False, "401 باید ApiError بدهد")
+except ApiError as e:
+    check("نامعتبر" in str(e), "401: پیام فارسی سرور حفظ شد (رگرسیون)")
+except Exception as e:  # noqa: BLE001
+    check(False, "401: نوع خطای غلط → {}".format(e))
+
+# 14-f: ladder rung order + stickiness
+r = ApiClient("https://x.local/wp-json/configrator-api/v1", "k")
+check([m for m, _ in r._rungs("https://x.local/a")] == ["verify", "insecure", "http"],
+      "rungs: سه پلهٔ کامل برای https")
+r.tls_insecure = True
+check([m for m, _ in r._rungs("https://x.local/a")] == ["insecure", "http"],
+      "rungs: بعد از ارتقا، پلهٔ verify حذف می‌شود")
+r._http_only = True
+check([m for m, _ in r._rungs("https://x.local/a")] == ["http"], "rungs: http_only فقط یک پله")
+r2 = ApiClient("http://x.local/wp-json/configrator-api/v1", "k")
+check([m for m, _ in r2._rungs("http://x.local/a")] == ["verify"], "rungs: پایهٔ http تک‌پله")
+
+# 14-g: network-level error still surfaces after the ladder (no false success)
+dn = ApiClient("https://down.local/wp-json/configrator-api/v1", "cfgk_test")
+dn._send_once = lambda url, data, method, headers, timeout, tls_mode: (
+    0, b"", ConnectionRefusedError("refused"))
+try:
+    dn.handshake()
+    check(False, "شبکهٔ قطع باید ApiError بدهد")
+except ApiError:
+    check(True, "شبکهٔ قطع: خطای شفاف، بدون ارتقای کاذب")
+check(not dn.tls_insecure and not dn._http_only, "شبکهٔ قطع: هیچ ارتقایی ثبت نشد")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

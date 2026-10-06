@@ -368,6 +368,7 @@ class Configrator_Admin {
 
                         <h2 class="cfg-sec" style="margin-top:14px"><?php Configrator_I18n::e( 'bridge_key_title' ); ?></h2>
                         <p class="cfg-hint"><?php Configrator_I18n::e( 'bridge_key_desc' ); ?></p>
+                        <p class="cfg-hint" style="border-right:3px solid #dba617;padding-right:8px"><?php Configrator_I18n::e( 'bridge_ssl_note' ); ?></p>
                         <table class="widefat striped" style="max-width:860px">
                                 <tbody>
                                         <tr>

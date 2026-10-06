@@ -21,6 +21,7 @@ Examples:
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -54,6 +55,11 @@ class BridgeClient(object):
 
     Handles the openresty __test anti-bot challenge transparently
     (same solver as the desktop app / agent).
+
+    v0.8.1 — SSL-tolerant: on a broken/invalid host certificate the client
+    auto-promotes to unverified TLS, and if HTTPS is entirely unusable it
+    downgrades to plain HTTP. The winning mode is sticky; notes are kept
+    in self.notes and printed by -v flows.
     """
 
     ATTEMPTS = 3
@@ -67,7 +73,14 @@ class BridgeClient(object):
         self.api_base = base.rstrip("/")
         self.key = key
         self.insecure = bool(insecure)
+        self._http_only = False
+        self.notes = []
         self.antibot = _ab.AntiBot(logger=None)
+
+    def _note(self, text):
+        if text not in self.notes:
+            self.notes.append(text)
+        print("⚠ {}".format(text), file=sys.stderr)
 
     def _opener(self):
         if self.insecure:
@@ -77,6 +90,36 @@ class BridgeClient(object):
             ctx.verify_mode = ssl.CERT_NONE
             return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
         return urllib.request.build_opener()
+
+    @staticmethod
+    def _is_tls_error(err):
+        import ssl
+        if isinstance(err, (ssl.SSLError, ssl.SSLCertVerificationError)):
+            return True
+        reason = getattr(err, "reason", None)
+        if isinstance(reason, (ssl.SSLError, ssl.SSLCertVerificationError)):
+            return True
+        return "CERTIFICATE_VERIFY_FAILED" in "{} {}".format(err, reason or "")
+
+    def _promote(self, err):
+        """Sticky SSL promotion after a network-level failure."""
+        import ssl
+        text = "{} {}".format(err, getattr(err, "reason", "") or "")
+        if not self.insecure and ("CERTIFICATE_VERIFY_FAILED" in text
+                                  or isinstance(err, ssl.SSLCertVerificationError)
+                                  or isinstance(getattr(err, "reason", None), ssl.SSLCertVerificationError)):
+            self.insecure = True
+            self._note("TLS certificate of the host is invalid — "
+                       "continuing WITHOUT certificate verification")
+            return True
+        if self.insecure and not self._http_only and self._is_tls_error(err) \
+                and self.api_base.lower().startswith("https://"):
+            self._http_only = True
+            self.api_base = re.sub(r"^https://", "http://",
+                                   re.sub(r"^(https://[^/:]+):443(/|$)", r"\1\2", self.api_base))
+            self._note("HTTPS of the host is not working — switching to plain HTTP")
+            return True
+        return False
 
     def request(self, method, path, body=None, timeout=40):
         url = self.api_base + path
@@ -114,6 +157,11 @@ class BridgeClient(object):
                     raise BridgeError("anti-bot challenge could not be passed")
                 raise BridgeError("HTTP {} {}: {}".format(e.code, path, detail[:200]))
             except (urllib.error.URLError, ConnectionError, OSError) as e:
+                # v0.8.1: SSL ladder — promote transport on TLS failures and
+                # retry immediately (URLError/SSLError are OSError subclasses)
+                if self._promote(e):
+                    url = self.api_base + path
+                    continue
                 last = e
                 if attempt < self.ATTEMPTS - 1:
                     time.sleep(0.7 * (attempt + 1))

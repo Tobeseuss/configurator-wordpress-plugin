@@ -18,10 +18,32 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from . import antibot
 
 API_SUFFIX = "/wp-json/configrator-api/v1"
+
+# v0.8.1 — SSL-tolerant transport -------------------------------
+# Many shared hosts run a self-signed / mismatched certificate. Strict TLS
+# then fails with CERTIFICATE_VERIFY_FAILED even though the site works fine
+# in the browser (browsers just warn). Since 0.8.1 every HTTP call walks a
+# tolerance ladder:
+#
+#   1. verified TLS   (normal case)
+#   2. unverified TLS (certificate broken/invalid — like the browser "warn")
+#   3. plain HTTP     (HTTPS completely unusable)
+#
+# The winning mode sticks on the client, later calls skip dead rungs and
+# every downgrade is recorded as a warning the GUI can surface.
+
+TLS_INSECURE_NOTE = (
+    "گواهی SSL هاست معتبر نیست — ارتباط بدون اعتبارسنجی گواهی ادامه می‌یابد "
+    "(برای امنیت کامل گواهی معتبر مثل Let's Encrypt نصب کنید)"
+)
+HTTP_FALLBACK_NOTE = (
+    "HTTPS سرور کار نمی‌کند — ارتباط رمزنگاری‌نشده روی HTTP برقرار شد"
+)
 
 # zero-width / bidi control chars that sneak in when copying from RTL pages
 _ZW_RE = re.compile("[\u200b\u200c\u200d\u200e\u200f\ufeff]")
@@ -35,6 +57,39 @@ def _clean_edges(text):
 
 class ApiError(Exception):
     pass
+
+
+def _oneline(text, limit=90):
+    return re.sub(r"\s+", " ", (text or "").strip())[:limit]
+
+
+def _swap_http(url):
+    """https://host:443/x → http://host/x (scheme downgrade rung)."""
+    if url.lower().startswith("https://"):
+        url = "http://" + url[len("https://"):]
+        url = re.sub(r"^(http://[^/:]+):443(/|$)", r"\1\2", url)
+    return url
+
+
+def _is_tls_error(err):
+    """True when the failure looks like a TLS/certificate problem."""
+    if isinstance(err, (ssl.SSLError, ssl.SSLCertVerificationError)):
+        return True
+    reason = getattr(err, "reason", None)
+    if isinstance(reason, (ssl.SSLError, ssl.SSLCertVerificationError)):
+        return True
+    text = "{} {}".format(err, reason or "")
+    return "CERTIFICATE_VERIFY_FAILED" in text or "SSL" in text.upper() and "WRONG" in text.upper()
+
+
+def _is_cert_error(err):
+    """True when the certificate itself failed verification (host reachable)."""
+    if isinstance(err, ssl.SSLCertVerificationError):
+        return True
+    reason = getattr(err, "reason", None)
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return True
+    return "CERTIFICATE_VERIFY_FAILED" in "{} {}".format(err, reason or "")
 
 
 def _snippet(text, limit=180):
@@ -113,6 +168,11 @@ class ApiClient:
     `Expecting value: line 1 column 1 (char 0)`), retries transient network
     failures, and reports non-JSON answers with a readable message instead
     of a bare JSONDecodeError.
+
+    v0.8.1 — SSL-tolerant: works on hosts whose certificate is broken
+    (self-signed / expired / mismatched). Every request walks the ladder
+    verified-TLS → unverified-TLS → plain-HTTP; the winning mode sticks and
+    is reported by transport_warning() so the GUI can inform the user.
     """
 
     ATTEMPTS = 3
@@ -123,6 +183,88 @@ class ApiClient:
         self.api_key = (api_key or "").strip()
         self.timeout = timeout
         self.antibot = antibot.AntiBot()
+        # v0.8.1 — SSL tolerance state (sticky within this client)
+        self.tls_insecure = False   # certificate verification disabled
+        self._http_only = False     # HTTPS proven dead → plain HTTP
+        self.notes = []             # [(kind, human readable), …]
+
+    # ------------------------------------------------------- ssl ladder --
+    def _note(self, kind, text):
+        if (kind, text) not in self.notes:
+            self.notes.append((kind, text))
+
+    def transport_warning(self):
+        """Human-readable warning about downgraded transport (or "")."""
+        return "؛ ".join(t for _, t in self.notes)
+
+    @staticmethod
+    def _send_once(url, data, method, headers, timeout, tls_mode):
+        """One HTTP attempt. Returns (status, raw_bytes, error_or_None).
+        HTTPError counts as "reached the server" (status/body returned)."""
+        try:
+            if tls_mode == "insecure":
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                opener = urllib.request.build_opener(
+                    urllib.request.HTTPSHandler(context=ctx))
+            else:
+                opener = urllib.request.build_opener()
+            req = urllib.request.Request(url, data=data, method=method,
+                                         headers=headers)
+            with opener.open(req, timeout=timeout) as r:
+                return getattr(r, "status", 200), r.read(), None
+        except urllib.error.HTTPError as e:
+            try:
+                body = e.read()
+            except Exception:  # noqa: BLE001
+                body = b""
+            return e.code, body, None
+        except Exception as e:  # noqa: BLE001 — network layer raises many types
+            return 0, b"", e
+
+    def _rungs(self, url):
+        """SSL tolerance ladder, sticky: proven-dead rungs are skipped."""
+        if self._http_only:
+            yield "http", _swap_http(url)
+            return
+        if url.lower().startswith("https://"):
+            if not self.tls_insecure:
+                yield "verify", url
+            yield "insecure", url
+            yield "http", _swap_http(url)
+        else:
+            yield "verify", url
+
+    def _ladder_send(self, url, data, method, headers, timeout):
+        """Walk the ladder until one rung reaches the server.
+        Returns (status, raw, error). Records a warning for every downgrade."""
+        last_err = None
+        for mode, u in self._rungs(url):
+            status, raw, err = self._send_once(
+                u, data, method, headers, timeout,
+                "insecure" if mode == "insecure" else "verify")
+            if err is None:
+                if mode == "insecure" and not self.tls_insecure:
+                    self.tls_insecure = True
+                    self._note("tls_insecure", TLS_INSECURE_NOTE)
+                elif mode == "http" and not self._http_only:
+                    self._http_only = True
+                    self.api_base = _swap_http(self.api_base)
+                    self._note("http_fallback", HTTP_FALLBACK_NOTE)
+                return status, raw, None
+            last_err = err
+        return 0, b"", last_err
+
+    def download(self, url, timeout=30):
+        """Fetch raw bytes from an arbitrary URL on the same host with the
+        same SSL ladder (used for telnet books / misc assets)."""
+        status, raw, err = self._ladder_send(url, None, "GET", {
+            "User-Agent": antibot.BROWSER_UA, "Accept": "*/*",
+        }, timeout)
+        if err is not None or status >= 400:
+            raise ApiError("HTTP {} — {}".format(status, err or "download failed"))
+        return raw
 
     @classmethod
     def from_connection_code(cls, code, timeout=30):
@@ -147,78 +289,62 @@ class ApiClient:
         except ValueError:
             raise self._non_json_error(status, raw)
 
-    def _open(self, req, timeout=None):
-        """Send `req` with challenge-solve + transient-retry. Returns parsed JSON."""
+    def _send(self, method, path, data=None, extra_headers=None, timeout=None):
+        """Send with SSL-ladder + challenge-solve + transient-retry.
+        Returns parsed JSON."""
         tmo = timeout or self.timeout
-        last_net_err = None
+        headers = {
+            "X-Configrator-Key": self.api_key,
+            "Accept": "application/json",
+            "User-Agent": antibot.BROWSER_UA,
+        }
+        if extra_headers:
+            headers.update(extra_headers)
         challenge_msg = (
             "هاست سایت صفحه چالش آنتی‌بات (__test) نشان داد و عبور خودکار از آن "
             "ممکن نشد. سایت را یک‌بار در مرورگر باز کنید و دوباره تلاش کنید."
         )
+        last_net_err = None
         for attempt in range(self.ATTEMPTS):
-            cookie = self.antibot.cookie_for(req.full_url)
+            url = self._url(path)
+            cookie = self.antibot.cookie_for(url)
             if cookie:
-                req.add_header("Cookie", cookie)
-            try:
-                with urllib.request.urlopen(req, timeout=tmo) as r:
-                    raw = r.read().decode("utf-8", "replace")
-                if self.antibot.is_challenge(raw):
-                    value = antibot.solve_challenge(raw)
-                    if value:
-                        self.antibot.remember(req.full_url, value)
-                        if attempt < self.ATTEMPTS - 1:
-                            continue  # challenge page — retry with the fresh cookie
-                    raise ApiError(challenge_msg)
-                return self._parse_json(raw, 200)
-            except urllib.error.HTTPError as e:
-                body = e.read().decode("utf-8", "replace")
-                if self.antibot.is_challenge(body):
-                    value = antibot.solve_challenge(body)
-                    if value:
-                        self.antibot.remember(req.full_url, value)
-                        if attempt < self.ATTEMPTS - 1:
-                            continue
-                    raise ApiError(challenge_msg)
-                try:
-                    payload = json.loads(body)
-                except ValueError:
-                    raise self._non_json_error(e.code, body)
-                if isinstance(payload, dict) and payload.get("message"):
-                    raise ApiError(str(payload["message"]))
-                raise ApiError("HTTP {}".format(e.code))
-            except (urllib.error.URLError, ssl.SSLError, http.client.HTTPException,
-                    ConnectionError, OSError, ValueError) as e:
-                # transient network problem / malformed URL — retry with a small backoff
-                last_net_err = e
+                headers["Cookie"] = cookie
+            status, raw, err = self._ladder_send(
+                url, data, method, dict(headers), tmo)
+            if err is not None:
+                # TLS/SSL ladder exhausted or plain network problem — retry
+                last_net_err = err
                 if attempt < self.ATTEMPTS - 1:
                     time.sleep(0.7 * (attempt + 1))
+                continue
+            text = raw.decode("utf-8", "replace")
+            if self.antibot.is_challenge(text):
+                value = antibot.solve_challenge(text)
+                if value:
+                    self.antibot.remember(url, value)
+                    if attempt < self.ATTEMPTS - 1:
+                        continue  # challenge page — retry with the fresh cookie
+                raise ApiError(challenge_msg)
+            if status >= 400:
+                try:
+                    payload = json.loads(text)
+                except ValueError:
+                    raise self._non_json_error(status, text)
+                if isinstance(payload, dict) and payload.get("message"):
+                    raise ApiError(str(payload["message"]))
+                raise ApiError("HTTP {}".format(status))
+            return self._parse_json(text, status)
         raise ApiError("اتصال به سایت برقرار نشد: {}".format(last_net_err))
 
     def _get(self, path):
-        req = urllib.request.Request(
-            self._url(path),
-            headers={
-                "X-Configrator-Key": self.api_key,
-                "Accept": "application/json",
-                "User-Agent": antibot.BROWSER_UA,
-            },
-        )
-        return self._open(req)
+        return self._send("GET", path)
 
     def _post(self, path, payload, timeout=None):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
-            self._url(path),
-            data=data,
-            method="POST",
-            headers={
-                "X-Configrator-Key": self.api_key,
-                "Accept": "application/json",
-                "Content-Type": "application/json; charset=utf-8",
-                "User-Agent": antibot.BROWSER_UA,
-            },
-        )
-        return self._open(req, timeout=timeout)
+        return self._send("POST", path, data=data,
+                          extra_headers={"Content-Type": "application/json; charset=utf-8"},
+                          timeout=timeout)
 
     def handshake(self):
         """Validate the key/site. Returns dict {user, site, plugin_version, protocol, license}.
@@ -273,6 +399,7 @@ class ApiClient:
             return
 
         if use_tls:
+            tls_ok = False
             try:
                 ctx = ssl.create_default_context()
                 tls = ctx.wrap_socket(sock, server_hostname=host)
@@ -283,38 +410,62 @@ class ApiClient:
                     pass
                 tls.close()
                 yield {"step": "tls", "ok": True, "detail": "{} ({})".format(version, cn or host)}
+                tls_ok = True
             except (ssl.SSLError, OSError) as e:
                 try:
                     sock.close()
                 except OSError:
                     pass
-                yield {"step": "tls", "ok": False, "detail": str(e)}
+                reason = _oneline(str(getattr(e, "reason", e)), 70)
+                # v0.8.1 — unverified-TLS retry before giving up
+                try:
+                    raw_sock = socket.create_connection((host, port), timeout=8)
+                    ctx2 = ssl.create_default_context()
+                    ctx2.check_hostname = False
+                    ctx2.verify_mode = ssl.CERT_NONE
+                    tls2 = ctx2.wrap_socket(raw_sock, server_hostname=host)
+                    version2 = tls2.version() or "?"
+                    tls2.close()
+                    yield {"step": "tls", "ok": True, "warn": True, "kind": "tls_insecure",
+                           "detail": "{} — {} ({})".format(version2, reason, host)}
+                    tls_ok = True
+                except (ssl.SSLError, OSError) as e2:
+                    try:
+                        raw_sock.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    # HTTPS dead — can we still fall back to plain HTTP?
+                    try:
+                        hs = socket.create_connection((host, 80), timeout=6)
+                        hs.close()
+                        self._http_only = True
+                        self.api_base = _swap_http(base)
+                        yield {"step": "tls", "ok": True, "warn": True, "kind": "http_fallback",
+                               "detail": "HTTPS: {} — پورت ۸۰ باز است، ارتباط روی HTTP ادامه می‌یابد".format(reason)}
+                        tls_ok = True
+                    except OSError:
+                        yield {"step": "tls", "ok": False, "detail": str(e2)}
+                        return
+            if not tls_ok:
                 return
         else:
             sock.close()
 
         # raw GET on the API base WITHOUT the key — reveals the host edge
-        try:
-            req = urllib.request.Request(base, headers={"User-Agent": antibot.BROWSER_UA,
-                                                        "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=15) as r:
-                status = getattr(r, "status", 200)
-                raw = r.read().decode("utf-8", "replace")
-        except urllib.error.HTTPError as e:
-            status, raw = e.code, ""
-            try:
-                raw = e.read().decode("utf-8", "replace")
-            except Exception:  # noqa: BLE001
-                pass
-        except (urllib.error.URLError, ssl.SSLError, http.client.HTTPException,
-                ConnectionError, OSError, ValueError) as e:
-            yield {"step": "http", "ok": False, "detail": str(e)}
+        # (v0.8.1: uses the same SSL ladder as the real client)
+        probe_base = self.api_base  # may have been downgraded to http above
+        status, raw_bytes, probe_err = self._ladder_send(
+            probe_base, None, "GET",
+            {"User-Agent": antibot.BROWSER_UA, "Accept": "application/json"}, 15)
+        if probe_err is not None:
+            yield {"step": "http", "ok": False, "detail": str(probe_err)}
             return
+        raw = raw_bytes.decode("utf-8", "replace")
 
         if antibot.is_challenge(raw):
             value = antibot.solve_challenge(raw)
             if value:
-                self.antibot.remember(base, value)
+                self.antibot.remember(probe_base, value)
                 yield {"step": "http", "ok": True, "warn": True, "kind": "challenge_solved",
                        "detail": "HTTP {}".format(status)}
             else:

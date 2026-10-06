@@ -217,3 +217,20 @@
 - **e2e سایت واقعی کاربر — تعلیق هاست کشف شد:** چالش __test حل می‌شود ولی بک‌اند 403 Imunify360 («IPs used for automation should be whitelisted»)؛ POST بدون کوکی → 302 suspended-domain.net؛ **مرورگر واقعی Chromium هم به suspended-domain.net ریدایرکت شد** (قطعی). یعنی حساب هاستینگ رایگان معلق است — مستقل از کد؛ تا رفع تعلیق/میزبانی جدید اپ/ایجنت وصل نمی‌شوند. IP خروجی سندباکس این جلسه: 8.212.10.159 (برای Imunify360 whitelist).
 - **مستندات:** RELEASE-NOTES-0.8.0.md، README (بلاک 0.8.0 + هشدار تعلیق + bump نسخه بوت‌استرپ)، project.md §۳ (وضعیت 0.8.0 + تعلیق)، AGENT-PLAYBOOK §۳ (REST اصلی/gh legacy + e2e مرجع)، راهنمای جامع §۵.۱ (کلید از پنل + ۴ گام) + ۲ ردیف عیب‌یابی (تعلیق هاست، Imunify360)، README ایجنت (http اصلی + بخش «گرفتن کلید پل»)، projecthistory فصل ۱۳.
 - **باز:** رفع تعلیق هاست توسط کاربر → نصب پلاگین 0.8.0 روی سایت → کلید پل → وصل شدن ایجنت؛ اعمال یارا همچنان معلق (سریع‌ترین مسیر: دکمهٔ GUI اپ 0.7.5).
+
+---
+## 2026-10-07 — v0.8.1: اتصال بدون نیاز به SSL (مهاجرت به هاست جدید tpptc.ir)
+
+- **درخواست کاربر:** «هاست من تعلیق شده، این کلید api برای هاست جدید من هست (tpptc.ir …#cfgk_de84…)؛ سایت من مشکل ssl دارد، باید کاری کنی که ارتباط api بدون نیاز به ssl و در شرایطی که ssl برقرار نیست هم کار کند (هم برای برنامه configrator و هم برنامه ایجنت).»
+- **بررسی زندهٔ هاست جدید:** گواهی **سلف‌ساین** (issuer=CN=tpptc.ir، verify error 18) — strict-TLS شکست می‌خورد ولی HTTPS(-k) و HTTP هر دو ۲۰۰؛ handshake با کلید جدید سبز (plugin_version روی هاست = **0.7.5** — مسیر پل ندارد؛ باید 0.8.1 نصب شود)؛ sync کاربر: ۱ مدل (HG8120C) + ۱ پروفایل.
+- **نردبان تحمل SSL (سه کلاینت):** `verify → insecure → http`؛ پلهٔ برنده چسبنده (`tls_insecure`/`_http_only`)؛ بازنویسی api_base با حذف :443؛ طبقه‌بندی خطا `_is_tls_error`/`_is_cert_error` — خطای غیر-TLS ارتقا نمی‌دهد.
+  - اپ `cfglib/api.py`: رِفکتور `_open` → `_send`/`_ladder_send`/`_send_once`؛ HTTPError «رسیدن به سرور»؛ `download()` عمومی؛ `save_book` از نردبان می‌گذرد؛ `diagnose_iter`: tls نامعتبر → kind=tls_insecure (⚠) و HTTPS مرده → kind=http_fallback (⚠) + ادامهٔ زنجیره؛ `transport_warning()`.
+  - ایجنت `agentlib/httpqueue.py`: نردبان داخل `_request` (حلقهٔ داخلی بدون مصرف attempt بیرونی)؛ `insecure` کانفیگ = شروع از پلهٔ ۲؛ لاگ ⚠ هر ارتقا.
+  - cfgctl `BridgeClient`: همان نردبان + یادداشت stderr؛ **fix باگ حلقهٔ نامتناهی** (گرفتن `Exception` خام که `BridgeError` خودی را می‌گرفت)؛ `import re` اضافه شد.
+  - GUI: باکس «هشدار امنیت اتصال — SSL» بعد از اتصال و سینک؛ i18n fa/en: diag_tls_insecure/diag_http_fallback/conn_warn_title؛ پنل پل: bridge_ssl_note.
+- **نسخه‌ها:** پلاگین/اپ/ایجنت همه → **0.8.1** (اصلاح جانبی: zip اپ v0.8.0 هنوز 0.7.5 داشت — حالا هم‌تراز شد).
+- **تست‌ها:** test_core **154/154** (بخش ۱۴ — ۲۱ چک جدید)؛ test_agent **73/73** (بخش ۱۱ — ۱۶ چک + loopback)؛ php -l سبز؛ GUI smoke زیر Xvfb سبز.
+- **e2e سندباکس ALL GREEN** (scripts/e2e_sandbox_081.py): کلید پل → /agent/bridge → enqueue → ایجنت واقعی → نتیجه done از پل.
+- **e2e زندهٔ tpptc.ir ALL GREEN** (scripts/e2e_tpptc_081.py): handshake/sync/diagnose روی گواهی سلف‌ساین واقعی + heartbeat/poll ایجنت + پارس پیست کثیف.
+- **مستندات:** RELEASE-NOTES-0.8.1.md، README (بلاک 0.8.1 + وضعیت مهاجرت)، project.md §۳، راهنمای جامع (نکتهٔ SSL پل + ۲ ردیف عیب‌یابی)، README اپ/ایجنت، projecthistory فصل ۱۴.
+- **باز برای کاربر:** (۱) نصب configrator-v0.8.1.zip روی tpptc.ir (فعلاً 0.7.5 — پل فعال نمی‌شود تا این کار)؛ (۲) اپ/ایجنت 0.8.1 را از Releases بگیرد و کد اتصال جدید را وارد کند؛ (۳) توصیه: گواهی معتبر (Let's Encrypt) — نردبان بعدش خودش به پلهٔ امن برمی‌گردد.
