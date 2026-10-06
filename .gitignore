@@ -34,3 +34,7 @@ configurator-agent/agent_state.json
 configurator-agent/agent.log
 configurator-agent/work/
 configurator-agent-v*.zip
+
+# runtime state (never commit)
+configurator-agent/agent_runtime.json
+_tmp_*.zip
