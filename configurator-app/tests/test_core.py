@@ -478,8 +478,8 @@ try:
     bad_html._post("backup", {"x": 1})
     check(False, "پاسخ HTML غیرچالش باید ApiError بدهد")
 except ApiError as e:
-    check("JSON نبود" in str(e) and "HTTP 502" in str(e),
-          "پاسخ غیر JSON → پیام فارسی قابل‌فهم (نه Expecting value)")
+    check("not JSON" in str(e) and "HTTP 502" in str(e),
+          "Non-JSON response → readable English message (not 'Expecting value')")
 srv3.shutdown()
 
 print("=== 11) v0.7.2 — tolerant connection-code parsing + connection diagnostics ===")
@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.8.2", "نسخهٔ برنامه 0.8.2 است (در عنوان پنجره نمایش داده می‌شود)")
+check(APP_VERSION == "0.8.3", "app version is 0.8.3 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -639,8 +639,8 @@ check(res_s is not None and res_s < 10, "wait_for_reboot: مودم که برگر
 
 # 12-d: friendly_tftp_error carries the Windows firewall hint
 msg = friendly_tftp_error("TFTP pull failed: no request from modem (timeout)", 1069)
-check("netsh" in msg and "1069" in msg and "فایروال" in msg,
-      "خطای TFTP «no request» → پیام راهنمای فایروال ویندوز با شمارهٔ پورت")
+check("netsh" in msg and "1069" in msg and "firewall" in msg,
+      "TFTP 'no request' error → Windows firewall hint message with the port number")
 check(friendly_tftp_error("some other error", 1069) == "some other error",
       "خطای نامرتبط TFTP دست‌نخورده می‌ماند")
 
@@ -670,13 +670,16 @@ except EngineError as e:
 check(eng_r.ensure_firewall_rule() in ("skip", "ok", "denied"),
       "ensure_firewall_rule: خروجی کنترل‌شده و هرگز exception نمی‌دهد")
 
-# 12-g: i18n keys used by the new apply flow exist in BOTH languages
-for lang in ("fa", "en"):
-    from cfglib.i18n import _STRINGS
-    for key in ("preparing", "flashing", "waiting", "verifying", "done", "failed",
-                "waiting_reboot_fmt", "modem_back_fmt", "no_reboot_back",
-                "firewall_ok", "firewall_denied"):
-        check(key in _STRINGS[lang], "i18n[{lang}]: کلید {key} تعریف شده".format(lang=lang, key=key))
+# 12-g: i18n keys used by the new apply flow exist (English-only since v0.8.3)
+from cfglib.i18n import _STRINGS
+for key in ("preparing", "flashing", "waiting", "verifying", "done", "failed",
+            "waiting_reboot_fmt", "modem_back_fmt", "no_reboot_back",
+            "firewall_ok", "firewall_denied"):
+    check(key in _STRINGS, "i18n[en]: key '{}' defined".format(key))
+_fa_chars = [c for c in "".join(_STRINGS.values())
+             if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
+check(not _fa_chars,
+      "i18n: no Persian/Arabic characters in UI strings (English-only v0.8.3)")
 
 # === 13) v0.7.5 — native encrypted config format + bundled-baseline fallback ==
 print("=== 13) v0.7.5 — native config format, raw backups, baseline fallback ===")
@@ -886,17 +889,17 @@ check(w.api_base.startswith("http://notls.local/wp-json"), "نردبان: api_ba
 check(HTTP_FALLBACK_NOTE in w.transport_warning(), "نردبان: یادداشت http_fallback ثبت شد")
 check(wcalls[-1][0].startswith("http://notls.local/wp-json"), "نردبان: تلاش آخر روی http://")
 
-# 14-e: 401 keeps the server's Persian message (regression)
+# 14-e: 401 — the server's Persian phrase is translated to English (v0.8.3)
 u = ApiClient("https://ssl.local/wp-json/configrator-api/v1", "cfgk_bad")
 u._send_once = lambda url, data, method, headers, timeout, tls_mode: (
     401, json.dumps({"code": "configrator_api_auth", "message": "کلید API نامعتبر یا غیرفعال است"}).encode(), None)
 try:
     u.handshake()
-    check(False, "401 باید ApiError بدهد")
+    check(False, "401 must raise ApiError")
 except ApiError as e:
-    check("نامعتبر" in str(e), "401: پیام فارسی سرور حفظ شد (رگرسیون)")
+    check("Invalid or inactive API key" in str(e), "401: the server's Persian phrase is translated to English (v0.8.3)")
 except Exception as e:  # noqa: BLE001
-    check(False, "401: نوع خطای غلط → {}".format(e))
+    check(False, "401: wrong error type → {}".format(e))
 
 # 14-f: ladder rung order + stickiness
 r = ApiClient("https://x.local/wp-json/configrator-api/v1", "k")

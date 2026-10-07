@@ -58,9 +58,9 @@ class GitHubQueue(object):
     def api(self, method, path, body=None, raw_body=None, extra_headers=None, accept_404=False, conditional=False):
         """GitHub REST call.
 
-        conditional=True فقط برای polling سبک کامنت‌ها (304 یعنی بدون تغییر).
-        بقیه GETها همیشه بدون If-None-Match — چون 304 در منطق «وجود/نبود»
-        نباید به‌جای 404 تفسیر شود.
+        conditional=True is only for lightweight comment polling (304 means no change).
+        All other GETs always omit If-None-Match — a 304 must not be interpreted
+        as 404 in the presence/absence logic.
         """
         url = "https://api.github.com{}".format(path)
         headers = {
@@ -123,8 +123,8 @@ class GitHubQueue(object):
                     self._save_state()
                     return it["number"]
         code, data = self.api("POST", "/repos/{}/issues".format(self.repo), body={
-            "title": "[cfg-agent] queue — dev bridge (لطفاً حذف نکنید)",
-            "body": "صف فرمان پل توسعه. فرمان‌ها با `!job {json}` و نتایج با `!result {json}`.\nایجنت فقط کامنت‌های `!job` را اجرا می‌کند؛ این issue باز بماند.",
+            "title": "[cfg-agent] queue — dev bridge (do not delete)",
+            "body": "Development-bridge command queue. Commands are posted as `!job {json}` and results as `!result {json}`.\nThe agent only executes `!job` comments; keep this issue open.",
         })
         if code != 201:
             raise GitHubError("cannot create queue issue (HTTP {})".format(code))
@@ -165,9 +165,9 @@ class GitHubQueue(object):
                 login = (c.get("user") or {}).get("login", "")
                 if body.startswith((RESULT_PREFIX, STATUS_PREFIX, ACK_PREFIX)):
                     continue
-                # توجه: چک login حذف شد — وقتی اپراتور و ایجنت از یک توکن استفاده
-                # می‌کنند یک login هستند؛ تفکیک فقط با پیشوند بدنه انجام می‌شود
-                # (کامنت‌های خود ایجنت همیشه !result/!ack/!status هستند).
+                # NOTE: the login check was removed — when the operator and the agent
+                # share one token they are the same login; separation relies on the
+                # body prefix only (the agent's own comments are always !result/!ack/!status).
                 if body.startswith("!job"):
                     payload = body[4:].strip()
                     if payload.startswith("```"):
@@ -181,7 +181,7 @@ class GitHubQueue(object):
             if reached_seen:
                 break  # descending: everything older is already seen
         if fresh and self.skip_history and self.state.get("last_comment_id", 0) == 0:
-            # اولین poll بعد از نصب تازه: کامنت‌های تاریخی صف را اجرا نکن
+            # first poll after a fresh install: do not replay the queue's historical comments
             self.log.info("first poll: skipping history up to comment %s (fresh install)", max_id)
             self.state["last_comment_id"] = max_id
             self._save_state()
@@ -251,7 +251,7 @@ class GitHubQueue(object):
         if code == 404:
             code, rel = self.api("POST", "/repos/{}/releases".format(self.repo), body={
                 "tag_name": self.ARTIFACT_TAG, "target_commitish": "main",
-                "name": "cfg-agent artifacts", "body": "خروجی‌های حجیم ایجنت (فایل‌های بزرگ‌تر از حد کامنت).",
+                "name": "cfg-agent artifacts", "body": "Large agent outputs (files too big for a comment).",
                 "draft": False, "prerelease": True,
             })
             if code != 201:

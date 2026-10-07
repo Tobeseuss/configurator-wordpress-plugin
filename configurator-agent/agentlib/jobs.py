@@ -568,13 +568,13 @@ def _tftp(params, ctx, mode):
 
 @job("tftp.recv")
 def tftp_recv(params, ctx):
-    """مودم فایل را به ایجنت push می‌کند (backup از مودم)."""
+    """The modem pushes a file to the agent (backup from the modem)."""
     return _tftp(params, ctx, "recv")
 
 
 @job("tftp.send")
 def tftp_send(params, ctx):
-    """مودم فایل را از ایجنت pull می‌کند (restore روی مودم)."""
+    """The modem pulls a file from the agent (restore onto the modem)."""
     return _tftp(params, ctx, "send")
 
 

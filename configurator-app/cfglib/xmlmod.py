@@ -73,7 +73,7 @@ class XmlMod:
                         "pri": inst.get("X_HW_PRI", ""),
                         "enable": inst.get("Enable", ""),
                         "user": inst.get("Username", ""),
-                        # فیلدهای توسعه‌یافته یارا
+                        # Yara extended fields
                         "ex_service": inst.get("X_HW_ExServiceList", ""),
                         "mru": inst.get("MaxMRUSize", ""),
                         "mtu": inst.get("MaxMTUSize", ""),
@@ -119,7 +119,7 @@ class XmlMod:
             "X_HW_PRI": wan.get("pri"),
             "X_HW_BindPhyPortInfo": wan.get("bind"),
             "X_HW_TR069FLAG": "1" if wan["service"].upper() == "TR069" else None,
-            # --- فیلدهای توسعه‌یافته یارا ---
+            # --- Yara extended fields ---
             "X_HW_ExServiceList": str(wan["ex_service"]).upper() if wan.get("ex_service") is not None else None,
             "X_HW_VLANMode": "2" if wan.get("vlan_enable") else ("0" if "vlan_enable" in wan else None),
             "X_HW_PriPolicy": str(wan["dot1p_policy"]) if wan.get("dot1p_policy") else None,
@@ -225,7 +225,7 @@ class XmlMod:
                 "X_HW_ClientID": "", "X_HW_IPoEName": "", "X_HW_IPoEPassword": "",
             })
 
-        # اعمال مقادیر رِسیپی روی فیلدهای توسعه‌یافته یارا (روی قالب پیش‌فرض).
+        # Apply the recipe values on the Yara extended fields (on top of the default template).
         if "ex_service" in wan:
             common["X_HW_ExServiceList"] = str(wan["ex_service"]).upper()
         if "vlan_enable" in wan:
@@ -275,10 +275,10 @@ class XmlMod:
             existing = self._find_wan_by_service(wan["service"])
             if existing is not None:
                 self._update_wan(existing, wan)
-                changes.append("WAN {}: به‌روزرسانی شد (instance موجود)".format(wan["service"]))
+                changes.append("WAN {}: updated (existing instance)".format(wan["service"]))
             else:
                 new_id = self._create_wan(wan)
-                changes.append("WAN {}: ساخته شد (instance {})".format(wan["service"], new_id))
+                changes.append("WAN {}: created (instance {})".format(wan["service"], new_id))
         return changes
 
     # ---------- WiFi ----------

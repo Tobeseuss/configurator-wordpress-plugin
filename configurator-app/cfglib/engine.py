@@ -60,12 +60,13 @@ def friendly_tftp_error(err_text, port):
     """Turn a raw TFTP failure into an actionable message (v0.7.4)."""
     txt = str(err_text or "")
     if "no request from modem" in txt or not txt:
-        return ("TFTP: مودم هیچ درخواستی به PC نفرستاد (UDP پورت {p}) — معمولاً فایروال ویندوز بسته است؛ "
-                "برنامه را یک‌بار Run as administrator اجرا کنید یا این قاعده را دستی اضافه کنید: "
+        return ("TFTP: the modem sent no request to the PC (UDP port {p}) — usually the "
+                "Windows firewall is blocking it; run the app once as administrator or add "
+                "this rule manually: "
                 "netsh advfirewall firewall add rule name=\"Configurator TFTP\" dir=in action=allow "
                 "protocol=UDP localport={p}").format(p=port)
     if "stalled" in txt:
-        return txt + " — انتقال UDP ناپایدار بوده؛ دوباره تلاش کنید"
+        return txt + " — the UDP transfer was unstable; try again"
     return txt
 
 
@@ -92,11 +93,11 @@ class Engine:
         route (which is the WiFi adapter on dual-NIC machines)."""
         if wp_ip and is_ipv4(wp_ip):
             if announce:
-                self.log("⚠ IP دستی برای TFTP: {}".format(wp_ip))
+                self.log("⚠ manual IP for TFTP: {}".format(wp_ip))
             return wp_ip
         ip = resolve_lan_ip(self.host)
         if announce:
-            self.log("IP شبکهٔ PC برای TFTP: {} (بر اساس مسیر رسیدن به مودم {})".format(ip, self.host))
+            self.log("PC IP used for TFTP: {} (resolved via the route to the modem {})".format(ip, self.host))
         return ip
 
     # ---------- sessions ----------
@@ -186,20 +187,20 @@ class Engine:
                 xml = gzip.decompress(raw).decode("utf-8", "replace")
                 if "<InternetGatewayDevice" in xml:
                     return xml
-                raise EngineError("{}: gzip خوانده شد ولی درخت TR-069 نبود".format(what))
+                raise EngineError("{}: gzip was read but it did not contain a TR-069 tree".format(what))
             if raw[:4] == NATIVE_MAGIC:
                 raise NativeConfigError(
-                    "{}: کانفیگ در فرمت native رمزشدهٔ دستگاه است ({} بایت، هدر 01 00 00 00 + AES)".format(what, len(raw)))
+                    "{}: the config is in the device's native encrypted format ({} bytes, header 01 00 00 00 + AES)".format(what, len(raw)))
             head = raw[:4000]
             if raw.lstrip()[:5] == b"<?xml" or b"<InternetGatewayDevice" in head:
                 return raw.decode("utf-8", "replace")
-            raise EngineError("{}: فرمت ناشناخته ({} بایت، head={})".format(what, len(raw), raw[:8].hex()))
+            raise EngineError("{}: unknown format ({} bytes, head={})".format(what, len(raw), raw[:8].hex()))
         except NativeConfigError:
             raise
         except EngineError:
             raise
         except Exception as e:  # gzip CRC errors, decode explosions, …
-            raise EngineError("{}: خواندن کانفیگ ناموفق ({})".format(what, e))
+            raise EngineError("{}: failed to read the config ({})".format(what, e))
 
     def _baseline_dir(self):
         return os.path.join(os.path.dirname(os.path.abspath(__file__)), "baselines")
@@ -282,7 +283,7 @@ class Engine:
         wp_ip = self.resolve_wp_ip(wp_ip)
         steps = []
         info = self.detect()
-        steps.append("مدل شناسایی شد: {} / {}".format(info["model"], info["sw"]))
+        steps.append("Model detected: {} / {}".format(info["model"], info["sw"]))
 
         t = self._open(shell=True)
         # v0.7.5 — RAW backup of both config files FIRST (format-agnostic;
@@ -309,27 +310,27 @@ class Engine:
             bl = self._load_baseline((self.model or {}).get("base_model", "") or info.get("model", ""))
             if not bl:
                 raise EngineError(
-                    "هر دو فایل کانفیگ در فرمت native رمزشده‌اند و baseline باندل‌شده هم یافت نشد — "
-                    "بکاپ‌های خام ذخیره شده‌اند؛ برای رفع، نسخهٔ جدید برنامه را از Releases بردارید")
+                    "Both config files are in the device's native encrypted format and no bundled "
+                    "baseline was found — raw backups are saved; get the latest app from Releases to fix this")
             xml = bl
             base_source = "bundled-baseline"
             steps.append(
-                "ℹ هر دو فایل کانفیگ در فرمت native رمزشدهٔ خود دستگاه‌اند (بازنویسی خودکار پس از بوت) — "
-                "ادامه با درخت پایهٔ باندل‌شدهٔ همین دستگاه؛ بکاپ‌های خام ذخیره شد و پس از این اعمال، "
-                "مسیر خواندن کانفیگ خودش ترمیم می‌شود (bak دوباره gzip خواهد شد)")
+                "ℹ Both config files are in the device's own native encrypted format (auto-rewritten "
+                "after boot) — continuing with the bundled baseline tree of this exact device; raw backups "
+                "were saved and after this apply the config-read path self-heals (the bak file becomes gzip again)")
         else:
-            steps.append("درخت کانفیگ از {} دریافت شد ({} بایت)".format(base_source, len(xml)))
-        steps.append("بکاپ خام فایل‌های کانفیگ ذخیره شد ({})".format(
+            steps.append("Config tree loaded from {} ({} bytes)".format(base_source, len(xml)))
+        steps.append("Raw backup of the config files saved ({})".format(
             ", ".join(os.path.basename(p) for _, p, _ in pulls) or "—"))
 
         # boardinfo backup
         board_path = "{}/boardinfo-{}.bin".format(work_dir, int(time.time()))
         try:
             self._pull_via(t, "/mnt/jffs2/hw_boardinfo", board_path, wp_ip)
-            steps.append("بکاپ hw_boardinfo دریافت شد")
+            steps.append("hw_boardinfo backup pulled")
         except EngineError as e:
             board_path = ""
-            steps.append("boardinfo ناموفق (غیربحرانی): {}".format(e))
+            steps.append("boardinfo failed (non-critical): {}".format(e))
 
         mod = XmlMod().load(xml)
         changes = mod.set_management_server(recipe)
@@ -354,15 +355,15 @@ class Engine:
                 n, applied = mod.apply_wifi(bands)
                 if n:
                     wifi_info = applied
-                    steps.append("وایفای {} باند پیکربندی شد".format(n))
+                    steps.append("WiFi: {} bands configured".format(n))
             else:
-                steps.append("این مودم وایفای ندارد — مرحله وایفای رد شد")
+                steps.append("This modem has no WiFi — WiFi step skipped")
 
         new_xml = mod.save()
         new_gz = "{}/new-{}.xml.gz".format(work_dir, int(time.time()))
         with open(new_gz, "wb") as f:
             f.write(gzip.compress(new_xml.encode("utf-8")))
-        steps.extend(["بکاپ داخلی مودم: hw_ctree.xml → hw_ctree_cfg_bak.gz"])
+        steps.extend(["Modem-internal backup: hw_ctree.xml → hw_ctree_cfg_bak.gz"])
 
         # stage: push new config to modem + replace + sync + validate
         self._tftp_round(t, "send", new_gz, wp_ip, "push",
@@ -371,7 +372,7 @@ class Engine:
         t.run("cp /var/cfg_new.xml.gz /mnt/jffs2/hw_ctree.xml")
         t.run("sync")
         validate = t.run("zcat /mnt/jffs2/hw_ctree.xml > /var/vchk.xml && wc -c /var/vchk.xml")
-        steps.append("اعتبارسنجی روی فلش: OK" if re.search(r"\d{5,7}\s+/var", validate) else "اعتبارسنجی مبهم: " + validate)
+        steps.append("On-flash validation: OK" if re.search(r"\d{5,7}\s+/var", validate) else "Validation unclear: " + validate)
         t.close()
 
         return {
@@ -454,12 +455,12 @@ class Engine:
 
     # ---------- restore ----------
     def restore(self, gz_path, wp_ip=None, work_dir=None):
-        steps = ["بکاپ وضعیت فعلی قبل از بازگردانی..."]
+        steps = ["Backing up the current state before restore..."]
         self.prepare({
             "acs_enable": False, "wan_internet_enable": False, "wan_voip_enable": False,
             "wan_tr069_enable": False, "wifi_apply": False,
         }, wp_ip, work_dir)
-        steps.append("بارگذاری کانفیگ باندل و ریبوت...")
+        steps.append("Loading the bundle config and rebooting...")
         self.restore_only(gz_path, wp_ip)
         self.flash()
         return steps

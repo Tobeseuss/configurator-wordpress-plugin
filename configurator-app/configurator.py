@@ -201,7 +201,7 @@ class App:
         if not self.creds:
             self.show_connect_dialog()
         if self.creds and self.license.is_blocked():
-            # اصل ۸ — بازه تمدید گذشته؛ فقط پنجره تمدید باز می‌شود (اینترنت یک‌بار لازم است)
+            # Principle 8 — renewal interval passed; only the renewal window opens (internet needed once)
             self.show_license_window()
             return
         self.build_ui()
@@ -243,7 +243,7 @@ class App:
         attach_context_menu(code, cfg_i18n.I18n.t)
 
         def run_diag():
-            """Step-by-step connection diagnosis — v0.7.2 (پاسخ به باگ‌ریپورت اتصال)."""
+            """Step-by-step connection diagnosis — v0.7.2 (added after the connection bug report)."""
             if diag_busy["on"]:
                 return
             raw = code.get().strip()
@@ -316,7 +316,7 @@ class App:
                 return
             self.storage.save_creds(base, key)
             self.creds = self.storage.load_creds()
-            self.license.apply_policy(hs.get("license"))  # اصل ۸ — اتصال موفق = تمدید
+            self.license.apply_policy(hs.get("license"))  # Principle 8 — successful connect = renewal
             warn = client.transport_warning()  # v0.8.1 — SSL-tolerant
             if warn:
                 messagebox.showwarning(cfg_i18n.I18n.t("conn_warn_title"), warn)
@@ -345,7 +345,6 @@ class App:
         menubar = tk.Menu(self.root)
         m = tk.Menu(menubar, tearoff=0)
         m.add_command(label=cfg_i18n.I18n.t("reset_creds"), command=self.reset_creds)
-        m.add_command(label=cfg_i18n.I18n.t("lang_menu"), command=self.toggle_lang)
         m.add_separator()
         m.add_command(label=cfg_i18n.I18n.t("exit"), command=self.root.destroy)
         menubar.add_cascade(label="⚙", menu=m)
@@ -591,7 +590,7 @@ class App:
             self.log("⟳ " + cfg_i18n.I18n.t("refresh_db"))
             sync = client.sync()
             self.storage.save_db(sync)
-            self.license.apply_policy(sync.get("license"))  # اصل ۸ — سینک موفق = تمدید
+            self.license.apply_policy(sync.get("license"))  # Principle 8 — successful sync = renewal
             for m in sync.get("models", []):
                 if m.get("book_url"):
                     slug = m.get("slug") or m.get("base_model", "model").lower()
@@ -610,11 +609,6 @@ class App:
         self.storage.clear_creds()
         messagebox.showinfo("", cfg_i18n.I18n.t("reset_creds"))
         self.root.destroy()
-
-    def toggle_lang(self):
-        cfg_i18n.I18n.lang = "en" if cfg_i18n.I18n.lang == "fa" else "fa"
-        self.root.destroy()
-        App()
 
     def conn_test(self):
         host = self.host_entry.get().strip()
@@ -701,7 +695,7 @@ class App:
             self.log("✓ WANs: {}".format(len(ver.get("wans", []))))
             self.set_progress(100)
             self.log("✔ " + cfg_i18n.I18n.t("done"))
-            # اصل ۸ — بکاپ محلی همیشه (آفلاین کامل) + آپلود اختیاری روی سایت اگر آنلاین باشد
+            # Principle 8 — local backup always (fully offline) + optional online upload when online
             bundle = self._save_local_backup(model, result)
             self._upload_backup_online(bundle, host, model.get("base_model", ""))
         except Exception as e:
@@ -745,7 +739,7 @@ class App:
             res = client.upload_backup(
                 str(bundle_path), host=host, model=model_name,
                 created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-            self.license.record_check()  # هر تماس معتبر سمت سرور شمرده می‌شود
+            self.license.record_check()  # every valid server-side call counts as a check-in
             self.log("☁ " + cfg_i18n.I18n.t("backup_online_fmt").format(res.get("file", "?")))
         except Exception:
             self.log("ℹ " + cfg_i18n.I18n.t("backup_online_skip"))

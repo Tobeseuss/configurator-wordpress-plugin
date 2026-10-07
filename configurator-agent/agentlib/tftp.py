@@ -31,8 +31,8 @@ class TftpServer:
     def transfer(self, seconds, mode, local_path, remote_name=""):
         """mode: 'recv' (modem pushes to us) or 'send' (modem pulls from us).
 
-        RFC1350: بسته‌ها UDP بی‌اطمینان‌اند — آخرین بسته روی timeout دوباره
-        فرستاده می‌شود (retransmit) وگرنه یک بسته گمشده کل انتقال را می‌کُشد.
+        RFC1350: UDP is unreliable — the last packet is re-sent on timeout
+        (retransmit), otherwise a single lost packet kills the whole transfer.
         """
         if not self.sock:
             raise TftpError("tftp: not bound")
@@ -41,7 +41,7 @@ class TftpServer:
         block = 0
         error = ""
         data_out = b""
-        last_packet = b""      # آخرین بسته ارسالی (برای retransmit)
+        last_packet = b""      # last packet sent (for retransmit)
         last_time = 0.0
         retries = 0
         if mode == "recv":
@@ -84,7 +84,7 @@ class TftpServer:
                         break
                     _send(struct.pack("!HH", ACK, 0))
                 elif op == RRQ:
-                    # مودم فایل را از ما می‌خواهد (restore) — بلاک اول (یا تکرار RRQ → همان بلاک فعلی دوباره).
+                    # the modem wants the file from us (restore) — first block (or a repeated RRQ → re-send the current block).
                     if mode != "send":
                         error = "unexpected RRQ"
                         break
@@ -112,7 +112,7 @@ class TftpServer:
                         chunk = data_out[(block - 1) * BLOCK: block * BLOCK]
                         _send(struct.pack("!HH", DATA, block) + chunk)
                     elif last_packet and num < block:
-                        # ACK تکراری — آخرین بسته را دوباره بفرست.
+                        # duplicate ACK — re-send the last packet.
                         self.sock.sendto(last_packet, peer)
                         last_time = time.time()
                 elif op == ERR:

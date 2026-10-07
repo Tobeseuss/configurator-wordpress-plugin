@@ -38,11 +38,12 @@ API_SUFFIX = "/wp-json/configrator-api/v1"
 # every downgrade is recorded as a warning the GUI can surface.
 
 TLS_INSECURE_NOTE = (
-    "گواهی SSL هاست معتبر نیست — ارتباط بدون اعتبارسنجی گواهی ادامه می‌یابد "
-    "(برای امنیت کامل گواهی معتبر مثل Let's Encrypt نصب کنید)"
+    "The host's SSL certificate is invalid — the connection continues WITHOUT "
+    "certificate verification (install a valid certificate like Let's Encrypt "
+    "for full security)"
 )
 HTTP_FALLBACK_NOTE = (
-    "HTTPS سرور کار نمی‌کند — ارتباط رمزنگاری‌نشده روی HTTP برقرار شد"
+    "The server's HTTPS is not working — the connection was established over plain HTTP"
 )
 
 # zero-width / bidi control chars that sneak in when copying from RTL pages
@@ -61,6 +62,26 @@ class ApiError(Exception):
 
 def _oneline(text, limit=90):
     return re.sub(r"\s+", " ", (text or "").strip())[:limit]
+
+
+# The WordPress plugin answers some REST errors with fixed Persian phrases.
+# Translate the known ones so the English-only UI stays readable (v0.8.3);
+# unknown text passes through untouched.
+_SERVER_MSG_MAP = {
+    "کلید API نامعتبر یا غیرفعال است": "Invalid or inactive API key",
+    "بدنه درخواست نامعتبر است (bundle_b64 خالی)": "Invalid request body (empty bundle_b64)",
+    "باندل base64 معتبر نیست": "The bundle is not valid base64",
+    "باندل بزرگ‌تر از سقف ۸ مگابایت است": "The bundle is larger than the 8 MB limit",
+    "فایل باید zip باشد": "The file must be a zip",
+    "کلید پل یا کلید API نامعتبر است": "Invalid bridge key or API key",
+    "بدنه درخواست نامعتبر است (results خالی)": "Invalid request body (empty results)",
+    "نوع کار (type) الزامی است": "Job type is required",
+    "کار یافت نشد": "Job not found",
+}
+
+
+def _translate_server_msg(text):
+    return _SERVER_MSG_MAP.get((text or "").strip(), text)
 
 
 def _swap_http(url):
@@ -134,7 +155,7 @@ def parse_connection_code(code):
     code = _ZW_RE.sub("", code or "").strip()
     code = _clean_edges(code)
     if not code:
-        raise ApiError("کد اتصال خالی است")
+        raise ApiError("Connection code is empty")
     # drop any junk typed/pasted before the URL or the cfgc:// prefix
     m = _URL_HINT_RE.search(code)
     if m and m.start() > 0:
@@ -155,7 +176,7 @@ def parse_connection_code(code):
                    next((p for p in parts if p != base and len(p) >= 20), ""))
         base = _clean_edges(base).strip("/")
     if not key:
-        raise ApiError("کلید API در کد اتصال پیدا نشد")
+        raise ApiError("API key not found in the connection code")
     return normalize_api_base(base), key
 
 
@@ -195,7 +216,7 @@ class ApiClient:
 
     def transport_warning(self):
         """Human-readable warning about downgraded transport (or "")."""
-        return "؛ ".join(t for _, t in self.notes)
+        return "; ".join(t for _, t in self.notes)
 
     @staticmethod
     def _send_once(url, data, method, headers, timeout, tls_mode):
@@ -278,9 +299,9 @@ class ApiClient:
     @staticmethod
     def _non_json_error(status, raw):
         return ApiError(
-            "پاسخ سرور JSON نبود (HTTP {}): «{}» — احتمالاً هاست یک صفحه "
-            "واسط (فایروال/چالش/اخطار) برمی‌گرداند؛ آدرس سایت را در مرورگر "
-            "باز کنید و دوباره تلاش کنید.".format(status, _snippet(raw))
+            "Server response was not JSON (HTTP {}): '{}' — the host is probably "
+            "returning an interstitial page (firewall/challenge/warning); open the "
+            "site address in a browser and try again.".format(status, _snippet(raw))
         )
 
     def _parse_json(self, raw, status):
@@ -301,8 +322,8 @@ class ApiClient:
         if extra_headers:
             headers.update(extra_headers)
         challenge_msg = (
-            "هاست سایت صفحه چالش آنتی‌بات (__test) نشان داد و عبور خودکار از آن "
-            "ممکن نشد. سایت را یک‌بار در مرورگر باز کنید و دوباره تلاش کنید."
+            "The host showed an anti-bot challenge page (__test) that could not be "
+            "solved automatically. Open the site once in a browser and try again."
         )
         last_net_err = None
         for attempt in range(self.ATTEMPTS):
@@ -332,10 +353,10 @@ class ApiClient:
                 except ValueError:
                     raise self._non_json_error(status, text)
                 if isinstance(payload, dict) and payload.get("message"):
-                    raise ApiError(str(payload["message"]))
+                    raise ApiError(_translate_server_msg(str(payload["message"])))
                 raise ApiError("HTTP {}".format(status))
             return self._parse_json(text, status)
-        raise ApiError("اتصال به سایت برقرار نشد: {}".format(last_net_err))
+        raise ApiError("Could not reach the site: {}".format(last_net_err))
 
     def _get(self, path):
         return self._send("GET", path)
@@ -351,14 +372,14 @@ class ApiClient:
         The `license` block (Principle 8) carries interval_days/grace_days/server_time."""
         res = self._get("handshake")
         if not res.get("ok"):
-            raise ApiError(res.get("message", "handshake failed"))
+            raise ApiError(_translate_server_msg(res.get("message", "handshake failed")))
         return res
 
     def sync(self):
         """Full sync payload: models + profiles + user assignments (+ sync_hash, license)."""
         res = self._get("sync")
         if not res.get("ok"):
-            raise ApiError(res.get("message", "sync failed"))
+            raise ApiError(_translate_server_msg(res.get("message", "sync failed")))
         return res["sync"]
 
     # ------------------------------------------------------- diagnostics --
@@ -441,7 +462,7 @@ class ApiClient:
                         self._http_only = True
                         self.api_base = _swap_http(base)
                         yield {"step": "tls", "ok": True, "warn": True, "kind": "http_fallback",
-                               "detail": "HTTPS: {} — پورت ۸۰ باز است، ارتباط روی HTTP ادامه می‌یابد".format(reason)}
+                               "detail": "HTTPS: {} — port 80 is open, the connection continues over HTTP".format(reason)}
                         tls_ok = True
                     except OSError:
                         yield {"step": "tls", "ok": False, "detail": str(e2)}
@@ -506,11 +527,11 @@ class ApiClient:
             with open(bundle_path, "rb") as f:
                 raw = f.read()
         except OSError as e:
-            raise ApiError("خواندن باندل بکاپ ناموفق بود: {}".format(e))
+            raise ApiError("Failed to read the backup bundle: {}".format(e))
         try:
             b64 = base64.b64encode(raw).decode("ascii")
         except (binascii.Error, UnicodeEncodeError) as e:
-            raise ApiError("کدگذاری base64 ناموفق بود: {}".format(e))
+            raise ApiError("base64 encoding failed: {}".format(e))
         res = self._post("backup", {
             "host": host, "model": model, "created": created, "note": note,
             "bundle_b64": b64,

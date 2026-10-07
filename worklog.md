@@ -253,3 +253,15 @@
 - تلاش اول: کرش UnicodeEncodeError (cp1252) روی اولین پرینت فارسی — مودم سالم؛ رفع: reconfigure utf-8 در runner + PYTHONIOENCODING در cmd. درس‌های ۱۵ و ۱۶ پلی‌بول (b64 در file.read برای لاگ حاوی بایت کنترلی).
 - تلاش دوم: **موفق کامل** — prepare (بکاپ خام) → push → reboot (55s) → verify از دستگاه: TR-069=yaraacs.tci.ir:7547 ✓، ۲ WAN ✓، PPPoE yaraacs@acs/MRU1492/ex_service ✓، nat_type=0 ✓، بکاپ محلی bundle + آپلود آنلاین remote-...-201759.zip روی tpptc.ir ✓.
 - مستندات: projecthistory فصل ۱۶، README/project.md وضعیت عملیاتی، درس‌های ۱۵/۱۶ AGENT-PLAYBOOK.
+
+## 2026-10-07 (v0.8.3)
+
+### انگلیسی‌سازی کامل برنامه‌ها (دسکتاپ + ایجنت) — درخواست کاربر
+- درخواست: «تمام تغییرات را در ایجنت و configrator بده، زبان برنامه‌ها را کلا انگلیسی کن که دیگر مشکلی نباشد، نسخه جدید منتشر کن.»
+- **اپ دسکتاپ:** `cfglib/i18n.py` → یک جدول انگلیسی ساده (`I18n.lang="en"`)؛ حذف منوی «زبان» + `toggle_lang` از configurator.py. ترجمهٔ کامل پیام‌های runtime: api.py (نردبان SSL، پارس کد، non-JSON، چالش، بکاپ)، engine.py (friendly_tftp_error، resolve_wp_ip، خطاهای فرمت، گام‌های prepare/restore)، xmlmod.py (تغییرات WAN)، کامنت‌های tftp.py.
+- **مترجم پیام سرور:** پلاگین همچنان خطاهای REST فارسی ثابت می‌دهد (سمت سرور دوزبانه می‌ماند) → `_SERVER_MSG_MAP` در api.py (۹ عبارت: 401 auth، ۴ خطای بکاپ، auth پل، results خالی، type الزامی، job یافت نشد) + `_translate_server_msg` روی messageهای handshake/sync/_send. متن ناشناخته pass-through.
+- **ایجنت:** عنوان/بدنه issue صف («do not delete») و release artifacts انگلیسی + کامنت‌های ghqueue/jobs/tftp — ایجنت کاملاً بی‌فارسی شد (UI از 0.7.1 انگلیسی بود).
+- **گارد رگرسیون:** چک بی-فارسی بودن رشته‌های UI در test_core (بازهٔ دقیق بلوک‌های عربی 0x0600–0x06FF و FB50–FEFF — نکته: `< 0x0600` اشتباه بود چون em-dash/⚠ بالای 0x0600 هستند).
+- نسخه‌ها → 0.8.3 (هر سه جزء).
+- تست‌ها: test_core 166/166 (کاهش ۱۰ چک از حذف حلقهٔ دوزبانهٔ i18n + ۲ چک جدید)، test_agent 73/73 (assert نسخه)، selftest ایجنت، php -l، py_compile همه، smoke GUI Xvfb (عنوان انگلیسی v0.8.3).
+- مستندات: RELEASE-NOTES-0.8.3.md (جدید)، README (بلاک 0.8.3 + نسخه ساختار)، project.md §۳ (سرفصل + بولت 0.8.3)، راهنمای جامع (پاراگراف زبان برنامه‌ها)، README+project.md اپ (بولت 0.8.3 + ردیف i18n در جدول ماژول‌ها)، README ایجنت (بولت زبان)، projecthistory فصل ۱۷.
