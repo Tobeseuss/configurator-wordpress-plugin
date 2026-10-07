@@ -20,6 +20,9 @@ Principle 8 (offline-first + monthly licensing):
     site (best-effort); offline this step is silently skipped — never fatal.
 """
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -28,6 +31,8 @@ from tkinter import ttk, messagebox, scrolledtext
 from cfglib import api as cfg_api
 from cfglib import engine as cfg_engine
 from cfglib import i18n as cfg_i18n
+from cfglib import sound as cfg_sound
+from cfglib import watcher as cfg_watcher
 from cfglib import __version__ as APP_VERSION
 from cfglib.lanip import is_ipv4, list_local_ips
 from cfglib.license import License
@@ -185,6 +190,10 @@ def attach_context_menu(widget, t):
 
 
 class App:
+    # default auto-apply profile hints: 'yara' (+ its Persian spelling, kept as
+    # escapes so the source stays ASCII — v0.8.3 English-only policy)
+    YARA_HINTS = ("yara", "\u06CC\u0627\u0631\u0627")
+
     def __init__(self):
         self.storage = Storage()
         self.creds = self.storage.load_creds()
@@ -337,14 +346,27 @@ class App:
 
     # ---------- main UI ----------
     def build_ui(self):
+        # v0.9.0 — toggles + watcher state (plain attrs so the watcher thread
+        # never touches Tk — only callbacks marshalled through root.after do)
+        self._countdown_token = None
+        self.sound_var = tk.BooleanVar(value=bool(int(self.storage.get_setting("sound_enabled", 1) or 0)))
+        self._sound_enabled = self.sound_var.get()
+        self.auto_watch_var = tk.BooleanVar(value=bool(int(self.storage.get_setting("auto_watch", 1) or 0)))
+        self._watch_enabled = self.auto_watch_var.get()
+
         top = ttk.Frame(self.root, padding=8)
         top.pack(fill="x")
         ttk.Button(top, text=cfg_i18n.I18n.t("refresh_db"), command=self.refresh_db).pack(side="left")
         self.status_lbl = ttk.Label(top, text="")
         self.status_lbl.pack(side="left", padx=12)
+        ttk.Checkbutton(top, text=cfg_i18n.I18n.t("auto_watch"), variable=self.auto_watch_var,
+                        command=self._on_toggle_watch).pack(side="right")
+        ttk.Checkbutton(top, text=cfg_i18n.I18n.t("sound_alerts"), variable=self.sound_var,
+                        command=self._on_toggle_sound).pack(side="right", padx=(0, 14))
         menubar = tk.Menu(self.root)
         m = tk.Menu(menubar, tearoff=0)
         m.add_command(label=cfg_i18n.I18n.t("reset_creds"), command=self.reset_creds)
+        m.add_command(label=cfg_i18n.I18n.t("open_log"), command=self._open_install_log)
         m.add_separator()
         m.add_command(label=cfg_i18n.I18n.t("exit"), command=self.root.destroy)
         menubar.add_cascade(label="⚙", menu=m)
@@ -355,11 +377,12 @@ class App:
         ttk.Label(mid, text=cfg_i18n.I18n.t("models")).grid(row=0, column=0, sticky="w")
         self.model_box = ttk.Combobox(mid, state="readonly", width=34)
         self.model_box.grid(row=1, column=0, sticky="we", pady=3)
-        self.model_box.bind("<<ComboboxSelected>>", lambda e: self.load_profiles())
+        self.model_box.bind("<<ComboboxSelected>>", self._on_model_pick)
 
         ttk.Label(mid, text=cfg_i18n.I18n.t("profiles")).grid(row=2, column=0, sticky="w")
         self.profile_box = ttk.Combobox(mid, state="readonly", width=34)
         self.profile_box.grid(row=3, column=0, sticky="we", pady=3)
+        self.profile_box.bind("<<ComboboxSelected>>", lambda e: self._cancel_countdown())
 
         ttk.Label(mid, text=cfg_i18n.I18n.t("host")).grid(row=0, column=1, sticky="w", padx=(16, 0))
         self.host_entry = ttk.Entry(mid, width=18)
@@ -378,6 +401,7 @@ class App:
         self.lan_ip_box.bind("<<ComboboxSelected>>", self._on_lan_ip_pick)
         ttk.Button(lan_row, text="↻", width=3, command=self.refresh_lan_ips).pack(side="left", padx=(4, 0))
         self.host_entry.bind("<FocusOut>", lambda e: self.refresh_lan_ips())
+        self.host_entry.bind("<KeyRelease>", lambda e: self._on_host_typed())
 
         ttk.Button(mid, text=cfg_i18n.I18n.t("apply"), command=self.apply_profile).grid(
             row=4, column=0, rowspan=2, sticky="we", pady=8)
@@ -396,6 +420,19 @@ class App:
 
         self.refresh_lan_ips()
         self.reload_models()
+        self._watch_host = self.host_entry.get().strip()
+        self._watch_model = self.model_box.get() or ""
+        self._watcher = cfg_watcher.ModemWatcher(
+            host_fn=lambda: self._watch_host,
+            busy_fn=lambda: self.busy,
+            enabled_fn=lambda: self._watch_enabled,
+            selected_model_fn=lambda: self._watch_model,
+            detect_fn=self._watch_detect,
+            on_match=self._on_modem_match,
+            on_state=self._on_modem_state,
+            interval=5.0,
+        )
+        self._watcher.start()
 
     # ---------- LAN IP (v0.8.2) ----------
     def refresh_lan_ips(self, keep=None):
@@ -429,6 +466,211 @@ class App:
         val = val.strip()
         return val if (val and val != "auto" and is_ipv4(val)) else None
 
+    # ---------- audio + auto-apply watcher (v0.9.0) ----------
+    def _play(self, name):
+        """Audio feedback for the current stage — every stage has its own
+        preset (see cfglib/sound.py). Silently skipped when disabled/offline."""
+        if getattr(self, "_sound_enabled", False):
+            cfg_sound.play(name)
+
+    def _on_toggle_sound(self):
+        self._sound_enabled = bool(self.sound_var.get())
+        self.storage.set_setting("sound_enabled", 1 if self._sound_enabled else 0)
+        if self._sound_enabled:
+            self._play("detect_ok")  # audible confirmation that sound is back on
+
+    def _on_toggle_watch(self):
+        self._watch_enabled = bool(self.auto_watch_var.get())
+        self.storage.set_setting("auto_watch", 1 if self._watch_enabled else 0)
+        if not self._watch_enabled:
+            self._cancel_countdown()
+
+    def _on_model_pick(self, _event=None):
+        self.load_profiles()
+        self._watch_model = self.model_box.get() or ""
+        self._watch_model_obj = self.current_model()
+        self._cancel_countdown()
+
+    def _on_host_typed(self):
+        self._watch_host = self.host_entry.get().strip()  # probe target is editable in-app
+        self._cancel_countdown()
+
+    def _watch_detect(self):
+        """Blocking detect executed on the watcher thread (log kept silent).
+        Uses only plain attributes — never touches Tk from this thread."""
+        eng = cfg_engine.Engine(self._watch_host, getattr(self, "_watch_model_obj", None), log_cb=None)
+        return eng.detect()
+
+    def _on_modem_state(self, up, info, matched):
+        def ui():
+            if not up:
+                self._cancel_countdown()
+                self.log("ℹ " + cfg_i18n.I18n.t("watcher_down"))
+            elif matched:
+                pass  # on_match reports the full detail
+            elif info:
+                self.log("ℹ " + cfg_i18n.I18n.t("auto_mismatch_fmt").format(model=info.get("model", "?")))
+            else:
+                self.log("ℹ " + cfg_i18n.I18n.t("auto_undetected"))
+        try:
+            self.root.after(0, ui)
+        except (RuntimeError, tk.TclError):
+            pass
+
+    def _on_modem_match(self, info):
+        """Watcher thread → the modem just connected and its model matches the
+        GUI selection: preselect the default (Yara) profile and start the
+        10-second countdown."""
+        def ui():
+            if not self._watch_enabled or self.busy:
+                return
+            profile_name = self._select_default_profile()
+            if not profile_name:
+                self.log("⚠ " + cfg_i18n.I18n.t("auto_profile_missing"))
+                return
+            self._play("modem_found")
+            self.log("🔔 " + cfg_i18n.I18n.t("auto_armed_fmt").format(
+                model=info.get("model", "?"), serial=info.get("serial") or "—"))
+            self._start_auto_countdown(profile_name)
+        try:
+            self.root.after(0, ui)
+        except (RuntimeError, tk.TclError):
+            pass
+
+    def _select_default_profile(self):
+        """Pick the default (Yara) profile for the selected model and select it
+        in the combobox so the user SEES what will be auto-applied."""
+        pmap = getattr(self, "_profile_map", []) or []
+        items = list(self.profile_box["values"] or [])
+        for i, p in enumerate(pmap):
+            name = (p.get("name") or "").lower()
+            if any(h in name for h in self.YARA_HINTS) and i < len(items):
+                self.profile_box.current(i)
+                return p.get("name")
+        if pmap and items:
+            self.profile_box.current(0)
+            return pmap[0].get("name")
+        return None
+
+    def _countdown_secs(self):
+        try:
+            v = int(self.storage.get_setting("auto_countdown_s", 10))
+        except (TypeError, ValueError):
+            v = 10
+        return max(3, min(60, v))
+
+    def _start_auto_countdown(self, profile_name):
+        self._countdown_token = {"on": True}
+        token = self._countdown_token
+        secs = self._countdown_secs()
+        self.log("▶ " + cfg_i18n.I18n.t("auto_countdown_fmt").format(profile=profile_name, sec=secs))
+        self._countdown_tick(token, profile_name, secs)
+
+    def _countdown_tick(self, token, profile_name, remaining):
+        if self._countdown_token is not token:
+            return
+        if remaining <= 0:
+            self._countdown_token = None
+            self._play("countdown_go")
+            self.log("▶ " + cfg_i18n.I18n.t("auto_go_fmt").format(profile=profile_name))
+            self.apply_profile()
+            return
+        self._play("countdown_tick")
+        self.log(cfg_i18n.I18n.t("auto_tick_fmt").format(sec=remaining))
+        self.root.after(1000, lambda: self._countdown_tick(token, profile_name, remaining - 1))
+
+    def _cancel_countdown(self, reason="", silent=False):
+        if self._countdown_token is None:
+            return
+        self._countdown_token = None
+        if silent:
+            return
+        self._play("countdown_cancel")
+        if reason:
+            self.log(cfg_i18n.I18n.t("auto_cancelled_reason_fmt").format(reason=reason))
+        else:
+            self.log(cfg_i18n.I18n.t("auto_cancelled"))
+
+    # ---------- installation log (v0.9.0) ----------
+    def _ask_install_info(self, info, profile_name):
+        """Modal form after a successful apply: the operator enters the modem's
+        installation address; serial + model + hw/sw + profile + date/time go
+        into the Excel log (Documents/Configurator-Install-Log.xlsx)."""
+        t = cfg_i18n.I18n.t
+        self._play("form_prompt")
+        dlg = tk.Toplevel(self.root)
+        dlg.title(t("install_form_title"))
+        dlg.geometry("540x340")
+        dlg.transient(self.root)
+        dlg.grab_set()
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text=t("install_form_hint"), wraplength=500, foreground="#555").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+
+        def ro_row(r, label, value):
+            ttk.Label(frm, text=label).grid(row=r, column=0, sticky="w", pady=2)
+            e = ttk.Entry(frm, width=42, state="readonly")
+            e.grid(row=r, column=1, sticky="we", pady=2)
+            e.insert(0, value or "—")
+
+        ro_row(1, t("install_serial"), (info or {}).get("serial"))
+        ro_row(2, t("install_model"), (info or {}).get("model"))
+        ro_row(3, t("install_profile"), profile_name)
+        ttk.Label(frm, text=t("install_addr")).grid(row=4, column=0, sticky="w", pady=(8, 0))
+        addr = ttk.Entry(frm, width=46)
+        addr.grid(row=5, column=0, columnspan=2, sticky="we", pady=2)
+        attach_context_menu(addr, t)
+        hint_lbl = ttk.Label(frm, text="", foreground="#8a1f1f")
+        hint_lbl.grid(row=6, column=0, columnspan=2, sticky="w")
+        frm.columnconfigure(1, weight=1)
+
+        def save():
+            val = addr.get().strip()
+            if not val:
+                hint_lbl.config(text=t("install_need_addr"))
+                addr.focus_set()
+                return
+            rec = {"serial": (info or {}).get("serial", ""), "model": (info or {}).get("model", ""),
+                   "hw": (info or {}).get("hw", ""), "sw": (info or {}).get("sw", ""),
+                   "profile": profile_name or "", "address": val,
+                   "date": time.strftime("%Y-%m-%d"), "time": time.strftime("%H:%M:%S")}
+            try:
+                path, n = self.storage.append_install_record(rec)
+            except Exception as e:  # noqa: BLE001 — the form must never crash the app
+                hint_lbl.config(text=str(e))
+                return
+            self._play("saved")
+            self.log("💾 " + t("install_saved_fmt").format(n=n, path=path))
+            dlg.destroy()
+
+        def skip():
+            self.log("ℹ " + t("install_skipped"))
+            dlg.destroy()
+
+        btns = ttk.Frame(frm)
+        btns.grid(row=7, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        ttk.Button(btns, text=t("install_save"), command=save).pack(side="left")
+        ttk.Button(btns, text=t("install_skip"), command=skip).pack(side="left", padx=8)
+        addr.focus_set()
+        dlg.bind("<Return>", lambda e: save())
+        dlg.protocol("WM_DELETE_WINDOW", skip)
+
+    def _open_install_log(self):
+        path = self.storage.install_log_xlsx_path()
+        if not path.exists():
+            messagebox.showinfo("", cfg_i18n.I18n.t("log_missing"))
+            return
+        try:
+            if os.name == "nt":
+                os.startfile(str(path))  # noqa: S606 — opening the user's own log
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError as e:
+            messagebox.showerror("", str(e))
+
     # ---------- helpers ----------
     def log(self, text):
         def append():
@@ -447,6 +689,8 @@ class App:
         if names:
             self.model_box.current(0)
             self.load_profiles()
+        self._watch_model = self.model_box.get() or ""
+        self._watch_model_obj = self.current_model()  # plain dict — read by the watcher thread
 
     def current_model(self):
         db = self.storage.load_db() or {}
@@ -566,6 +810,7 @@ class App:
             self.log("⏳ " + cfg_i18n.I18n.t("working"))
             return
         self.busy = True
+        self._countdown_token = None  # a manual action takes over — drop any pending auto-apply
 
         def wrapped():
             try:
@@ -618,10 +863,12 @@ class App:
                 s = socket.create_connection((host, port), timeout=3)
                 s.close()
                 self.log("✓ " + cfg_i18n.I18n.t("reachable"))
+                self._play("detect_ok")
                 return
             except OSError:
                 continue
         self.log("✗ " + cfg_i18n.I18n.t("not_reachable"))
+        self._play("detect_fail")
 
     def detect(self):
         self.run_threaded(self._detect)
@@ -631,8 +878,12 @@ class App:
             self.engine = cfg_engine.Engine(self.host_entry.get().strip(), self.current_model(), log_cb=self.log)
             info = self.engine.detect()
             self.log("✓ {}: {} / {} {}".format(cfg_i18n.I18n.t("model_detected"), info["model"], info["hw"], info["sw"]))
+            if info.get("serial"):
+                self.log("ℹ " + cfg_i18n.I18n.t("serial_fmt").format(serial=info["serial"]))
+            self._play("detect_ok")
         except Exception as e:
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._play("detect_fail")
 
     def apply_profile(self):
         self.run_threaded(self._apply_profile)
@@ -651,7 +902,6 @@ class App:
             recipe = cfg_engine.recipe_from_profile(model, profile.get("data") or {})
             recipe["fw_backup_enable"] = False
             work_dir = str(self.storage.base / "tmp")
-            import os
             os.makedirs(work_dir, exist_ok=True)
             self.set_progress(5)
             self.log("▶ " + cfg_i18n.I18n.t("preparing"))
@@ -667,6 +917,7 @@ class App:
             if wp_ip:
                 self.storage.set_setting("lan_ip", wp_ip)  # typed manual pick persists too
             result = self.engine.prepare(recipe, wp_ip, work_dir)
+            self._play("apply_start")
             self.set_progress(45)
             for s in result["steps"]:
                 self.log("  • " + s)
@@ -688,6 +939,7 @@ class App:
             if back is None:
                 raise RuntimeError(cfg_i18n.I18n.t("no_reboot_back"))
             self.log("✓ " + cfg_i18n.I18n.t("modem_back_fmt").format(elapsed=back))
+            self._play("reboot_back")
             self.set_progress(92)
             self.log("▶ " + cfg_i18n.I18n.t("verifying"))
             ver = self.engine.verify(self._selected_wp_ip(), work_dir, recipe)
@@ -695,11 +947,21 @@ class App:
             self.log("✓ WANs: {}".format(len(ver.get("wans", []))))
             self.set_progress(100)
             self.log("✔ " + cfg_i18n.I18n.t("done"))
+            self._play("apply_success")
             # Principle 8 — local backup always (fully offline) + optional online upload when online
             bundle = self._save_local_backup(model, result)
             self._upload_backup_online(bundle, host, model.get("base_model", ""))
+            # v0.9.0 — remember the serial so the post-reboot watcher transition
+            # does not re-trigger the auto-apply, then ask for the install address
+            info = result.get("info") or {}
+            serial = (info.get("serial") or "").strip().upper()
+            if serial and getattr(self, "_watcher", None):
+                self._watcher.note_applied(serial)
+            profile_name = profile.get("name") or ""
+            self.root.after(0, lambda: self._ask_install_info(info, profile_name))
         except Exception as e:
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._play("apply_fail")
         # busy reset is centralized in run_threaded (v0.7.4)
 
     def _save_local_backup(self, model, result):

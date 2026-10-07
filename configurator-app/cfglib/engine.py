@@ -123,9 +123,33 @@ class Engine:
         raise EngineError("telnet connect failed after {} attempts: {}".format(attempts, last))
 
     # ---------- detect ----------
+    @staticmethod
+    def parse_serial(text):
+        """Extract the GPON serial (e.g. 48575443A38D364D, shown in the modem
+        web UI under Device Information) from raw CLI output. Tolerant of the
+        wording differences between firmware builds. Empty string if absent."""
+        txt = text or ""
+        m = re.search(r"SN\s*[:=]\s*([0-9A-Fa-f]{16})\b", txt)
+        if m:
+            return m.group(1).upper()
+        m = re.search(r"SerialNumber\s*=\s*(\S+)", txt)
+        if m:
+            return m.group(1).strip()
+        # Huawei HWTC prefix (48575443 = 'HWTC') — the GPON SN is 16 hex chars
+        m = re.search(r"\b(485754[0-9A-Fa-f]{10})\b", txt)
+        if m:
+            return m.group(1).upper()
+        m = re.search(r"\b([0-9A-F]{16})\b", txt)  # any bare 16-hex token
+        return m.group(1) if m else ""
+
     def detect(self):
         t = self._open(shell=False)
         info = t.run("display deviceInfo") + "\n" + t.run("display version")
+        # v0.9.0 — serial number (some builds lack 'display sn'; non-fatal)
+        try:
+            info += "\n" + t.run("display sn")
+        except Exception:
+            pass
         t.close()
         model = ""
         m = re.search(r"ModelName\s*=\s*(\S+)", info)
@@ -133,7 +157,8 @@ class Engine:
             model = m.group(1)
         hw = re.search(r"hardware version\s*=\s*(\S+)", info, re.I)
         sw = re.search(r"main software version\s*=\s*(\S+)", info, re.I)
-        return {"model": model, "hw": hw.group(1) if hw else "", "sw": sw.group(1) if sw else "", "raw": info}
+        return {"model": model, "hw": hw.group(1) if hw else "", "sw": sw.group(1) if sw else "",
+                "serial": self.parse_serial(info), "raw": info}
 
     # ---------- config transfer ----------
     def _tftp_round(self, telnet, mode, local_path, wp_ip, what, cmd_builder, attempts=2):

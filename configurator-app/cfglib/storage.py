@@ -141,3 +141,47 @@ class Storage:
                 except OSError:
                     pass
         return path
+
+    # --- installation log (v0.9.0): serial + model + profile + address → Excel ---
+    INSTALL_LOG_KEYS = ("date", "time", "serial", "model", "hw", "sw", "profile", "address")
+    INSTALL_LOG_HEADERS = ("Date", "Time", "Serial", "Model", "Hardware", "Software",
+                           "Profile", "Install address")
+
+    def install_log_json_path(self):
+        return self.base / "install-log.json"
+
+    def install_log_xlsx_path(self):
+        """The Excel file lives in the user's Documents folder (easy to find);
+        falls back to the app dir when Documents does not exist."""
+        from cfglib.xlsx import XLSX_NAME
+        docs = Path.home() / "Documents"
+        folder = docs if docs.is_dir() else self.base
+        return folder / XLSX_NAME
+
+    def load_install_records(self):
+        p = self.install_log_json_path()
+        if not p.is_file():
+            return []
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            return []
+        return data if isinstance(data, list) else []
+
+    def append_install_record(self, record):
+        """Append one installation record (dict with INSTALL_LOG_KEYS) and
+        regenerate the Excel log from ALL records. Returns (path, count)."""
+        records = self.load_install_records()
+        records.append({k: str(record.get(k, "") or "") for k in self.INSTALL_LOG_KEYS})
+        self.install_log_json_path().write_text(
+            json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
+        from cfglib.xlsx import write_xlsx
+        rows = [list(self.INSTALL_LOG_HEADERS)]
+        rows.extend([r.get(k, "") for k in self.INSTALL_LOG_KEYS] for r in records)
+        path = self.install_log_xlsx_path()
+        try:
+            write_xlsx(path, rows)
+        except OSError:
+            path = self.base / "Configurator-Install-Log.xlsx"  # Documents unwritable
+            write_xlsx(path, rows)
+        return path, len(records)

@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.8.3", "app version is 0.8.3 (shown in the window title)")
+check(APP_VERSION == "0.9.0", "app version is 0.9.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -987,6 +987,93 @@ st_set.set_setting("other", "v1")
 check(st_set.get_setting("other") == "v1", "Storage.set_setting: کلید دیگر حفظ شد")
 import shutil as _sh  # noqa: E402
 _sh.rmtree(APP / "tests" / "_tmp_lanip_set", ignore_errors=True)
+
+# === 16) v0.9.0 — audio feedback, serial detection, auto-apply watcher, install log ===
+print("=== 16) v0.9.0 — sound presets, serial parse, watcher match, Excel install log ===")
+
+# 16-a: Engine.parse_serial — the GPON serial from 'display sn' / deviceInfo
+from cfglib.engine import Engine as _Eng  # noqa: E402
+
+_sn_out = "WAP>display sn\n Board SN: 48575443A38D364D\n---\nsuccess!"
+check(_Eng.parse_serial(_sn_out) == "48575443A38D364D", "parse_serial: فرمت display sn → ۱۶ نویسه hex")
+check(_Eng.parse_serial("SerialNumber = ABCD1234EF567890") == "ABCD1234EF567890", "parse_serial: الگوی SerialNumber=")
+check(_Eng.parse_serial("random text 48575443abcdef10 tail") == "48575443ABCDEF10", "parse_serial: پیشوند HWTC (485754) با حروف کوچک → بزرگ")
+check(_Eng.parse_serial("junk ABCDEF0123456789 end") == "ABCDEF0123456789", "parse_serial: توکن ۱۶-hex عمومی")
+check(_Eng.parse_serial("ManufactureInfo  = 2150042025LYS0327509.C422") == "",
+      "parse_serial: ManufactureInfo (شناسه محصول) به‌عنوان سریال اشتباه گرفته نمی‌شود")
+check(_Eng.parse_serial("nothing here") == "", "parse_serial: بدون سریال → رشتهٔ خالی")
+check(_Eng.parse_serial("") == "" and _Eng.parse_serial(None) == "", "parse_serial: ورودی خالی/None امن")
+
+# 16-b: watcher.model_matches — display name vs detected model
+from cfglib.watcher import ModemWatcher, model_matches  # noqa: E402
+
+check(model_matches("HG8120C", "Zoltrix HG8120C (V3R018)"), "model_matches: نام نمایشی با پایهٔ مدل مطابقت دارد")
+check(model_matches("hg8120c", "HG8120C"), "model_matches: مقایسهٔ بی‌تفاوت به بزرگی/کوچکی حروف")
+check(not model_matches("HG8245H", "Zoltrix HG8120C (V3R018)"), "model_matches: مدل متفاوت رد می‌شود")
+check(not model_matches("", "HG8120C") and not model_matches("HG8120C", ""), "model_matches: ورودی خالی → False")
+
+_w = ModemWatcher(host_fn=lambda: "", busy_fn=lambda: False, enabled_fn=lambda: False,
+                  selected_model_fn=lambda: "", detect_fn=lambda: None, on_match=lambda i: None)
+_w.note_applied("48575443A38D364D")
+check(_w.already_applied("48575443a38d364d"), "watcher: سریال اعمال‌شده (بی‌تفاوت به بزرگی حروف) به‌خاطر سپرده می‌شود")
+check(not _w.already_applied("1111111111111111"), "watcher: سریال متفاوت اعمال‌شده نیست")
+_w.clear_unknown_keys()
+check(True, "watcher: clear_unknown_keys امن")
+
+# 16-c: sound presets — distinct patterns, valid WAV generation, safe playback
+from cfglib import sound as cfg_sound  # noqa: E402
+
+check(len(set(map(str, cfg_sound.SOUND_PRESETS.values()))) == len(cfg_sound.SOUND_PRESETS),
+      "sound: هر مرحله الگوی صدای متمایز دارد ({} مرحله)".format(len(cfg_sound.SOUND_PRESETS)))
+_wav_ok = True
+for _n in cfg_sound.SOUND_PRESETS:
+    _p = cfg_sound.preset_path(_n)
+    if not _p:
+        _wav_ok = False
+        continue
+    _head = open(_p, "rb").read(12)
+    if _head[:4] != b"RIFF" or _head[8:12] != b"WAVE":
+        _wav_ok = False
+check(_wav_ok, "sound: همهٔ پیش‌مونه‌ها WAV معتبر تولید می‌کنند (RIFF/WAVE)")
+check(cfg_sound.preset_path("no_such_preset") is None, "sound: پیش‌مونهٔ ناشناخته → None (بدون خطا)")
+check(cfg_sound.play("no_such_preset") in (True, False), "sound: play ناشناخته هرگز exception نمی‌دهد")
+check(cfg_sound.play("countdown_tick") in (True, False),
+      "sound: play پیش‌مونهٔ واقعی → bool (در سندباکس بدون صدا False، روی ویندوز True)")
+
+# 16-d: minimal xlsx writer — a valid zip-of-XML workbook
+import zipfile as _zf  # noqa: E402
+
+from cfglib.xlsx import write_xlsx  # noqa: E402
+
+_xdir = APP / "tests" / "_tmp_xlsx9"
+_xdir.mkdir(exist_ok=True)
+_xp = write_xlsx(_xdir / "t.xlsx", [["Date", "Serial"], ["2026-10-07", "48575443A38D364D"], ["2026-10-08", "S&<X>"]])
+_z = _zf.ZipFile(_xp)
+_names = set(_z.namelist())
+check({"[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels",
+       "xl/worksheets/sheet1.xml"} <= _names, "xlsx: همهٔ اجزای استاندارد داخل فایل هستند")
+_sheet = _z.read("xl/worksheets/sheet1.xml").decode("utf-8")
+check(_sheet.count("<row ") == 3, "xlsx: ۳ ردیف نوشته شد")
+check("48575443A38D364D" in _sheet and "S&amp;&lt;X&gt;" in _sheet, "xlsx: مقادیر escape و سالم")
+check('sheet name="Installations"' in _z.read("xl/workbook.xml").decode("utf-8"), "xlsx: نام شیت ثبت شده")
+
+# 16-e: Storage installation log — append + regenerate Excel + JSON sidecar
+from cfglib.storage import Storage as _St  # noqa: E402
+
+_st9 = _St(base=str(_xdir / "st"))
+_p1, _n1 = _st9.append_install_record({"date": "2026-10-07", "time": "10:00:00", "serial": "48575443A38D364D",
+                                       "model": "HG8120C", "hw": "1326.A", "sw": "V3R018C10S100",
+                                       "profile": "Yara", "address": "Tehran, st 5"})
+check(_n1 == 1 and _p1.name == "Configurator-Install-Log.xlsx", "install log: رکورد اول → فایل اکسل در مسیر مستندات")
+_p2, _n2 = _st9.append_install_record({"date": "2026-10-07", "time": "11:30:00", "serial": "S2",
+                                       "model": "HG8120C", "profile": "Yara", "address": "Karaj"})
+check(_n2 == 2 and _p2 == _p1, "install log: رکورد دوم به همان فایل اضافه شد")
+_z2 = _zf.ZipFile(_p2)
+_s2 = _z2.read("xl/worksheets/sheet1.xml").decode("utf-8")
+check(_s2.count("<row ") == 3, "install log: اکسل دوباره تولید شد (سربرگ + ۲ رکورد)")
+check("Install address" in _s2 and "Karaj" in _s2, "install log: ستون آدرس و مقدار فارسی/انگلیسی حفظ شد")
+check(len(_st9.load_install_records()) == 2, "install log: JSON پشتیبان هر دو رکورد را دارد")
+_sh.rmtree(_xdir, ignore_errors=True)
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

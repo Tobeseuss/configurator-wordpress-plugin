@@ -265,3 +265,13 @@
 - نسخه‌ها → 0.8.3 (هر سه جزء).
 - تست‌ها: test_core 166/166 (کاهش ۱۰ چک از حذف حلقهٔ دوزبانهٔ i18n + ۲ چک جدید)، test_agent 73/73 (assert نسخه)، selftest ایجنت، php -l، py_compile همه، smoke GUI Xvfb (عنوان انگلیسی v0.8.3).
 - مستندات: RELEASE-NOTES-0.8.3.md (جدید)، README (بلاک 0.8.3 + نسخه ساختار)، project.md §۳ (سرفصل + بولت 0.8.3)، راهنمای جامع (پاراگراف زبان برنامه‌ها)، README+project.md اپ (بولت 0.8.3 + ردیف i18n در جدول ماژول‌ها)، README ایجنت (بولت زبان)، projecthistory فصل ۱۷.
+
+## 2026-10-07 (v0.9.0)
+
+### فیدبک صوتی مراحل + اعمال خودکار یارا (پروب ۱۹۲.۱۶۸.۱۰۰.۱) + سریال و لاگ نصب اکسل — درخواست کاربر
+- **sound.py:** ۱۲ پیش‌مونهٔ صوتی متمایز (سنتز stdlib → WAV کش؛ پخش async؛ never-raise) + تاگل `sound_enabled`.
+- **watcher.py:** پروب ۵ثانیه‌ای؛ DOWN→UP → detect بی‌صدا → تطابق مدل → انتخاب یارا → شمارش معکوس ۱۰ثانیه‌ای (`auto_countdown_s`) → apply خودکار؛ لغو با تعویض پروفایل/مدل/هاست، عمل دستی، قطعی، خاموشی تاگل؛ گارد ضد-حلقه سریال‌محور (`note_applied`) + کلید unknown؛ بدون تماس Tk از ترد.
+- **سریال/اکسل:** `Engine.parse_serial` (display sn + ۴ الگو)، `Engine.detect()` → `serial`؛ فرم `_ask_install_info` بعد از هر اعمال موفق؛ `Storage.append_install_record` → `Documents/Configurator-Install-Log.xlsx` (xlsx.py بدون وابستگی) + install-log.json؛ منوی Open install log.
+- نسخه‌ها → 0.9.0 (هر سه جزء — پلاگین/ایجنت bump-only).
+- تست‌ها: test_core 194/194 (بخش ۱۶ — ۲۸ چک)، test_agent 73/73، php -l، smoke GUI ۹ مرحله (`tests/smoke_gui_090.py`).
+- مستندات: RELEASE-NOTES-0.9.0.md، README، project.md §۳، README+project.md اپ، راهنمای جامع، projecthistory فصل ۱۸، همین worklog.
