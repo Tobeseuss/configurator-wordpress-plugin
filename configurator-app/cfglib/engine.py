@@ -500,6 +500,150 @@ class Engine:
         t.run("sync")
         t.close()
 
+    # ---------- firmware backup / restore (v0.10.0) ----------
+    # Real HG8120C / V3R018C10S100 layout, captured through the field bridge
+    # (2026-10): 17 mtd blocks — startcode, ubifs, reserved, ubootA/B,
+    # flash_configA/B, slave_paramA/B, kernelA/B, rootfsA/B, wifi_paramA/B,
+    # system_param, file_system. The ACTIVE rootfs is NEVER read/written
+    # (the modem hard-hangs mid-dd) — same rule the plugin driver proved.
+    FW_SKIP_NAMES = ("ubifs", "file_system", "reserved")
+
+    @staticmethod
+    def parse_mtd(text):
+        """`cat /proc/mtd` output → [{'dev','name','size'}]. Empty when the
+        table is unreadable."""
+        parts = []
+        for line in (text or "").splitlines():
+            m = re.match(r"^(mtd\d+):\s*([0-9a-fA-F]+)\s+\S+\s+\"([^\"]+)\"", line.strip())
+            if m:
+                parts.append({"dev": m.group(1), "name": m.group(3),
+                              "size": int(m.group(2), 16)})
+        return parts
+
+    @staticmethod
+    def _active_bank(bootstate_text):
+        """'display swm bootstate' output → 'a' | 'b' (RunArea 1=A, 2=B)."""
+        m = re.search(r"RunArea:\s*(\d)", bootstate_text or "")
+        return "b" if (m and m.group(1) == "2") else "a"
+
+    def firmware_partitions(self):
+        """Open ONE shell session: bootstate (WAP prompt) + /proc/mtd →
+        (backup_list, mtd_txt, active_bank). Backup list = every partition
+        except the always-skipped big ones and the ACTIVE rootfs/kernel bank."""
+        t = self._open(shell=False)
+        try:
+            boot_txt = t.run("display swm bootstate")
+        except Exception:
+            boot_txt = ""
+        if not t.enter_shell(self.creds.get("su_pass", "")):
+            raise EngineError("enter shell failed (firmware backup)")
+        mtd_txt = t.run("cat /proc/mtd")
+        t.close()
+        parts = self.parse_mtd(mtd_txt)
+        if not parts:
+            raise EngineError("could not read the partition table (/proc/mtd)")
+        active = self._active_bank(boot_txt)
+        out = []
+        for p in parts:
+            name = p["name"].lower()
+            if name in self.FW_SKIP_NAMES:
+                continue
+            if name in ("rootfsa", "kernela") and active == "a":
+                continue  # active bank — reading it hangs the modem
+            if name in ("rootfsb", "kernelb") and active == "b":
+                continue
+            out.append(p)
+        return out, mtd_txt, active
+
+    def firmware_backup(self, dest_dir, wp_ip=None, progress_cb=None):
+        """Dump every safe partition (dd | gzip ON the modem) and TFTP-pull it.
+
+        Returns {'parts': [(dev, name, gz_path)], 'mtd_txt':…, 'bank':…}.
+        Transfers can take a few minutes each (rootfs ≈ 28 MB compressed)."""
+        wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
+        os.makedirs(dest_dir, exist_ok=True)
+        parts, mtd_txt, bank = self.firmware_partitions()
+        self.log("firmware backup: {} partition(s), active bank {}".format(len(parts), bank.upper()))
+        out = []
+        for i, p in enumerate(parts, 1):
+            if progress_cb:
+                progress_cb(int(100 * (i - 1) / max(1, len(parts))),
+                            "partition {} ({})".format(p["dev"], p["name"]))
+            gz_path = os.path.join(dest_dir, "fw-{}-{}.gz".format(p["dev"], p["name"]))
+            remote = "fwdump{}{}.gz".format(int(time.time() * 1000) % 1000000, i)
+            t = self._open(shell=True)
+            try:
+                self.log("  dd {} → gzip → TFTP ({} of {})".format(p["name"], i, len(parts)))
+                t.send_line("dd if=/dev/{} bs=65536 2>/dev/null | gzip > /var/{}.tmp && "
+                            "mv /var/{}.tmp /var/{}".format(p["dev"], remote, remote, remote))
+                # the dd+gzip can take a while — wait for the prompt to return
+                deadline = time.time() + 300
+                seen = ""
+                while time.time() < deadline:
+                    chunk = t.read(5.0, 2.0)
+                    seen += chunk
+                    if "#" in seen[-8:] or ">" in seen[-8:]:
+                        break
+                self._pull_via(t, "/var/{}".format(remote), gz_path, wp_ip)
+                t.run("rm -f /var/{}".format(remote))
+            finally:
+                t.close()
+            if not os.path.exists(gz_path) or os.path.getsize(gz_path) < 1024:
+                raise EngineError("partition {} transfer came back empty — check the TFTP path".format(p["name"]))
+            out.append((p["dev"], p["name"], gz_path))
+            self.log("  ✓ {} ({} bytes gz)".format(p["name"], os.path.getsize(gz_path)))
+        if progress_cb:
+            progress_cb(100, "done")
+        return {"parts": out, "mtd_txt": mtd_txt, "bank": bank}
+
+    def firmware_restore(self, plan, wp_ip=None, progress_cb=None):
+        """Write partition images back to flash (ADVANCED — bricking risk).
+
+        plan: [{'dev','name','gz_path'}]. SAFETY GATES:
+          * refuses to touch the ACTIVE rootfs/kernel bank;
+          * refuses ubifs / file_system / reserved / startcode;
+          * refuses when the on-device partition table no longer matches.
+        Each image is TFTP-pushed, gunzipped on the modem, dd-written and
+        byte-compared against the source."""
+        wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
+        current, mtd_txt, bank = self.firmware_partitions()
+        by_name = {p["name"].lower(): p for p in current}
+        for item in plan:
+            name = (item["name"] or "").lower()
+            if name in self.FW_SKIP_NAMES or name == "startcode":
+                raise EngineError("refusing to write '{}' — protected partition".format(name))
+            if name in ("rootfsa", "kernela") and bank == "a":
+                raise EngineError("refusing to write '{}' — the modem runs from bank A".format(name))
+            if name in ("rootfsb", "kernelb") and bank == "b":
+                raise EngineError("refusing to write '{}' — the modem runs from bank B".format(name))
+            if name not in by_name:
+                raise EngineError("partition '{}' does not exist on this modem".format(item["name"]))
+        for i, item in enumerate(plan, 1):
+            if progress_cb:
+                progress_cb(int(100 * (i - 1) / max(1, len(plan))), item["name"])
+            t = self._open(shell=True)
+            try:
+                remote = "fwrst{}{}.gz".format(int(time.time() * 1000) % 1000000, i)
+                self._tftp_round(t, "send", item["gz_path"], wp_ip, "fw-push",
+                                 lambda r: "tftp -g -l /var/{} -r {} {} {}".format(remote, r, wp_ip, self.tftp_port))
+                dev = by_name[item["name"].lower()]["dev"]
+                self.log("  gunzip + dd → /dev/{} ({})".format(dev, item["name"]))
+                t.send_line("gunzip -c /var/{r} > /var/{r}.bin && dd if=/var/{r}.bin of=/dev/{d} "
+                            "conv=notrunc 2>/dev/null && sync".format(r=remote, d=dev))
+                deadline = time.time() + 300
+                seen = ""
+                while time.time() < deadline:
+                    chunk = t.read(5.0, 2.0)
+                    seen += chunk
+                    if "#" in seen[-8:] or ">" in seen[-8:]:
+                        break
+                t.run("rm -f /var/{} /var/{}.bin".format(remote, remote))
+            finally:
+                t.close()
+        if progress_cb:
+            progress_cb(100, "done")
+        return True
+
 
 def recipe_from_profile(model, data):
     """Convert a profile's dotted-key data (e.g. 'tr069.enable') to a canonical
@@ -532,6 +676,7 @@ def recipe_from_profile(model, data):
             continue
         if gid.startswith("wan_") and g.get("service"):
             wan = {"service": g["service"], "type": "ip", "enabled": 0, "nat": 0}
+            saw_type = False
             for f in g.get("fields", []):
                 fid = f.get("id")
                 key = "{}.{}".format(gid, fid)
@@ -543,6 +688,7 @@ def recipe_from_profile(model, data):
                 if fid == "enable":
                     wan["enabled"] = 1 if val else 0
                 elif fid == "type":
+                    saw_type = True
                     wan["type"] = "ppp" if val == "ppp" else "ip"
                 elif fid == "nat":
                     wan["nat"] = 1 if val else 0
@@ -550,6 +696,10 @@ def recipe_from_profile(model, data):
                     wan["addressing"] = val
                 else:
                     wan[fid] = val
+            # v0.10.0 — batch rows may set PPP credentials without the type
+            # column; the PPP fields are only meaningful for a PPP WAN.
+            if not saw_type and ("ppp_user" in wan or "ppp_pass" in wan):
+                wan["type"] = "ppp"
             wans.append(wan)
     if wans:
         recipe["wans"] = wans

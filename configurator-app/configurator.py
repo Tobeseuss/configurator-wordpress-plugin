@@ -390,6 +390,7 @@ class App:
         self.host_entry.grid(row=1, column=1, sticky="w", padx=(16, 0))
         ttk.Button(mid, text=cfg_i18n.I18n.t("conn_test"), command=self.conn_test).grid(row=2, column=1, sticky="w", padx=(16, 0))
         ttk.Button(mid, text=cfg_i18n.I18n.t("detect"), command=self.detect).grid(row=3, column=1, sticky="w", padx=(16, 0))
+        ttk.Button(mid, text=cfg_i18n.I18n.t("fw_backup_btn"), command=self.fw_backup).grid(row=6, column=1, sticky="w", padx=(16, 0))
 
         # v0.8.2 — LAN IP used in the TFTP commands ('auto' = resolve via the
         # modem route; manual pick for exotic multi-NIC setups).
@@ -407,6 +408,22 @@ class App:
             row=4, column=0, rowspan=2, sticky="we", pady=8)
 
         mid.columnconfigure(0, weight=1)
+
+        # v0.10.0 — Batch (Excel) row + tool windows
+        batchf = ttk.Frame(self.root, padding=(8, 0))
+        batchf.pack(fill="x")
+        ttk.Button(batchf, text=cfg_i18n.I18n.t("batch_make_template"),
+                   command=self._make_batch_template).pack(side="left")
+        ttk.Button(batchf, text=cfg_i18n.I18n.t("batch_load"),
+                   command=self._load_batch).pack(side="left", padx=(6, 0))
+        ttk.Button(batchf, text=cfg_i18n.I18n.t("batch_browse"),
+                   command=self._browse_batch).pack(side="left", padx=(6, 0))
+        self.batch_lbl = ttk.Label(batchf, text=cfg_i18n.I18n.t("batch_none_loaded"), foreground="#555")
+        self.batch_lbl.pack(side="left", padx=12)
+        ttk.Button(batchf, text=cfg_i18n.I18n.t("profiles_window_title").split(" —")[0],
+                   command=self._open_profiles).pack(side="right")
+        ttk.Button(batchf, text=cfg_i18n.I18n.t("backups_window_title").split(" —")[0],
+                   command=self._open_backups).pack(side="right", padx=(0, 6))
 
         ttk.Label(self.root, text=cfg_i18n.I18n.t("log"), padding=(8, 0)).pack(anchor="w")
         self.log_box = scrolledtext.ScrolledText(self.root, height=16, font=("Consolas", 9))
@@ -520,9 +537,27 @@ class App:
     def _on_modem_match(self, info):
         """Watcher thread → the modem just connected and its model matches the
         GUI selection: preselect the default (Yara) profile and start the
-        10-second countdown."""
+        10-second countdown. v0.10.0 — with a batch file loaded the NEXT
+        PENDING row takes over (its profile column, or its inline fields)."""
         def ui():
             if not self._watch_enabled or self.busy:
+                return
+            batch_row = None
+            if getattr(self, "_batch", None):
+                batch_row = self._batch.next_pending()
+            if batch_row is not None:
+                self._batch_row = batch_row
+                model = self.current_model()
+                if model:
+                    matched = self._select_batch_profile(batch_row)
+                profile_name = (batch_row.get("profile") or "").strip() \
+                    or ((self.current_profile() or {}).get("name") if self.current_profile() else "")
+                self._play("modem_found")
+                self.log("🔔 " + cfg_i18n.I18n.t("auto_armed_fmt").format(
+                    model=info.get("model", "?"), serial=info.get("serial") or "—"))
+                self.log("  " + cfg_i18n.I18n.t("batch_next_fmt").format(
+                    rowno=batch_row.get("__rowno"), tag=(batch_row.get("tag") or "—")))
+                self._start_auto_countdown(profile_name or "batch")
                 return
             profile_name = self._select_default_profile()
             if not profile_name:
@@ -536,6 +571,20 @@ class App:
             self.root.after(0, ui)
         except (RuntimeError, tk.TclError):
             pass
+
+    def _select_batch_profile(self, row):
+        """If the batch row names a profile, select it in the combobox so the
+        countdown shows what will be applied; inline-field rows keep whatever
+        is selected (the row fields override at apply time)."""
+        pname = (row.get("profile") or "").strip()
+        if not pname:
+            return
+        pmap = getattr(self, "_profile_map", []) or []
+        items = list(self.profile_box["values"] or [])
+        for i, p in enumerate(pmap):
+            if (p.get("name") or "").strip().lower() == pname.lower() and i < len(items):
+                self.profile_box.current(i)
+                return p
 
     def _select_default_profile(self):
         """Pick the default (Yara) profile for the selected model and select it
@@ -825,6 +874,545 @@ class App:
 
         threading.Thread(target=wrapped, daemon=True).start()
 
+    # ---------- batch config via Excel (v0.10.0) ----------
+    def _model_with_profiles(self, model):
+        """Attach the model's profiles (user + global) under `_profiles` so
+        batch rows referencing a profile name can resolve offline."""
+        if not model:
+            return model
+        m = dict(model)
+        db = self.storage.load_db() or {}
+        mid = model.get("id")
+        m["_profiles"] = ([p for p in db.get("assignments", []) if p.get("model_id") == mid] +
+                          [p for p in db.get("profiles", []) if p.get("model_id") == mid])
+        return m
+
+    def _batch_update_label(self):
+        if not getattr(self, "_batch", None):
+            self.batch_lbl.config(text=cfg_i18n.I18n.t("batch_none_loaded"))
+            return
+        t = cfg_i18n.I18n.t
+        total = len(self._batch.rows)
+        done = sum(1 for r in self._batch.rows if self._batch.is_done(r))
+        self.batch_lbl.config(text="{}  ·  {}".format(
+            os.path.basename(self._batch.path),
+            t("batch_loaded_fmt").format(file="", total=total, pending=total - done, done=done)
+        ).replace("  —   —", " —"))
+
+    def _make_batch_template(self):
+        from tkinter import filedialog
+        from cfglib.batch import write_template
+        path = filedialog.asksaveasfilename(
+            defaultextension=".xlsx",
+            initialfile="Configurator-Batch-Template.xlsx",
+            filetypes=[("Excel", "*.xlsx")])
+        if not path:
+            return
+        db = self.storage.load_db() or {}
+        from cfglib.batch import field_headers
+        try:
+            write_template(path, db.get("models") or [])
+        except Exception as e:  # noqa: BLE001 — surfaced in the log
+            self.log("✗ template: {}".format(e))
+            return
+        n = len(field_headers(db.get("models") or []))
+        self.log("✓ " + cfg_i18n.I18n.t("batch_template_done_fmt").format(path=path))
+        self.log("  {} model(s) → {} setting column(s) + Fields sheet".format(len(db.get("models") or []), n))
+
+    def _load_batch(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title=cfg_i18n.I18n.t("batch_pick_title"),
+            filetypes=[("Excel", "*.xlsx"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            from cfglib.batch import BatchFile, BatchError
+            self._batch = BatchFile(path)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(cfg_i18n.I18n.t("batch_bad_file"), str(e))
+            return
+        self._batch_row = None
+        self._batch_update_label()
+        pending = self._batch.pending()
+        if pending:
+            r = pending[0]
+            self.log("✓ " + cfg_i18n.I18n.t("batch_loaded_fmt").format(
+                file=os.path.basename(path), total=len(self._batch.rows),
+                pending=len(pending), done=len(self._batch.rows) - len(pending)))
+            self.log("  " + cfg_i18n.I18n.t("batch_next_fmt").format(
+                rowno=r.get("__rowno"), tag=(r.get("tag") or "—")))
+
+    def _browse_batch(self):
+        """Search window over the loaded batch rows (v0.10.0 request #2):
+        find a row by any column and apply exactly THAT row to the modem."""
+        if not getattr(self, "_batch", None):
+            messagebox.showinfo("", cfg_i18n.I18n.t("batch_none_loaded"))
+            return
+        t = cfg_i18n.I18n.t
+        dlg = tk.Toplevel(self.root)
+        dlg.title(t("batch_browse"))
+        dlg.geometry("860x460")
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        search_row = ttk.Frame(frm)
+        search_row.pack(fill="x")
+        ttk.Label(search_row, text=t("batch_search")).pack(side="left")
+        var = tk.StringVar()
+        ent = ttk.Entry(search_row, textvariable=var, width=34)
+        ent.pack(side="left", padx=8)
+        attach_context_menu(ent, t)
+
+        cols = ("rowno", "status", "serial", "model", "tag", "profile", "address")
+        tree = ttk.Treeview(frm, columns=cols, show="headings", height=13)
+        widths = {"rowno": 44, "status": 210, "serial": 140, "model": 110,
+                  "tag": 140, "profile": 110, "address": 150}
+        for c in cols:
+            tree.heading(c, text=t("batch_" + c + "_col") if c != "rowno" else t("batch_rowno_col"))
+            tree.column(c, width=widths[c], anchor="w")
+        tree.pack(fill="both", expand=True, pady=(8, 6))
+
+        def refresh_view():
+            tree.delete(*tree.get_children())
+            for r in self._batch.search(var.get()):
+                tree.insert("", "end", iid=str(r["__rowno"]), values=(
+                    r["__rowno"], (r.get("status") or "—")[:40], (r.get("serial") or "—"),
+                    (r.get("model") or "—"), (r.get("tag") or "—"),
+                    (r.get("profile") or "—"), (r.get("address") or "—")))
+            if not tree.get_children():
+                tree.insert("", "end", values=(t("batch_search_empty"), "", "", "", "", "", ""))
+
+        var.trace_add("write", lambda *a: refresh_view())
+        refresh_view()
+
+        def pick(_e=None):
+            sel = tree.selection()
+            if not sel:
+                return
+            rowno = int(sel[0])
+            row = next((r for r in self._batch.rows if r["__rowno"] == rowno), None)
+            if row and not self._batch.is_done(row):
+                self._batch_row = row
+                self._batch_update_label()
+                self.log("▶ " + t("batch_next_fmt").format(
+                    rowno=rowno, tag=(row.get("tag") or "—")))
+                dlg.destroy()
+
+        ttk.Button(frm, text=t("batch_apply_selected"), command=pick).pack(side="left")
+        tree.bind("<Double-1>", pick)
+        ent.focus_set()
+
+    def _batch_recipe_or_skip(self, model, row):
+        """Recipe for the pending batch row against the DETECTED model.
+        Returns (recipe, None) or (None, note) when the row defines nothing
+        usable for this model."""
+        from cfglib.batch import model_field_keys, cell_value
+        m = self._model_with_profiles(model)
+        recipe, notes = self._batch.recipe_for(m, row)
+        keys = set(model_field_keys(model))
+        defined = [k for k in row if k in keys and cell_value(row, k)]
+        if not recipe or not defined:
+            return None, "; ".join(notes) or "empty row"
+        return recipe, None
+
+    def _batch_after_apply(self, model_name, serial, info, recipe_note=""):
+        """Write serial+model+status back INTO the Excel file (the next modem
+        can then never take this row) and continue the queue."""
+        row = getattr(self, "_batch_row", None)
+        if row is None or not getattr(self, "_batch", None):
+            return
+        self._batch.mark_done(row, serial, model_name, recipe_note)
+        self.log("💾 " + cfg_i18n.I18n.t("batch_row_applied_fmt").format(
+            rowno=row.get("__rowno"), serial=serial or "—", file=os.path.basename(self._batch.path)))
+        self._batch_row = None
+        self._batch_update_label()
+        # install-log integration: address column filled → automatic record
+        addr = (row.get("address") or "").strip()
+        if addr:
+            rec = {"serial": serial or "", "model": model_name or "",
+                   "hw": (info or {}).get("hw", ""), "sw": (info or {}).get("sw", ""),
+                   "profile": (row.get("profile") or "batch"), "address": addr,
+                   "date": time.strftime("%Y-%m-%d"), "time": time.strftime("%H:%M:%S")}
+            try:
+                path, n = self.storage.append_install_record(rec)
+                self.log("💾 " + cfg_i18n.I18n.t("install_saved_fmt").format(n=n, path=path))
+            except Exception:  # noqa: BLE001 — never block the queue
+                pass
+        nxt = self._batch.next_pending()
+        if nxt:
+            self.log("▶ " + cfg_i18n.I18n.t("batch_next_fmt").format(
+                rowno=nxt.get("__rowno"), tag=(nxt.get("tag") or "—")))
+
+    # ---------- tool windows (v0.10.0): backups / profiles ----------
+    def _open_backups(self):
+        t = cfg_i18n.I18n.t
+        dlg = tk.Toplevel(self.root)
+        dlg.title(t("backups_window_title"))
+        dlg.geometry("780x420")
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        cols = ("file", "serial", "model", "created", "size")
+        widths = {"file": 300, "serial": 140, "model": 110, "created": 160, "size": 90}
+        tree = ttk.Treeview(frm, columns=cols, show="headings", height=14)
+        for c in cols:
+            tree.heading(c, text=t("backups_col_" + c))
+            tree.column(c, width=widths[c], anchor="w")
+        tree.pack(fill="both", expand=True)
+
+        def items():
+            tree.delete(*tree.get_children())
+            data = self.storage.list_backups()
+            for b in data:
+                tree.insert("", "end", iid=b["file"], values=(
+                    b["file"], b["serial"] or "—", b["model"] or "—",
+                    b["created"].replace("T", " "), "{} KB".format(b["size"] // 1024)))
+            if not data:
+                tree.insert("", "end", values=(t("backups_empty"), "", "", "", ""))
+
+        def by_file():
+            sel = tree.selection()
+            return sel[0] if sel else None
+
+        def do_delete():
+            f = by_file()
+            if not f:
+                return
+            if not messagebox.askyesno("", t("backups_delete_confirm").format(file=f)):
+                return
+            self.storage.delete_backup(f)
+            items()
+            self.log("🗑 " + t("backups_deleted_fmt").format(file=f))
+
+        def do_open():
+            try:
+                if os.name == "nt":
+                    os.startfile(str(self.storage.backups))  # noqa: S606
+                elif sys.platform == "darwin":
+                    subprocess.Popen(["open", str(self.storage.backups)])
+                else:
+                    subprocess.Popen(["xdg-open", str(self.storage.backups)])
+            except OSError as e:
+                messagebox.showerror("", str(e))
+
+        def do_restore():
+            f = by_file()
+            if not f:
+                return
+            for b in self.storage.list_backups():
+                if b["file"] == f and not b["restorable"]:
+                    messagebox.showwarning("", t("backups_not_restorable"))
+                    return
+            if not messagebox.askyesno(
+                    "", t("backups_restore_confirm").format(file=f, host=self.host_entry.get().strip())):
+                return
+            dlg.destroy()
+            self.run_threaded(lambda: self._restore_bundle(os.path.join(str(self.storage.backups), f), f))
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(6, 0))
+        ttk.Button(btns, text=t("backups_restore"), command=do_restore).pack(side="left")
+        ttk.Button(btns, text=t("backups_delete"), command=do_delete).pack(side="left", padx=6)
+        ttk.Button(btns, text=t("backups_open"), command=do_open).pack(side="left", padx=6)
+        ttk.Button(btns, text=t("profiles_refresh"), command=items).pack(side="left", padx=6)
+        items()
+
+    def _restore_bundle(self, path, name):
+        """Worker: safety-backup the CURRENT modem state, then write the bundle
+        config back and reboot (v0.10.0 — visible, manageable restores)."""
+        try:
+            host = self.host_entry.get().strip()
+            model = self.current_model() or {}
+            self.engine = cfg_engine.Engine(host, model, log_cb=self.log)
+            work_dir = str(self.storage.base / "tmp")
+            os.makedirs(work_dir, exist_ok=True)
+            self.set_progress(5)
+            self.log("▶ restore: {} → {}".format(name, host))
+            # pick the best payload: the pushed gz, else the first raw pull
+            import zipfile
+            payload = None
+            with zipfile.ZipFile(path) as z:
+                names = z.namelist()
+                if "hw_ctree.xml.gz" in names:
+                    payload = work_dir + "/restore-payload.gz"
+                    with open(payload, "wb") as fo:
+                        fo.write(z.read("hw_ctree.xml.gz"))
+                elif "raw-0" in names:
+                    payload = work_dir + "/restore-payload-raw0.bin"
+                    with open(payload, "wb") as fo:
+                        fo.write(z.read("raw-0"))
+            if not payload:
+                raise RuntimeError(cfg_i18n.I18n.t("backups_not_restorable"))
+            self.engine.restore_only(payload, self._selected_wp_ip())
+            self.set_progress(60)
+            self.engine.flash()
+            back = self.engine.wait_for_reboot(
+                deadline_s=420, poll_s=10,
+                log_cb=lambda m: self.log(cfg_i18n.I18n.t("waiting_reboot_fmt").format(elapsed=m)),
+                progress_cb=self.set_progress)
+            if back is None:
+                raise RuntimeError(cfg_i18n.I18n.t("no_reboot_back"))
+            self.set_progress(100)
+            self.log("✔ " + cfg_i18n.I18n.t("backups_restored_fmt"))
+            self._play("apply_success")
+        except Exception as e:  # noqa: BLE001
+            self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._play("apply_fail")
+
+    def _open_profiles(self):
+        """Define profiles for the installed modem IN THE APP and sync them to
+        the user panel through the API key (v0.10.0 request #3)."""
+        t = cfg_i18n.I18n.t
+        if not self.creds:
+            messagebox.showwarning("", t("profiles_offline"))
+            return
+        dlg = tk.Toplevel(self.root)
+        dlg.title(t("profiles_window_title"))
+        dlg.geometry("560x430")
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text=t("models")).pack(anchor="w")
+        mvar = tk.StringVar()
+        mbox = ttk.Combobox(frm, textvariable=mvar, state="readonly", width=40)
+        mbox.pack(fill="x", pady=(0, 8))
+        db = self.storage.load_db() or {}
+        models = db.get("models") or []
+        names = ["{} ({})".format(m.get("display_name") or m.get("base_model"),
+                                  m.get("sw_hint") or "?") for m in models]
+        mbox["values"] = names
+        if names:
+            # preselect the GUI's current model when possible
+            try:
+                cur = self.model_box.current()
+                mbox.current(cur if 0 <= cur < len(names) else 0)
+            except Exception:  # noqa: BLE001
+                mbox.current(0)
+        ttk.Label(frm, text=t("profiles_scope_user")).pack(anchor="w")
+        lst = ttk.Treeview(frm, columns=("id", "name", "default"), show="headings", height=9)
+        for c, w in (("id", 46), ("name", 320), ("default", 90)):
+            lst.heading(c, text={"id": "ID", "name": t("profiles_name"),
+                                 "default": t("profiles_default")}[c])
+            lst.column(c, width=w, anchor="w")
+        lst.pack(fill="both", expand=True, pady=(2, 6))
+
+        def user_profiles():
+            mid = models[mbox.current()].get("id") if models and mbox.current() >= 0 else 0
+            mine = [p for p in db.get("assignments", []) if p.get("model_id") == mid]
+            glob = [p for p in db.get("profiles", []) if p.get("model_id") == mid]
+            lst.delete(*lst.get_children())
+            for p in mine:
+                _iid = "u{}".format(p.get("id") if p.get("id") is not None else "x")
+                lst.insert("", "end", iid=_iid,
+                           values=(p.get("id"), p.get("name"), "✓" if p.get("is_default") else "—"))
+            for p in glob:
+                _iid = "g{}".format(p.get("id") if p.get("id") is not None else "x")
+                if lst.exists(_iid):
+                    continue  # defensive: synced ids must be unique per scope
+                lst.insert("", "end", iid=_iid,
+                           values=(p.get("id"), "· " + (p.get("name") or ""), "✓" if p.get("is_default") else "—"))
+
+        mbox.bind("<<ComboboxSelected>>", lambda e: user_profiles())
+        user_profiles()
+
+        def do_new():
+            if not models:
+                return
+            model = models[mbox.current()]
+            dlg2 = tk.Toplevel(dlg)
+            dlg2.title(t("profiles_new"))
+            dlg2.geometry("600x470")
+            f2 = ttk.Frame(dlg2, padding=10)
+            f2.pack(fill="both", expand=True)
+            ttk.Label(f2, text="{}: {}".format(t("models"), model.get("display_name"))).pack(anchor="w")
+            name_row = ttk.Frame(f2)
+            name_row.pack(fill="x", pady=4)
+            ttk.Label(name_row, text=t("profiles_name")).pack(side="left")
+            name_in = ttk.Entry(name_row, width=28)
+            name_in.pack(side="left", padx=8)
+            def_var = tk.BooleanVar()
+            ttk.Checkbutton(f2, text=t("profiles_default"), variable=def_var).pack(anchor="w")
+            ttk.Label(f2, text=t("profiles_group_hint"), foreground="#555").pack(anchor="w")
+            body = ttk.Frame(f2)
+            body.pack(fill="both", expand=True, pady=4)
+            canvas = tk.Canvas(body, highlightthickness=0)
+            sb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
+            inner = ttk.Frame(canvas)
+            inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas.create_window((0, 0), window=inner, anchor="nw")
+            canvas.configure(yscrollcommand=sb.set)
+            canvas.pack(side="left", fill="both", expand=True)
+            sb.pack(side="right", fill="y")
+            inputs = []
+            schema = model.get("schema") or {}
+            for g in schema.get("groups") or []:
+                ttk.Label(inner, text=g.get("title") or g.get("id"), font=("", 9, "bold")).pack(anchor="w", pady=(8, 0))
+                for f in g.get("fields", []):
+                    row = ttk.Frame(inner)
+                    row.pack(fill="x", pady=1)
+                    ttk.Label(row, text=f.get("label") or f.get("id"), width=34).pack(side="left")
+                    if f.get("type") == "bool":
+                        v = tk.StringVar(value="0")
+                        cb = ttk.Checkbutton(row, variable=v, onvalue="1", offvalue="0")
+                        cb.pack(side="left")
+                        inputs.append((g.get("id"), f, v))
+                    else:
+                        e = ttk.Entry(row, width=26, show="•" if f.get("type") == "secret" else "")
+                        e.pack(side="left")
+                        if f.get("value"):
+                            e.insert(0, str(f.get("value")))
+                        inputs.append((g.get("id"), f, e))
+
+            def do_save():
+                name = name_in.get().strip()
+                if not name:
+                    messagebox.showwarning("", t("profiles_need_name"), parent=dlg2)
+                    return
+                data = {}
+                for gid, f, w in inputs:
+                    val = w.get() if hasattr(w, "get") else ("1" if w.get() else "0")
+                    if val not in ("", None):
+                        data["{}.{}".format(gid, f.get("id"))] = val
+                btn.config(state="disabled")
+                def worker():
+                    try:
+                        client = cfg_api.ApiClient(self.creds["api_base"], self.creds["api_key"], timeout=30)
+                        res = client.save_user_profile(model.get("id"), name, data, 1 if def_var.get() else 0)
+                        self.root.after(0, lambda: (
+                            self.log("✓ " + t("profiles_saved_fmt").format(name=name, id=res.get("id", "?"))),
+                            self._play("saved"), dlg2.destroy(), user_profiles()))
+                    except Exception as e:  # noqa: BLE001
+                        self.root.after(0, lambda: (messagebox.showerror("", str(e), parent=dlg2),
+                                                    btn.config(state="normal")))
+                threading.Thread(target=worker, daemon=True).start()
+            btn = ttk.Button(f2, text=t("profiles_save"), command=do_save)
+            btn.pack(anchor="w", pady=(8, 0))
+
+        def do_delete():
+            sel = lst.selection()
+            if not sel or not sel[0].startswith("u"):
+                return  # panel-managed (global) profiles are admin territory
+            pid = int(sel[0][1:])
+            def worker():
+                try:
+                    client = cfg_api.ApiClient(self.creds["api_base"], self.creds["api_key"], timeout=30)
+                    client.delete_user_profile(pid)
+                    self.root.after(0, lambda: (self.log("🗑 " + t("profiles_deleted")), user_profiles()))
+                except Exception as e:  # noqa: BLE001
+                    self.root.after(0, lambda: messagebox.showerror("", str(e), parent=dlg))
+            threading.Thread(target=worker, daemon=True).start()
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x")
+        ttk.Button(btns, text=t("profiles_new"), command=do_new).pack(side="left")
+        ttk.Button(btns, text=t("profiles_delete"), command=do_delete).pack(side="left", padx=6)
+        ttk.Button(btns, text=t("profiles_refresh"), command=user_profiles).pack(side="left", padx=6)
+
+    # ---------- firmware backup / restore (v0.10.0) ----------
+    def fw_backup(self):
+        if not messagebox.askyesno("", cfg_i18n.I18n.t("fw_backup_confirm")):
+            return
+        self.run_threaded(self._fw_backup)
+
+    def _fw_backup(self):
+        try:
+            host = self.host_entry.get().strip()
+            model = self.current_model() or {}
+            self.engine = cfg_engine.Engine(host, model, log_cb=self.log)
+            info = self.engine.detect()
+            work_dir = str(self.storage.base / "tmp")
+            os.makedirs(work_dir, exist_ok=True)
+            self.set_progress(3)
+            res = self.engine.firmware_backup(
+                work_dir, wp_ip=self._selected_wp_ip(),
+                progress_cb=lambda pct, what: (
+                    self.set_progress(min(90, pct)),
+                    self.log("⚙ " + cfg_i18n.I18n.t("fw_progress_fmt").format(pct=pct, what=what))))
+            self.set_progress(95)
+            path = self.storage.save_firmware_archive(
+                info.get("model") or model.get("base_model") or "modem", info.get("sw") or "",
+                res["parts"], mtd_txt=res.get("mtd_txt", ""), serial=info.get("serial") or "")
+            self.set_progress(100)
+            self.log("💾 " + cfg_i18n.I18n.t("fw_backup_done_fmt").format(
+                path=path, parts=len(res["parts"]), bank=(res.get("bank") or "?").upper()))
+            self._play("apply_success")
+            self._upload_backup_online(path, host, info.get("model") or "", note="firmware")
+        except Exception as e:  # noqa: BLE001
+            self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._play("apply_fail")
+
+    def fw_restore(self):
+        """Advanced — offered from the Backups window (firmware archives tab)."""
+        t = cfg_i18n.I18n.t
+        archs = self.storage.list_firmware_archives()
+        if not archs:
+            messagebox.showinfo(t("fw_window_title"), t("fw_empty"))
+            return
+        dlg = tk.Toplevel(self.root)
+        dlg.title(t("fw_window_title"))
+        dlg.geometry("640x300")
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        tree = ttk.Treeview(frm, columns=("file", "size"), show="headings", height=10)
+        tree.heading("file", text=t("backups_col_file"))
+        tree.heading("size", text=t("backups_col_size"))
+        tree.column("file", width=430)
+        tree.column("size", width=120)
+        tree.pack(fill="both", expand=True)
+        for a in archs:
+            tree.insert("", "end", iid=a["file"], values=(a["file"], "{} MB".format(a["size"] // 1048576)))
+
+        def go():
+            sel = tree.selection()
+            if not sel:
+                return
+            fname = sel[0]
+            if not messagebox.askyesno(t("fw_restore_title"),
+                                       t("fw_restore_confirm").format(file=fname)):
+                return
+            dlg.destroy()
+            self.run_threaded(lambda: self._fw_restore(
+                str(self.storage.fw_dir() / fname), fname))
+
+        ttk.Button(frm, text=t("fw_restore_selected"), command=go).pack(anchor="w", pady=(8, 0))
+
+    def _fw_restore(self, path, name):
+        """Worker: unpack the archive and write every stored partition with the
+        engine's safety gates (active bank + protected partitions refused)."""
+        try:
+            import zipfile
+            host = self.host_entry.get().strip()
+            model = self.current_model() or {}
+            self.engine = cfg_engine.Engine(host, model, log_cb=self.log)
+            work_dir = str(self.storage.base / "tmp")
+            os.makedirs(work_dir, exist_ok=True)
+            plan = []
+            with zipfile.ZipFile(path) as z:
+                for n in z.namelist():
+                    if not n.endswith(".gz") or n == "meta.json.gz":
+                        continue
+                    m = n[:-3]  # mtd11-rootfsA
+                    parts = m.split("-", 1)
+                    if len(parts) != 2:
+                        continue
+                    dest = os.path.join(work_dir, "fwrestore-" + n)
+                    with open(dest, "wb") as fo:
+                        fo.write(z.read(n))
+                    plan.append({"dev": parts[0], "name": parts[1], "gz_path": dest})
+            if not plan:
+                raise RuntimeError("no partition images in " + name)
+            self.log("▶ fw restore: {} ({} partition(s))".format(name, len(plan)))
+            self.set_progress(5)
+            self.engine.firmware_restore(
+                plan, wp_ip=self._selected_wp_ip(),
+                progress_cb=lambda pct, what: (
+                    self.set_progress(min(92, pct)),
+                    self.log("⚙ " + cfg_i18n.I18n.t("fw_progress_fmt").format(pct=pct, what=what))))
+            self.set_progress(100)
+            self.log("✔ fw restore written — reboot the modem to switch banks if needed")
+            self._play("apply_success")
+        except Exception as e:  # noqa: BLE001
+            self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._play("apply_fail")
+
     # ---------- actions ----------
     def refresh_db(self):
         self.run_threaded(self._refresh_db)
@@ -892,14 +1480,27 @@ class App:
         try:
             model = self.current_model()
             profile = self.current_profile()
-            if not model or not profile:
+            batch_row = getattr(self, "_batch_row", None)
+            if batch_row is not None:
+                recipe, skip_note = self._batch_recipe_or_skip(model, batch_row)
+                if recipe is None:
+                    # nothing defined for THIS model → consume the row politely
+                    self.log("⚠ " + cfg_i18n.I18n.t("batch_row_skip_fmt").format(
+                        rowno=batch_row.get("__rowno"), note=skip_note))
+                    self._batch.mark_skipped(batch_row, skip_note)
+                    self._batch_row = None
+                    self._batch_update_label()
+                    return
+                profile = profile or {"name": (batch_row.get("profile") or "batch row")}
+            elif not model or not profile:
                 self.log("✗ no model/profile")
                 return
             if not self.creds:
                 raise RuntimeError(cfg_i18n.I18n.t("err_key"))
             host = self.host_entry.get().strip()
             self.engine = cfg_engine.Engine(host, model, log_cb=self.log)
-            recipe = cfg_engine.recipe_from_profile(model, profile.get("data") or {})
+            if batch_row is None:
+                recipe = cfg_engine.recipe_from_profile(model, profile.get("data") or {})
             recipe["fw_backup_enable"] = False
             work_dir = str(self.storage.base / "tmp")
             os.makedirs(work_dir, exist_ok=True)
@@ -916,6 +1517,26 @@ class App:
             wp_ip = self._selected_wp_ip()
             if wp_ip:
                 self.storage.set_setting("lan_ip", wp_ip)  # typed manual pick persists too
+            if batch_row is not None:
+                # v0.10.0 — empty rows mean 'keep the modem's own defaults';
+                # when the recipe carries no TR-069 change and no WAN change
+                # there is nothing to push — record and move on.
+                has_acs = any(k in recipe for k in (
+                    "acs_enable", "acs_url", "acs_user", "acs_pass", "cr_user", "cr_pass",
+                    "inform_interval", "inform_time", "dscp"))
+                if not has_acs and not (recipe.get("wans") or []) and not recipe.get("wifi_apply"):
+                    self.log("ℹ batch row #{r}: no modem-touching fields — recording only".format(
+                        r=batch_row.get("__rowno")))
+                    info = {"serial": "", "hw": "", "sw": ""}
+                    try:
+                        d = self.engine.detect()
+                        info.update({"serial": d.get("serial") or "", "hw": d.get("hw", ""), "sw": d.get("sw", "")})
+                    except Exception:  # noqa: BLE001 — recording must not fail
+                        pass
+                    self._batch_after_apply(model.get("base_model", ""), info.get("serial"), info)
+                    self.set_progress(100)
+                    self._play("saved")
+                    return
             result = self.engine.prepare(recipe, wp_ip, work_dir)
             self._play("apply_start")
             self.set_progress(45)
@@ -949,14 +1570,20 @@ class App:
             self.log("✔ " + cfg_i18n.I18n.t("done"))
             self._play("apply_success")
             # Principle 8 — local backup always (fully offline) + optional online upload when online
-            bundle = self._save_local_backup(model, result)
-            self._upload_backup_online(bundle, host, model.get("base_model", ""))
-            # v0.9.0 — remember the serial so the post-reboot watcher transition
-            # does not re-trigger the auto-apply, then ask for the install address
             info = result.get("info") or {}
             serial = (info.get("serial") or "").strip().upper()
+            bundle = self._save_local_backup(model, result, serial=serial)
+            self._upload_backup_online(bundle, host, model.get("base_model", ""), serial=serial)
+            # v0.9.0 — remember the serial so the post-reboot watcher transition
+            # does not re-trigger the auto-apply, then ask for the install address
             if serial and getattr(self, "_watcher", None):
                 self._watcher.note_applied(serial)
+            if batch_row is not None:
+                # v0.10.0 — consume the row (serial+model written INTO the Excel
+                # file) and line up the next one; the address column, when the
+                # operator filled it, lands in the install log automatically.
+                self._batch_after_apply(model.get("base_model", ""), serial, info)
+                return
             profile_name = profile.get("name") or ""
             self.root.after(0, lambda: self._ask_install_info(info, profile_name))
         except Exception as e:
@@ -964,8 +1591,11 @@ class App:
             self._play("apply_fail")
         # busy reset is centralized in run_threaded (v0.7.4)
 
-    def _save_local_backup(self, model, result):
-        """Save the offline backup bundle (Principle 8 — local, no internet needed)."""
+    def _save_local_backup(self, model, result, serial=""):
+        """Save the offline backup bundle (Principle 8 — local, no internet needed).
+        v0.10.0 — the bundle file is keyed by the modem's SERIAL (falls back to
+        the host) and carries it in the meta, so the Backups window can group
+        and restore per device."""
         try:
             gz_bytes = None
             if result.get("config_gz_path"):
@@ -984,23 +1614,26 @@ class App:
                 boardinfo=board, deviceinfo="{} / {}".format(
                     (result.get("info") or {}).get("hw", ""), (result.get("info") or {}).get("sw", "")),
                 extra_files=[("raw-{}".format(n), rp)
-                             for n, (_, rp) in enumerate(result.get("raw_backups") or [])])
+                             for n, (_, rp) in enumerate(result.get("raw_backups") or [])],
+                serial=serial, info=result.get("info") or {})
             self.log("💾 " + cfg_i18n.I18n.t("backup_local_fmt").format(path))
             return path
         except Exception as e:
             self.log("✗ backup: {}".format(e))
             return None
 
-    def _upload_backup_online(self, bundle_path, host, model_name):
+    def _upload_backup_online(self, bundle_path, host, model_name, serial="", note=""):
         """OPTIONAL online extra (Principle 8): copy the bundle to the site.
-        Best-effort with a short timeout — offline failure is silent and harmless."""
+        Best-effort with a short timeout — offline failure is silent and harmless.
+        v0.10.0 — carries the serial so the server files it per device."""
         if not bundle_path or not self.creds:
             return
         try:
             client = cfg_api.ApiClient(self.creds["api_base"], self.creds["api_key"], timeout=30)
             res = client.upload_backup(
                 str(bundle_path), host=host, model=model_name,
-                created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                serial=serial, note=note)
             self.license.record_check()  # every valid server-side call counts as a check-in
             self.log("☁ " + cfg_i18n.I18n.t("backup_online_fmt").format(res.get("file", "?")))
         except Exception:

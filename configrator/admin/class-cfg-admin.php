@@ -59,6 +59,15 @@ class Configrator_Admin {
 
         public static function handle_download_bundle() {
                 self::guard_backup_action( 'cfg_backup_dl' );
+                // v0.10.0 — scope=remote → دانلود بکاپ آپلودی برنامهٔ دسکتاپ (user-N/remote-….zip).
+                $scope = sanitize_text_field( isset( $_GET['scope'] ) ? $_GET['scope'] : '' );
+                if ( 'remote' === $scope ) {
+                        $file = isset( $_GET['file'] ) ? sanitize_text_field( $_GET['file'] ) : '';
+                        if ( ! preg_match( '/^user-\d+\/remote-[A-Za-z0-9\-\.]+\.zip$/', $file ) ) {
+                                wp_die( 'file نامعتبر است' );
+                        }
+                        self::stream_file( Configrator_Plugin::storage_path( 'remote-backups/' . $file ), basename( $file ) );
+                }
                 $id = preg_replace( '/[^a-z0-9\-]/i', '', isset( $_GET['id'] ) ? sanitize_text_field( $_GET['id'] ) : '' );
                 self::stream_file( Configrator_Backup::dir() . '/' . $id . '.zip', $id . '.zip' );
         }
@@ -231,6 +240,9 @@ class Configrator_Admin {
                                 <button type="button" class="cfg-btn" id="cfg-bk-refresh"><?php Configrator_I18n::e( 'refresh' ); ?></button>
                         </div>
                         <div id="cfg-bk-list"><p>در حال بارگذاری…</p></div>
+
+                        <h2>بکاپ‌های آپلودی برنامهٔ دسکتاپ (بر اساس سریال مودم)</h2>
+                        <div id="cfg-bk-remote-list"><p>در حال بارگذاری…</p></div>
 
                         <h2>آرشیو فریمور</h2>
                         <div id="cfg-fw-list"><p>در حال بارگذاری…</p></div>

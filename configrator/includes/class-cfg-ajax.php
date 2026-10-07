@@ -99,6 +99,11 @@ class Configrator_Ajax {
                         'callback' => array( __CLASS__, 'route_backup_delete' ),
                         'args'     => array( 'id' => array( 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ) ),
                 ) ) );
+                register_rest_route( 'configrator/v1', '/backups/remote-delete', array_merge( $admin, array(
+                        'methods'  => 'POST',
+                        'callback' => array( __CLASS__, 'route_backup_remote_delete' ),
+                        'args'     => array( 'file' => array( 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ) ),
+                ) ) );
                 register_rest_route( 'configrator/v1', '/backups/restore', array_merge( $admin, array(
                         'methods'  => 'POST',
                         'callback' => array( __CLASS__, 'route_backup_restore' ),
@@ -448,7 +453,35 @@ class Configrator_Ajax {
                         }
                         return rest_ensure_response( array( 'ok' => true, 'id' => $id ) );
                 }
-                return rest_ensure_response( array( 'ok' => true, 'models' => Configrator_DB::get_models() ) );
+                // v0.10.0 — شناسه‌ها به‌صورت عددی برگردند (SQLite/PDO رشته برمی‌گرداند
+                // و مقایسهٔ سخت‌گیرانهٔ JS روی پروفایل‌ها را می‌شکست — باگ «خطای انتخاب مدل»). 
+                $models = array();
+                foreach ( (array) Configrator_DB::get_models() as $m ) {
+                        $models[] = self::normalize_model_row( $m );
+                }
+                return rest_ensure_response( array( 'ok' => true, 'models' => $models ) );
+        }
+
+        /**
+         * ردیف مدل با تایپ‌های درست (id/wifi عددی، schema آرایه) — v0.10.0.
+         */
+        public static function normalize_model_row( $m ) {
+                return array(
+                        'id'           => (int) $m['id'],
+                        'slug'         => $m['slug'],
+                        'brand'        => $m['brand'],
+                        'base_model'   => $m['base_model'],
+                        'display_name' => $m['display_name'],
+                        'wifi'         => ( $m['wifi'] === null ? null : (int) $m['wifi'] ),
+                        'engine'       => $m['engine'],
+                        'config_main'  => $m['config_main'],
+                        'config_backup' => $m['config_backup'],
+                        'sw_hint'      => $m['sw_hint'],
+                        'schema_json'  => $m['schema_json'],
+                        'docs'         => $m['docs'],
+                        'created_at'   => $m['created_at'] ?? '',
+                        'updated_at'   => $m['updated_at'] ?? '',
+                );
         }
 
         public static function route_model_single( WP_REST_Request $req ) {
@@ -483,9 +516,29 @@ class Configrator_Ajax {
                 }
                 $model_id = (int) $req->get_param( 'model_id' );
                 if ( $model_id > 0 ) {
-                        return rest_ensure_response( array( 'ok' => true, 'profiles' => Configrator_DB::get_profiles( $model_id ) ) );
+                        // v0.10.0 — id/model_id عددی باشند (سازگاری SQLite/PDO با JS).
+                        $profiles = array();
+                        foreach ( (array) Configrator_DB::get_profiles( $model_id ) as $p ) {
+                                $profiles[] = self::normalize_profile_row( $p );
+                        }
+                        return rest_ensure_response( array( 'ok' => true, 'profiles' => $profiles ) );
                 }
                 return new WP_Error( 'configrator_profiles', 'model_id الزامی است', array( 'status' => 200 ) );
+        }
+
+        /**
+         * ردیف پروفایل با تایپ‌های درست — v0.10.0.
+         */
+        public static function normalize_profile_row( $p ) {
+                return array(
+                        'id'         => (int) $p['id'],
+                        'model_id'   => (int) $p['model_id'],
+                        'name'       => $p['name'],
+                        'is_default' => (int) $p['is_default'],
+                        'data_json'  => $p['data_json'],
+                        'created_at' => $p['created_at'] ?? '',
+                        'updated_at' => $p['updated_at'] ?? '',
+                );
         }
 
         public static function route_profile_single( WP_REST_Request $req ) {
@@ -551,7 +604,11 @@ class Configrator_Ajax {
                 if ( $user_id <= 0 ) {
                         return new WP_Error( 'configrator_uprof', 'user_id الزامی است', array( 'status' => 200 ) );
                 }
-                return rest_ensure_response( array( 'ok' => true, 'profiles' => Configrator_DB::get_user_profiles( $user_id ) ) );
+                $profiles = array();
+                foreach ( (array) Configrator_DB::get_user_profiles( $user_id ) as $p ) {
+                        $profiles[] = self::normalize_profile_row( $p );
+                }
+                return rest_ensure_response( array( 'ok' => true, 'profiles' => $profiles ) );
         }
 
         public static function route_user_profile_single( WP_REST_Request $req ) {
@@ -569,12 +626,57 @@ class Configrator_Ajax {
         /* ---------------- بکاپ‌ها و بازیابی ---------------- */
 
         public static function route_backups() {
+                // v0.10.0 — بکاپ‌های آپلودی برنامهٔ دسکتاپ (remote-backups هر کاربر)
+                // هم در همین صفحه فهرست و قابل مدیریت می‌شوند.
+                $remote = array();
+                $base = Configrator_Plugin::storage_path( 'remote-backups' );
+                foreach ( (array) glob( $base . '/user-*/remote-*.zip' ) as $f ) {
+                        $meta = array();
+                        $meta_file = $f . '.json';
+                        if ( is_file( $meta_file ) ) {
+                                $meta = json_decode( (string) file_get_contents( $meta_file ), true ) ?: array();
+                        }
+                        $rel = substr( $f, strlen( $base ) + 1 ); // user-N/remote-…zip
+                        $user = '';
+                        if ( preg_match( '/user-(\d+)/', $rel, $mm ) ) {
+                                $u = get_userdata( (int) $mm[1] );
+                                $user = $u ? $u->user_login : ( 'user-' . $mm[1] );
+                        }
+                        $remote[] = array(
+                                'file'   => $rel,
+                                'serial' => (string) ( $meta['serial'] ?? '' ),
+                                'model'  => (string) ( $meta['model'] ?? '' ),
+                                'host'   => (string) ( $meta['host'] ?? '' ),
+                                'created' => (string) ( $meta['created'] ?? gmdate( 'Y-m-d H:i:s', (int) filemtime( $f ) ) ),
+                                'user'   => $user,
+                                'size'   => (int) filesize( $f ),
+                        );
+                }
+                usort( $remote, function ( $a, $b ) { return strcmp( $b['created'], $a['created'] ); } );
                 return rest_ensure_response( array(
                         'ok'       => true,
                         'bundles'  => Configrator_Backup::list_bundles(),
                         'firmware' => Configrator_Backup::fw_list(),
+                        'remote'   => $remote,
                         'retention' => (int) Configrator_Settings::get( 'backup_retention_hours' ),
                 ) );
+        }
+
+        /**
+         * حذف بکاپ آپلودی برنامهٔ دسکتاپ (admin) — v0.10.0.
+         */
+        public static function route_backup_remote_delete( WP_REST_Request $req ) {
+                $file = (string) $req->get_param( 'file' );
+                // فقط user-N/remote-…zip مجاز است (ضد path traversal).
+                if ( ! preg_match( '/^user-\d+\/remote-[A-Za-z0-9\-\.]+\.zip$/', $file ) ) {
+                        return new WP_Error( 'configrator_backups', 'file نامعتبر است', array( 'status' => 200 ) );
+                }
+                $path = Configrator_Plugin::storage_path( 'remote-backups/' . $file );
+                $deleted = is_file( $path ) ? @unlink( $path ) : false;
+                if ( $deleted && is_file( $path . '.json' ) ) {
+                        @unlink( $path . '.json' );
+                }
+                return rest_ensure_response( array( 'ok' => $deleted ) );
         }
 
         public static function route_backup_delete( WP_REST_Request $req ) {

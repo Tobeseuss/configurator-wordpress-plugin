@@ -109,24 +109,30 @@ class Storage:
         except Exception:
             return False
 
-    # --- local backup bundles ---
+    # --- local backup bundles (v0.10.0 — keyed by the modem's SERIAL) ---
     def save_backup_bundle(self, host, model, config_xml, config_gz_bytes, boardinfo=None, deviceinfo="",
-                           extra_files=None):
+                           extra_files=None, serial="", info=None):
         """Minimal zip bundle (config + meta) saved locally. Returns path.
 
         v0.7.5: extra_files — list of (arcname, path) raw files (e.g. the
         format-agnostic raw pulls of hw_ctree.xml / hw_ctree_bak.xml, which may
         be the device's native encrypted container — still a valid restore
-        point because the device re-loads its own native format)."""
+        point because the device re-loads its own native format).
+        v0.10.0: bundles are NAMED and INDEXED by the modem's serial number
+        (falls back to the host address when the serial is unknown), so the
+        Backups window can group/restore/delete per device."""
         import zipfile
         from datetime import datetime
         stamp = datetime.utcnow().strftime("%Y%m%d-%H%M%S")
-        bid = "bundle-{}-{}".format(host.replace(".", "-"), stamp)
+        key = (serial or "").strip().upper().replace(" ", "-") or host.replace(".", "-")
+        bid = "bundle-{}-{}".format(key, stamp)
         path = self.backups / "{}.zip".format(bid)
+        meta = {
+            "id": bid, "host": host, "model": model, "serial": (serial or "").strip().upper(),
+            "created": datetime.utcnow().isoformat(), "info": info or {},
+        }
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("meta.json", json.dumps({
-                "id": bid, "host": host, "model": model, "created": datetime.utcnow().isoformat(),
-            }, ensure_ascii=False, indent=2))
+            z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
             if config_xml:
                 z.writestr("hw_ctree.xml", config_xml)
             if config_gz_bytes:
@@ -141,6 +147,85 @@ class Storage:
                 except OSError:
                     pass
         return path
+
+    def list_backups(self):
+        """All local bundles, newest first: [{file, path, meta, serial, model,
+        host, created, size, restorable}]. restorable = the bundle carries a
+        config payload we can push back to a modem."""
+        import zipfile
+        out = []
+        for p in sorted(self.backups.glob("bundle-*.zip"), reverse=True):
+            meta = {}
+            restorable = False
+            try:
+                with zipfile.ZipFile(p) as z:
+                    raw = z.read("meta.json").decode("utf-8", "replace")
+                    meta = json.loads(raw)
+                    names = set(z.namelist())
+                    restorable = "hw_ctree.xml.gz" in names or "raw-0" in names or "raw-1" in names
+            except (OSError, ValueError, KeyError):
+                restorable = False
+            out.append({
+                "file": p.name, "path": str(p), "meta": meta,
+                "serial": (meta.get("serial") or "").strip(),
+                "model": meta.get("model") or "",
+                "host": meta.get("host") or "",
+                "created": (meta.get("created") or "")[:19],
+                "size": p.stat().st_size,
+                "restorable": restorable,
+            })
+        return out
+
+    def delete_backup(self, file_name):
+        """Delete a local bundle by file name (path-traversal safe)."""
+        from pathlib import PurePath
+        name = PurePath(file_name).name
+        p = self.backups / name
+        if p.is_file() and p.parent == self.backups:
+            p.unlink()
+            return True
+        return False
+
+    # --- firmware archives (v0.10.0) ---
+    def fw_dir(self):
+        d = self.backups / "firmware"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def save_firmware_archive(self, model, sw, parts, mtd_txt="", serial=""):
+        """parts: [(dev, name, gz_path)] → firmware-<model>-<sw>[-serial].zip."""
+        import zipfile
+        from datetime import datetime
+        safe = lambda s: "".join(c for c in str(s or "") if c.isalnum() or c in "-._") or "modem"
+        name = "firmware-{}-{}{}.zip".format(
+            safe(model), safe(sw), ("-{}".format(safe(serial)) if serial else ""))
+        path = self.fw_dir() / name
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("meta.json", json.dumps({
+                "model": model, "sw": sw, "serial": serial,
+                "created": datetime.utcnow().isoformat(), "bank_note": mtd_txt and "see mtd.txt",
+            }, ensure_ascii=False, indent=2))
+            if mtd_txt:
+                z.writestr("mtd.txt", mtd_txt)
+            for dev, pname, gz_path in parts:
+                try:
+                    z.write(gz_path, "{}-{}.gz".format(dev, pname))
+                except OSError:
+                    pass
+        return path
+
+    def list_firmware_archives(self):
+        out = []
+        for p in sorted(self.fw_dir().glob("firmware-*.zip"), reverse=True):
+            meta = {}
+            try:
+                import zipfile
+                with zipfile.ZipFile(p) as z:
+                    meta = json.loads(z.read("meta.json").decode("utf-8", "replace"))
+            except (OSError, ValueError, KeyError):
+                pass
+            out.append({"file": p.name, "path": str(p), "meta": meta, "size": p.stat().st_size})
+        return out
 
     # --- installation log (v0.9.0): serial + model + profile + address → Excel ---
     INSTALL_LOG_KEYS = ("date", "time", "serial", "model", "hw", "sw", "profile", "address")

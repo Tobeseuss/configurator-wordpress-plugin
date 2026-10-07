@@ -36,6 +36,22 @@ class XmlMod:
             raise XmlModError("ManagementServer node not found")
         changes = []
 
+        # v0.10.0 fix — recipe_from_profile produces the CANONICAL driver keys
+        # (acs_enable/acs_url/acs_user/acs_pass/inform_interval, like the PHP
+        # driver), but this method historically read the short names, so the
+        # whole TR-069 group was silently skipped. Accept BOTH spellings.
+        _alias = {
+            "enable": "acs_enable", "url": "acs_url", "user": "acs_user",
+            "pass": "acs_pass", "interval": "inform_interval",
+        }
+        def _get(key):
+            for k in (key, _alias.get(key)):
+                if k is not None and k in p:
+                    return p[k]
+            return None
+        def _has(key):
+            return any(k is not None and k in p for k in (key, _alias.get(key)))
+
         def set_attr(name, value):
             if value is None or name not in ms.attrib:
                 return
@@ -44,19 +60,19 @@ class XmlMod:
             shown = str(value)[:40] + "…" if len(str(value)) > 40 else str(value)
             changes.append("TR-069: {} → {}".format(name, shown))
 
-        set_attr("EnableCWMP", "1" if p.get("enable") else ("0" if "enable" in p else None))
-        set_attr("URL", p.get("url"))
-        set_attr("Username", p.get("user"))
-        set_attr("Password", p.get("pass") or None)
-        set_attr("ConnectionRequestUsername", p.get("cr_user"))
-        set_attr("ConnectionRequestPassword", p.get("cr_pass") or None)
-        if p.get("interval"):
+        set_attr("EnableCWMP", "1" if _get("enable") else ("0" if _has("enable") else None))
+        set_attr("URL", _get("url"))
+        set_attr("Username", _get("user"))
+        set_attr("Password", _get("pass") or None)
+        set_attr("ConnectionRequestUsername", _get("cr_user"))
+        set_attr("ConnectionRequestPassword", _get("cr_pass") or None)
+        if _get("interval"):
             set_attr("PeriodicInformEnable", "1")
-            set_attr("PeriodicInformInterval", str(int(p["interval"])))
-        if "inform_time" in p:
-            set_attr("PeriodicInformTime", str(p.get("inform_time") or ""))
-        if p.get("dscp") is not None:
-            set_attr("X_HW_DSCP", str(int(p["dscp"])))
+            set_attr("PeriodicInformInterval", str(int(_get("interval"))))
+        if _has("inform_time"):
+            set_attr("PeriodicInformTime", str(_get("inform_time") or ""))
+        if _get("dscp") is not None:
+            set_attr("X_HW_DSCP", str(int(_get("dscp"))))
         return changes
 
     # ---------- WANs ----------
@@ -104,6 +120,11 @@ class XmlMod:
 
     def _update_wan(self, cdev, wan):
         is_ppp = wan.get("type") == "ppp"
+        # v0.10.0 — batch mode: 'partial' rows only touch the fields the row
+        # actually defines; everything else keeps the modem's current value.
+        partial = bool(wan.get("partial"))
+        def _always(key):
+            return not partial or key in wan
         tag = "WANPPPConnectionInstance" if is_ppp else "WANIPConnectionInstance"
         inst = cdev.find(".//{}".format(tag))
         if inst is None:
@@ -111,14 +132,14 @@ class XmlMod:
             inst = nodes if nodes is not None else cdev.find(".//WANIPConnectionInstance")
             is_ppp = inst.tag.endswith("PPPConnectionInstance")
         self._set_attrs(inst, {
-            "Enable": "1" if wan.get("enabled") else "0",
-            "ConnectionType": "IP_Routed",
-            "NATEnabled": "1" if wan.get("nat") else "0",
-            "X_HW_SERVICELIST": wan["service"].upper(),
+            "Enable": ("1" if wan.get("enabled") else "0") if _always("enabled") else None,
+            "ConnectionType": "IP_Routed" if _always("__ct") else None,
+            "NATEnabled": ("1" if wan.get("nat") else "0") if _always("nat") else None,
+            "X_HW_SERVICELIST": wan["service"].upper() if _always("__svc") else None,
             "X_HW_VLAN": wan.get("vlan"),
             "X_HW_PRI": wan.get("pri"),
             "X_HW_BindPhyPortInfo": wan.get("bind"),
-            "X_HW_TR069FLAG": "1" if wan["service"].upper() == "TR069" else None,
+            "X_HW_TR069FLAG": ("1" if wan["service"].upper() == "TR069" else "0") if _always("__svc") else None,
             # --- Yara extended fields ---
             "X_HW_ExServiceList": str(wan["ex_service"]).upper() if wan.get("ex_service") is not None else None,
             "X_HW_VLANMode": "2" if wan.get("vlan_enable") else ("0" if "vlan_enable" in wan else None),
@@ -275,7 +296,13 @@ class XmlMod:
             existing = self._find_wan_by_service(wan["service"])
             if existing is not None:
                 self._update_wan(existing, wan)
-                changes.append("WAN {}: updated (existing instance)".format(wan["service"]))
+                changes.append("WAN {}: updated (existing instance{})".format(
+                    wan["service"], ", partial" if wan.get("partial") else ""))
+            elif wan.get("partial"):
+                # batch rows never invent a new WAN from partial data — a
+                # half-specified new WAN would come up with wrong VLAN/binding
+                changes.append("WAN {}: NOT created (partial batch row — set at least the full profile once)".format(
+                    wan["service"]))
             else:
                 new_id = self._create_wan(wan)
                 changes.append("WAN {}: created (instance {})".format(wan["service"], new_id))

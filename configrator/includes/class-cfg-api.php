@@ -87,6 +87,22 @@ class Configrator_Api {
                         'callback'            => array( __CLASS__, 'route_backup_upload' ),
                         'permission_callback' => array( __CLASS__, 'auth' ),
                 ) );
+                /* v0.10.0 — تعریف پروفایل از برنامه دسکتاپ + سینک به پنل کاربر. */
+                register_rest_route( self::NAMESPACE_V1, '/user-profile', array(
+                        'methods'             => array( 'POST', 'PUT' ),
+                        'callback'            => array( __CLASS__, 'route_user_profile_save' ),
+                        'permission_callback' => array( __CLASS__, 'auth' ),
+                ) );
+                register_rest_route( self::NAMESPACE_V1, '/user-profiles', array(
+                        'methods'             => 'GET',
+                        'callback'            => array( __CLASS__, 'route_user_profile_list' ),
+                        'permission_callback' => array( __CLASS__, 'auth' ),
+                ) );
+                register_rest_route( self::NAMESPACE_V1, '/user-profile/(?P<id>\d+)', array(
+                        'methods'             => 'DELETE',
+                        'callback'            => array( __CLASS__, 'route_user_profile_delete' ),
+                        'permission_callback' => array( __CLASS__, 'auth' ),
+                ) );
         }
 
         /**
@@ -246,14 +262,23 @@ class Configrator_Api {
                 $host  = preg_replace( '/[^a-z0-9\-\.]/i', '', (string) ( $body['host'] ?? 'modem' ) );
                 $host  = '' === $host ? 'modem' : $host;
                 $stamp = gmdate( 'Ymd-His' );
-                $name  = 'remote-' . $host . '-' . $stamp . '.zip';
+                // v0.10.0 — بکاپ‌ها با شماره سریال مودم ثبت شوند (fallback: هاست).
+                $serial = preg_replace( '/[^A-Za-z0-9\-]/', '', (string) ( $body['serial'] ?? '' ) );
+                $note  = sanitize_text_field( (string) ( $body['note'] ?? '' ) );
+                $key   = ( '' !== $serial ) ? $serial : $host;
+                if ( 'firmware' === $note ) {
+                        $name = 'remote-firmware-' . $key . '-' . $stamp . '.zip';
+                } else {
+                        $name = 'remote-' . $key . '-' . $stamp . '.zip';
+                }
                 $path  = $dir . '/' . $name;
                 file_put_contents( $path, $bin );
                 @file_put_contents( $dir . '/' . $name . '.json', wp_json_encode( array(
                         'host'    => sanitize_text_field( (string) ( $body['host'] ?? '' ) ),
                         'model'   => sanitize_text_field( (string) ( $body['model'] ?? '' ) ),
+                        'serial'  => sanitize_text_field( (string) ( $body['serial'] ?? '' ) ),
                         'created' => sanitize_text_field( (string) ( $body['created'] ?? '' ) ),
-                        'note'    => sanitize_text_field( (string) ( $body['note'] ?? '' ) ),
+                        'note'    => $note,
                         'user'    => $user ? $user->user_login : '',
                         'bytes'   => strlen( $bin ),
                 ) ) );
@@ -296,5 +321,67 @@ class Configrator_Api {
                 $payload = self::build_sync_payload( (int) $row['user_id'] );
                 $payload['sync_hash'] = md5( wp_json_encode( $payload ) );
                 return rest_ensure_response( array( 'ok' => true, 'sync' => $payload ) );
+        }
+
+        /* ------------- v0.10.0 — پروفایل کاربر از برنامه دسکتاپ ------------- */
+
+        /**
+         * ذخیره پروفایل اختصاصی کاربر (از برنامه Configurator).
+         * بدنه: { id?, model_id, name, is_default?, data }
+         */
+        public static function route_user_profile_save( WP_REST_Request $req ) {
+                $row  = self::current_key_row( $req );
+                $user_id = (int) $row['user_id'];
+                $body = $req->get_json_params();
+                if ( ! is_array( $body ) || empty( $body['model_id'] ) || empty( $body['name'] ) ) {
+                        return new WP_Error( 'configrator_api_uprof', 'نام پروفایل و مدل الزامی است', array( 'status' => 200 ) );
+                }
+                $id = Configrator_DB::save_user_profile( array(
+                        'id'         => (int) ( $body['id'] ?? 0 ),
+                        'user_id'    => $user_id,
+                        'model_id'   => (int) $body['model_id'],
+                        'name'       => (string) $body['name'],
+                        'is_default' => (int) ( $body['is_default'] ?? 0 ),
+                        'data'       => (array) ( $body['data'] ?? array() ),
+                ) );
+                Configrator_Plugin::log( sprintf( 'api user-profile saved: id=%d user=%d model=%d name=%s', $id, $user_id, (int) $body['model_id'], (string) $body['name'] ) );
+                return rest_ensure_response( array(
+                        'ok'      => true,
+                        'id'      => $id,
+                        'message' => 'پروفایل ذخیره شد',
+                ) );
+        }
+
+        /**
+         * فهرست پروفایل‌های کاربر کلید (اختیاری: ?model_id=).
+         */
+        public static function route_user_profile_list( WP_REST_Request $req ) {
+                $row      = self::current_key_row( $req );
+                $model_id = (int) $req->get_param( 'model_id' );
+                $out = array();
+                foreach ( (array) Configrator_DB::get_user_profiles( (int) $row['user_id'], $model_id ) as $p ) {
+                        $out[] = array(
+                                'id'         => (int) $p['id'],
+                                'model_id'   => (int) $p['model_id'],
+                                'name'       => $p['name'],
+                                'is_default' => (int) $p['is_default'],
+                                'data'       => json_decode( (string) $p['data_json'], true ),
+                        );
+                }
+                return rest_ensure_response( array( 'ok' => true, 'profiles' => $out ) );
+        }
+
+        /**
+         * حذف پروفایل کاربر — فقط مالکش (پروفایل‌های global از برنامه حذف نمی‌شوند).
+         */
+        public static function route_user_profile_delete( WP_REST_Request $req ) {
+                $row  = self::current_key_row( $req );
+                $p = Configrator_DB::get_user_profile( (int) $req->get_param( 'id' ) );
+                if ( ! $p || (int) $p['user_id'] !== (int) $row['user_id'] ) {
+                        return new WP_Error( 'configrator_api_uprof', 'پروفایل یافت نشد', array( 'status' => 200 ) );
+                }
+                Configrator_DB::delete_user_profile( (int) $p['id'] );
+                Configrator_Plugin::log( sprintf( 'api user-profile deleted: id=%d user=%d', (int) $p['id'], (int) $row['user_id'] ) );
+                return rest_ensure_response( array( 'ok' => true ) );
         }
 }

@@ -520,9 +520,10 @@ class ApiClient:
             raise ApiError(res.get("message", "license check failed"))
         return res
 
-    def upload_backup(self, bundle_path, host="", model="", created="", note="", timeout=120):
+    def upload_backup(self, bundle_path, host="", model="", created="", note="", timeout=120, serial=""):
         """Upload a local backup bundle (zip) to the site — OPTIONAL online extra.
-        Failure is never fatal for the caller: offline work stays unaffected."""
+        Failure is never fatal for the caller: offline work stays unaffected.
+        v0.10.0: carries the modem serial so the server filing is serial-based."""
         try:
             with open(bundle_path, "rb") as f:
                 raw = f.read()
@@ -534,8 +535,33 @@ class ApiClient:
             raise ApiError("base64 encoding failed: {}".format(e))
         res = self._post("backup", {
             "host": host, "model": model, "created": created, "note": note,
-            "bundle_b64": b64,
+            "serial": serial, "bundle_b64": b64,
         }, timeout=timeout)
         if not res.get("ok"):
             raise ApiError(res.get("message", "backup upload failed"))
         return res
+
+    # ---------- user profiles (v0.10.0): defined in the app, synced to the panel ----------
+    def save_user_profile(self, model_id, name, data, is_default=0, profile_id=0, timeout=30):
+        """Create/update ONE user-scope profile from the app. The profile is
+        stored against THIS API key's user on the panel and comes back through
+        the next sync as an assignment."""
+        res = self._post("user-profile", {
+            "id": int(profile_id or 0), "model_id": int(model_id or 0),
+            "name": name, "is_default": 1 if is_default else 0, "data": data or {},
+        }, timeout=timeout)
+        if not res.get("ok"):
+            raise ApiError(res.get("message", "saving the profile failed"))
+        return res
+
+    def delete_user_profile(self, profile_id, timeout=30):
+        res = self._send("DELETE", "user-profile/{}".format(int(profile_id)), timeout=timeout)
+        if not res.get("ok"):
+            raise ApiError(res.get("message", "deleting the profile failed"))
+        return res
+
+    def list_user_profiles(self, model_id=0, timeout=30):
+        res = self._get("user-profiles" + ("?model_id={}".format(int(model_id)) if model_id else ""))
+        if not res.get("ok"):
+            raise ApiError(res.get("message", "loading profiles failed"))
+        return res.get("profiles") or []

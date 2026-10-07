@@ -317,7 +317,7 @@
 
         async function loadProfileList() {
                 var mid = Number($('#cfg-prof-model').value || 0);
-                profileCtx.currentModel = profileCtx.models.find(function (m) { return m.id === mid; }) || null;
+                profileCtx.currentModel = profileCtx.models.find(function (m) { return Number(m.id) === mid; }) || null;
                 var box = $('#cfg-prof-list');
                 box.innerHTML = '';
                 $('#cfg-prof-editor').classList.add('cfg-hidden');
@@ -562,6 +562,7 @@
                 if (!$('#cfg-backups-page')) return;
                 var page = $('#cfg-backups-page');
                 var dlNonce = page.dataset.dlnonce || '';
+                var remoteBox = $('#cfg-bk-remote-list');
                 var adminPost = (window.ConfigratorAdminUrls && window.ConfigratorAdminUrls.admin) || '/wp-admin/admin-post.php';
 
                 function dlUrl(action, params) {
@@ -680,6 +681,48 @@
                                 btn.disabled = false;
                         }
                 }
+
+                function renderRemote() {
+                        if (!remoteBox) return;
+                        api('/backups').then(function (res2) {
+                                remoteBox.innerHTML = '';
+                                var items = res2.remote || [];
+                                if (!items.length) {
+                                        remoteBox.appendChild(el('p', 'cfg-hint', 'بکاپ آپلودی ثبت نشده است — برنامهٔ دسکتاپ پس از هر عملیات (وقتی آنلاین است) باندل را با سریال مودم اینجا آپلود می‌کند.'));
+                                        return;
+                                }
+                                var rt = el('table', 'widefat striped');
+                                rt.innerHTML = '<thead><tr><th>فایل</th><th>سریال مودم</th><th>مدل</th><th>کاربر</th><th>تاریخ</th><th>حجم</th><th>عملیات</th></tr></thead>';
+                                var rtb = el('tbody');
+                                items.forEach(function (r) {
+                                        var tr = el('tr');
+                                        [r.file, r.serial || '—', r.model || '—', r.user || '—', r.created || '—', Math.round(r.size / 1024) + 'KB'].forEach(function (v) {
+                                                tr.appendChild(el('td', null, String(v)));
+                                        });
+                                        var td = el('td');
+                                        var dl = el('a', 'cfg-btn', 'دانلود');
+                                        dl.href = dlUrl('configrator_download_bundle', { scope: 'remote', file: r.file });
+                                        td.appendChild(dl);
+                                        var del = el('button', 'cfg-btn cfg-danger', 'حذف');
+                                        del.type = 'button';
+                                        del.style.marginRight = '6px';
+                                        del.addEventListener('click', async function () {
+                                                if (!confirm('حذف بکاپ ' + r.file + '؟')) return;
+                                                await api('/backups/remote-delete', { file: r.file }, 'POST');
+                                                renderRemote();
+                                        });
+                                        td.appendChild(del);
+                                        tr.appendChild(td);
+                                        rtb.appendChild(tr);
+                                });
+                                rt.appendChild(rtb);
+                                remoteBox.appendChild(rt);
+                        }).catch(function () {
+                                remoteBox.innerHTML = '';
+                                remoteBox.appendChild(el('p', 'cfg-hint', 'خطا در خواندن بکاپ‌های آپلودی.'));
+                        });
+                }
+                renderRemote();
 
                 $('#cfg-bk-refresh').addEventListener('click', load);
                 load();
@@ -849,7 +892,7 @@
                         var current = models[0];
                         renderForm(current);
                         mSel.addEventListener('change', function () {
-                                current = models.find(function (m) { return m.id === Number(mSel.value); });
+                                current = models.find(function (m) { return Number(m.id) === Number(mSel.value); });
                                 renderForm(current);
                         });
 

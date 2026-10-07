@@ -134,7 +134,7 @@
 			sel.addEventListener('change', function () {
 				var mid = Number(sel.value || 0);
 				if (!mid) { showProfiles(state.modelId, state.detectedProfiles || []); return; }
-				var m = toolmetaModels.find(function (x) { return x.id === mid; });
+				var m = toolmetaModels.find(function (x) { return Number(x.id) === mid; });
 				showProfiles(mid, m ? m.profiles : []);
 			});
 		} catch (e) { /* مدیر نیست یا خطا — بدون انتخاب دستی ادامه می‌دهیم */ }
@@ -148,7 +148,7 @@
 		sel.innerHTML = '';
 		// اگر مدیر مدل را دستی انتخاب کرده، پروفایل‌های همان مدل نمایش داده شود.
 		var manual = ConfigratorCfg.isAdmin ? Number(($('cfg-model-manual') || {}).value || 0) : 0;
-		var list = manual ? (toolmetaModels.find(function (m) { return m.id === manual; }) || { profiles: [] }).profiles : (profiles || []);
+		var list = manual ? (toolmetaModels.find(function (m) { return Number(m.id) === manual; }) || { profiles: [] }).profiles : (profiles || []);
 		var mine = userProfiles || [];
 		if ((!manual && !state.modelId && !mine.length) || (!list.length && !mine.length)) {
 			row.style.display = 'none';

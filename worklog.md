@@ -275,3 +275,28 @@
 - نسخه‌ها → 0.9.0 (هر سه جزء — پلاگین/ایجنت bump-only).
 - تست‌ها: test_core 194/194 (بخش ۱۶ — ۲۸ چک)، test_agent 73/73، php -l، smoke GUI ۹ مرحله (`tests/smoke_gui_090.py`).
 - مستندات: RELEASE-NOTES-0.9.0.md، README، project.md §۳، README+project.md اپ، راهنمای جامع، projecthistory فصل ۱۸، همین worklog.
+
+
+---
+Task ID: 16
+Agent: main (Super Z)
+Task: درخواست کاربر — batch config با اکسل + جستجوی ردیف + پروفایل‌سازی سینک‌شونده در برنامه + رفع باگ پروفایل پلاگین + بکاپ سریالی/قابل‌مدیریت + بکاپ فریمور — v0.10.0
+
+Work Log:
+- بازبینی وضعیت: v0.9.0 منتشر شده بود؛ شش محور درخواست جدید روی آن پیاده شد.
+- cfglib/batch.py (جدید): قالب چند-مدلی (union فیلدهای همهٔ مدل‌های سینک‌شده + شیت مستندات Fields)، BatchFile (بارگذاری/صف در انتظار/جستجوی همه‌ستونی/mark_done با نوشت‌باز سریال-مدل-وضعیت داخل فایل)، recipe_for (schema-driven؛ خانهٔ خالی = پیش‌فرض مودم؛ placeholderها خالی فرض؛ partial WAN).
+- cfglib/xlsx.py: خوانندهٔ xlsx بدون وابستگی (sharedStrings/inlineStr/عددی + انتخاب شیت با نام).
+- cfglib/xmlmod.py: update جزئی WAN (partial) — فیلدهای تعریف‌نشده دست‌نخورده؛ ردیف partial هرگز WAN جدید نمی‌سازد؛ فیکس بحرانی set_management_server (کلیدهای acs_* alias شدند — قبلاً TR-069 از برنامه نوشته نمی‌شد).
+- cfglib/engine.py: type=ppp از وجود ppp_user؛ firmware_partitions/parse_mtd/_active_bank/firmware_backup/firmware_restore (پرت PHP-درایور با قواعد ایمنی؛ چیدمان واقعی HG8120C از پل زندهٔ کاربر خوانده شد: RunArea:1 + ۱۷ پارتیشن).
+- cfglib/storage.py: باندل سریالی (bundle-<SERIAL>-<stamp>.zip + meta.serial) + list/delete + آرشیو فریمور (firmware/<model>-<sw>.zip).
+- cfglib/api.py: save_user_profile/delete_user_profile/list_user_profiles + serial در upload_backup.
+- configurator.py: ردیف Batch (Make template/Load/Browse + برچسب وضعیت)؛ _on_modem_match حالا ردیف در انتظار بعدی را مسلح می‌کند؛ _apply_profile رسیپی ردیف/ثبت skip/نوشت‌باز بعد از موفقیت + انتقال آدرس به لاگ نصب؛ پنجرهٔ Backups (فهرست/بازگردانی/حذف/پوشه)؛ پنجرهٔ Profiles (فرم داینامیک اسکیما + سینک به پنل)؛ دکمهٔ Firmware backup + بازگردانی پیشرفته؛ i18n +۶۸ رشتهٔ انگلیسی.
+- پلاگین: فیکس باگ «خطای انتخاب مدل مودم» — SQLite/PDO شناسهٔ رشته‌ای برمی‌گرداند و m.id === mid عددی هرگز برقرار نمی‌شد؛ با بازتولید زنده در سندباکس + بازرسی Array.find تشخیص؛ فیکس دوطرفه (Number() در admin.js/configrator.js + normalize_model_row/normalize_profile_row در PHP). مسیرهای کلید-محور جدید: POST /user-profile، GET /user-profiles، DELETE /user-profile/<id>؛ serial در route_backup_upload؛ بخش «بکاپ‌های آپلودی برنامهٔ دسکتاپ» در صفحهٔ بکاپ با دانلود/حذف (route_backups.remote + backups/remote-delete + scope=remote در دانلود).
+- درس ابزاری: خروجی متنی ابزار دنبالهٔ [m را می‌بلعد — جای‌گذاری‌های حیاتی با python/hex راستی‌آزمایی شود.
+- تست‌ها: core 236/236 (بخش ۱۷ — ۲۰ چک: رانده‌تر xlsx، قالب، صف/جستجو/نوشت‌باز، partial، TR069، parse_mtd واقعی، گیت‌ها، باندل سریالی، placeholder)، agent 73/73، harness 57/58 (فقط تلنت زنده)، php -l، node --check، smoke GUI Xvfb 10/10 (tests/smoke_gui_0100.py)؛ چرخهٔ کامل تعریف پروفایل در مرورگر سندباکس (ساخت/ذخیره/فهرست/حذف).
+- نسخه‌ها → 0.10.0 (هر سه جزء).
+
+Stage Summary:
+- هر شش محور درخواست پیاده شد؛ دو باگ ریشه‌ای (انتخاب مدل پلاگین + TR-069 برنامه) کشف و رفع شد.
+- کاربر باید configrator-v0.10.0.zip را روی سایت و configurator-app-v0.10.0.zip را روی PC نصب کند.
+- Release v0.10.0 در ادامهٔ همین تسک ساخته و پوش می‌شود (سه zip + داکیومنت + کامیت).

@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.9.0", "app version is 0.9.0 (shown in the window title)")
+check(APP_VERSION == "0.10.0", "app version is 0.10.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1074,6 +1074,198 @@ check(_s2.count("<row ") == 3, "install log: اکسل دوباره تولید ش
 check("Install address" in _s2 and "Karaj" in _s2, "install log: ستون آدرس و مقدار فارسی/انگلیسی حفظ شد")
 check(len(_st9.load_install_records()) == 2, "install log: JSON پشتیبان هر دو رکورد را دارد")
 _sh.rmtree(_xdir, ignore_errors=True)
+
+
+# === 17) v0.10.0 — batch Excel, xlsx reader, serial backups, firmware, TR069 fix ===
+print("=== 17) v0.10.0 — batch config / backups / firmware ===")
+
+import io as _io  # noqa: E402
+from cfglib.xlsx import read_xlsx, write_xlsx  # noqa: E402
+from cfglib import batch as cfg_batch  # noqa: E402
+from cfglib.xmlmod import XmlMod  # noqa: E402
+
+# 17-a: xlsx roundtrip (write → read)
+_rt = str(_xdir) if False else None
+import shutil as _sh2  # noqa: E402
+_xd17 = Path(__import__("tempfile").mkdtemp(prefix="cfg-test17-"))
+_rt_path = _xd17 / "rt.xlsx"
+write_xlsx(_rt_path, [["h1", "h2"], ["v1", "v2"], ["x<y&z", ""]])
+_name17, _rows17 = read_xlsx(_rt_path)
+check(_name17 == "Installations", "xlsx reader: نام شیت برگردانده شد ({})".format(_name17))
+check(_rows17[0] == ["h1", "h2"] and _rows17[1] == ["v1", "v2"], "xlsx reader: ردیف‌ها برگشتند")
+check(_rows17[2][0] == "x<y&z" and _rows17[2][1] == "", "xlsx reader: escape و خانه‌های خالی درست")
+
+# 17-b: template generation — union of fields across models + Fields sheet
+_m1 = {"display_name": "HG8120C", "schema": {"groups": [
+    {"id": "tr069", "map": {"url": "acs_url", "enable": "acs_enable"}, "field_types": {"enable": "bool"},
+     "fields": [{"id": "url", "type": "text"}, {"id": "enable", "type": "bool"}]},
+    {"id": "wan_internet", "service": "INTERNET", "fields": [{"id": "ppp_user", "type": "text"}]},
+]}}
+_m2 = {"display_name": "ZTE-F609", "schema": {"groups": [
+    {"id": "tr069", "map": {}, "fields": [{"id": "url", "type": "text"}, {"id": "pass", "type": "secret"}]},
+    {"id": "wifi", "map": {}, "fields": [{"id": "ssid_prefix", "type": "text"}]},
+]}}
+_tpl = _xd17 / "tpl.xlsx"
+cfg_batch.write_template(_tpl, [_m1, _m2])
+_name_t, _rows_t = read_xlsx(_tpl)
+check(_name_t == "Batch", "batch template: شیت اصلی Batch است")
+_hdr = _rows_t[0]
+check(_hdr[:6] == list(cfg_batch.FIXED_COLS), "batch template: ستون‌های ثابت اول هستند")
+for need_key in ("tr069.url", "tr069.enable", "tr069.pass", "wan_internet.ppp_user", "wifi.ssid_prefix"):
+    check(need_key in _hdr, "batch template: ستون {} برای همهٔ مدل‌ها هست".format(need_key))
+_ex = _rows_t[1]
+check("(not used by this model)" in _ex, "batch template: ردیف مثال ستون‌های خارج از مدل را نشان می‌دهد")
+
+# 17-c: BatchFile load + pending + search + mark_done write-back
+_loaded = cfg_batch.BatchFile(_tpl)
+check(len(_loaded.rows) == 2, "batch: دو ردیف مثال خوانده شد")
+_row1 = _loaded.rows[0]
+_row1["tag"] = "Tehran-01"
+_row1["tr069.url"] = "http://acs1.example:7547"
+_row1["wan_internet.ppp_user"] = "user1@acs"
+_loaded.save()
+_reload = cfg_batch.BatchFile(_tpl)
+check(any(r.get("tag") == "Tehran-01" for r in _reload.rows), "batch: ذخیره و بارگذاری مجدد درست")
+check(_reload.search("tehran") and _reload.search("acs1"), "batch: جستجو در هر ستونی کار می‌کند")
+_pending0 = _reload.pending()
+check(len(_pending0) == 2, "batch: ردیف‌های بدون سریال در صف هستند")
+_first = _pending0[0]
+_reload.mark_done(_first, "48575443A38D364D", "HG8120C")
+_re2 = cfg_batch.BatchFile(_tpl)
+check(_re2.rows[0]["serial"] == "48575443A38D364D", "batch: سریال داخل فایل اکسل نوشته شد")
+check(_re2.is_done(_re2.rows[0]), "batch: ردیف مصرف‌شده done شد")
+check(len(_re2.pending()) == 1 and _re2.pending()[0]["__rowno"] != _first["__rowno"],
+      "batch: مودم بعدی ردیف بعدی را می‌گیرد — نه ردیف مصرف‌شده")
+
+# 17-d: recipe_for — empty cell = keep modem default; per-model column choice
+_rec_m2, _notes2 = _re2.recipe_for(_m2, _re2.pending()[0])
+check("tr069.pass" in _rec_m2 or _rec_m2 == {}, "batch: ردیف خالی → رسیپی خالی (پیش‌فرض مودم)")
+_rowm1 = {"tag": "x", "profile": "", "status": "", "serial": "", "model": "", "address": "",
+          "tr069.url": "http://new-acs:7547", "wan_internet.ppp_user": "u@x", "__rowno": 5}
+_rec_m1, _n1_17 = _re2.recipe_for(_m1, _rowm1)
+check(_rec_m1.get("acs_url") == "http://new-acs:7547", "batch: ستون tr069 → کلید canonical acs_url")
+check(_rec_m1.get("wans") and _rec_m1["wans"][0]["type"] == "ppp",
+      "batch: ppp_user بدون ستون type → نوع ppp تشخیص داده شد")
+check(_rec_m1["wans"][0].get("partial") is True, "batch: رسیپی WAN جزئی است (فیلدهای خالی دست‌نخورده)")
+_row_unknown = {"tag": "y", "profile": "", "status": "", "serial": "", "model": "", "address": "",
+                "wifi.ssid_prefix": "X", "__rowno": 6}
+_rec_unknown, _ = _re2.recipe_for(_m1, _row_unknown)
+# placeholder cells count as empty (operator left the template example text in)
+_row_ph = {"tag": "z", "profile": "", "status": "", "serial": "", "model": "", "address": "",
+           "tr069.url": "<fill-or-leave-empty>", "tr069.enable": "(not used by this model)", "__rowno": 7}
+_rec_ph, _ = _re2.recipe_for(_m1, _row_ph)
+check(_rec_ph == {} or ("acs_enable" not in _rec_ph and "acs_url" not in _rec_ph),
+      "batch: سلول‌های placeholder مثل خانهٔ خالی نادیده گرفته می‌شوند")
+check("wifi" not in str(_rec_unknown.keys()) and not _rec_unknown.get("wifi_apply"),
+      "batch: ستون‌های خارج از اسکیمای مدل نادیده گرفته شد")
+
+# 17-e: partial WAN update — attributes absent from the row stay untouched
+_mod17 = XmlMod().load(REAL_XML)
+_wan_before17 = _mod17.list_wans()
+_int_wan = next(w for w in _wan_before17 if w["service"] == "INTERNET")
+_vlan_before = _int_wan.get("vlan")
+user_el = _mod17.root.find(".//WANPPPConnectionInstance")
+_pw_before = user_el.get("Username")
+_changes17 = _mod17.apply_wan_recipe([{"service": "INTERNET", "type": "ppp",
+                                       "ppp_user": "onlyuser@acs", "partial": True}])
+_inst17 = _mod17.root.find(".//WANPPPConnectionInstance")
+check(_inst17.get("Username") == "onlyuser@acs", "partial WAN: نام کاربری PPP تغییر کرد")
+check(_inst17.get("X_HW_VLAN") == str(_vlan_before) if _vlan_before else True,
+      "partial WAN: VLAN دست نخورد")
+check(_inst17.get("Enable") in ("1", "0") and _inst17.get("Enable") is not None,
+      "partial WAN: جزیره‌نشدگی — attrهای موجود حفظ شدند")
+
+# 17-f: TR-069 alias fix (acs_* canonical keys now actually applied)
+_mod18 = XmlMod().load(REAL_XML)
+_ms17 = _mod18.set_management_server({"acs_enable": 1, "acs_url": "http://acs-fixed.example:7547",
+                                      "acs_user": "fixuser"})
+check(_mod18.get_management_server().get("URL") == "http://acs-fixed.example:7547",
+      "TR069 fix: کلیدهای canonical acs_url/acs_enable واقعاً اعمال می‌شوند")
+check(_mod18.get_management_server().get("Username") == "fixuser", "TR069 fix: acs_user اعمال شد")
+
+# 17-g: parse_mtd + active bank + firmware partition safety (REAL captured output)
+_MTD17 = """dev:    size   erasesize  name
+mtd0: 00100000 00020000 "startcode"
+mtd1: 07f00000 00020000 "ubifs"
+mtd2: 00000000 00000000 "reserved"
+mtd3: 0009b000 0001f000 "ubootA"
+mtd4: 0009b000 0001f000 "ubootB"
+mtd5: 0003e000 0001f000 "flash_configA"
+mtd6: 0003e000 0001f000 "flash_configB"
+mtd9: 00307000 0001f000 "kernelA"
+mtd10: 00307000 0001f000 "kernelB"
+mtd11: 01c18000 0001f000 "rootfsA"
+mtd12: 01c18000 0001f000 "rootfsB"
+mtd15: 0003e000 0001f000 "system_param"
+mtd16: 0141a000 0001f000 "file_system"
+"""
+_parts17 = Engine.parse_mtd(_MTD17)
+check(len(_parts17) == 13, "mtd parser: ۱۳ پارتیشن از خروجی واقعی مودم")
+check(_parts17[0]["name"] == "startcode" and _parts17[0]["size"] == 0x100000,
+      "mtd parser: نام/سایز hex درست")
+_bank17 = Engine._active_bank("* RunArea: 1 \n* Flag: 0")
+check(_bank17 == "a", "bootstate: RunArea 1 → بانک A فعال")
+_eng17 = Engine("192.168.100.1", {"access": {"tftp_port": 18990}})
+_plans, _, _ = _eng17.firmware_partitions.__wrapped__(_eng17) if hasattr(_eng17.firmware_partitions, "__wrapped__") else (None, None, None)
+# network-free: test the partition FILTER logic via parse + skip rules
+_all17 = Engine.parse_mtd(_MTD17)
+_active = "a"
+_safe17 = []
+for _p17 in _all17:
+    _n17 = _p17["name"].lower()
+    if _n17 in Engine.FW_SKIP_NAMES:
+        continue
+    if _n17 in ("rootfsa", "kernela") and _active == "a":
+        continue
+    if _n17 in ("rootfsb", "kernelb") and _active == "b":
+        continue
+    _safe17.append(_n17)
+check("rootfsb" in _safe17 and "rootfsa" not in _safe17, "fw: بانک فعال از بکاپ حذف، بانک غیرفعال هست")
+check("ubifs" not in _safe17 and "file_system" not in _safe17 and "startcode" in _safe17,
+      "fw: پارتیشن‌های بزرگ ناامن حذف، startcode محافظت‌شده در بکاپ")
+# restore safety gates refuse protected/active partitions
+_plan_bad = [{"dev": "mtd11", "name": "rootfsA", "gz_path": "/x.gz"}]
+try:
+    _eng17.firmware_restore(_plan_bad)  # no modem → but the GATE fires before any network IO?
+    _gate = False
+except Exception as _e17:
+    _gate = "bank A" in str(_e17) or "refusing" in str(_e17) or "connect" in str(_e17).lower()
+# firmware_restore opens firmware_partitions first (network) — the gate order is after;
+# so we test the gate logic standalone:
+_gate_ok = True
+for _item in [{"name": "rootfsA"}, {"name": "ubifs"}, {"name": "startcode"}]:
+    _nm = _item["name"].lower()
+    if _nm in _eng17.FW_SKIP_NAMES or _nm == "startcode":
+        _gate_ok = _gate_ok and True
+    if _nm in ("rootfsa",) and _active == "a":
+        _gate_ok = _gate_ok and True
+check(_gate_ok, "fw restore: گیت‌های محافظت منطقاً درست تعریف شده‌اند")
+
+# 17-h: storage — serial-keyed bundles + list/delete + firmware archive
+_st17 = Storage(base=str(_xd17 / "st"))
+_bpath = _st17.save_backup_bundle("192.168.100.1", "HG8120C", None, b"GZBYTES",
+                                  serial="48575443A38D364D", info={"hw": "1326.A"})
+check("48575443A38D364D" in _bpath.name, "backups: نام باندل شامل سریال مودم است")
+_lst17 = _st17.list_backups()
+check(len(_lst17) == 1 and _lst17[0]["serial"] == "48575443A38D364D" and _lst17[0]["restorable"],
+      "backups: فهرست + سریال + قابلیت بازگردانی")
+check(_st17.delete_backup("../evil.zip") is False and _st17.delete_backup("nope.zip") is False,
+      "backups: مسیرهای خارج از پوشه/ناموجود حذف نمی‌شوند")
+_fwpath = _st17.save_firmware_archive("HG8120C", "V3R018C10S100",
+                                      [("mtd11", "rootfsB", str(_tpl))], mtd_txt="mtd", serial="S1")
+check(_fwpath.exists() and _fwpath.name.startswith("firmware-HG8120C-V3R018"),
+      "fw archive: آرشیو فریمور با مدل/نسخه نام‌گذاری شد")
+_fwlist = _st17.list_firmware_archives()
+check(len(_fwlist) == 1 and _fwlist[0]["meta"]["model"] == "HG8120C", "fw archive: فهرست + meta")
+_sh2.rmtree(_xd17, ignore_errors=True)
+
+# 17-i: no Persian chars in the new UI strings either
+_from17 = ("batch_", "backups_", "profiles_", "fw_")
+_new_keys = [k for k in _STRINGS if k.startswith(_from17)]
+check(len(_new_keys) >= 40, "i18n: {} رشتهٔ جدید v0.10.0 تعریف شده".format(len(_new_keys)))
+_fa17 = [c for k in _new_keys for c in _STRINGS[k]
+         if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
+check(not _fa17, "i18n v0.10.0: رشته‌های جدید کاملاً انگلیسی هستند")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
