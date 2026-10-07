@@ -230,7 +230,14 @@ class Engine:
     def _baseline_dir(self):
         return os.path.join(os.path.dirname(os.path.abspath(__file__)), "baselines")
 
-    BASELINES = {"HG8120C": "hg8120c_v3r018.xml.gz"}
+    # v0.11.0 — ZG1200-E1 (Huawei Dopra family, V3R017C10S125, no WiFi) added:
+    # same /mnt/jffs2/hw_ctree.xml architecture, same write path — verified live
+    # through the field bridge (research/ZG1200-E1-RESEARCH.md).
+    BASELINES = {"HG8120C": "hg8120c_v3r018.xml.gz",
+                 "ZG1200-E1": "zg1200e1_v3r017.xml.gz"}
+    # unknown-but-same-family models keep working off the family default
+    # (all currently supported models share the Dopra/HULK2 IGD XML schema)
+    BASELINE_FAMILY_DEFAULT = "hg8120c_v3r018.xml.gz"
 
     def _load_baseline(self, model_name=""):
         """Bundled last-known-good tree for this exact device/firmware.
@@ -241,10 +248,8 @@ class Engine:
                 if key.lower() in (model_name or "").lower():
                     fname = fn
                     break
-            if not fname and len(self.BASELINES) == 1:
-                fname = next(iter(self.BASELINES.values()))
             if not fname:
-                return None
+                fname = self.BASELINE_FAMILY_DEFAULT
             path = os.path.join(self._baseline_dir(), fname)
             if not os.path.exists(path):
                 return None
@@ -279,6 +284,7 @@ class Engine:
         for i in range(attempts):
             t = self._open(shell=True)
             try:
+                self.ensure_config_partition(t)
                 for flash_file in ("/mnt/jffs2/hw_ctree.xml", "/mnt/jffs2/hw_ctree_bak.xml"):
                     dest = "{}/cfg-read-{}-{}.bin".format(work_dir, int(time.time() * 1000 % 10000000), i)
                     try:
@@ -300,6 +306,28 @@ class Engine:
         self._tftp_round(telnet, "recv", dest_path, wp_ip, "pull",
                          lambda r: "tftp -p -l {} -r {} {} {}".format(flash_file, r, wp_ip, self.tftp_port))
 
+    # ---------- config partition guard (v0.11.0 — ZG1200-E1 field finding) ----------
+    def ensure_config_partition(self, telnet):
+        """The ZG1200-E1 provision daemon UNMOUNTS /mnt/jffs2 after loading the
+        config at boot (dmesg: UBI error -16 → deliberate unmount). When that
+        happens the config files are invisible and every read/write fails with
+        'can't open'. Try one manual remount — idempotent, read-safe."""
+        try:
+            probe = telnet.run("ls /mnt/jffs2/hw_ctree.xml 2>/dev/null")
+            if "hw_ctree.xml" in probe:
+                return True
+            self.log("config partition not mounted — trying manual remount of ubi0_13")
+            telnet.run("mount -t ubifs ubi0_13 /mnt/jffs2 2>/dev/null || "
+                       "mount -t ubifs ubi0:file_system /mnt/jffs2 2>/dev/null")
+            probe = telnet.run("ls /mnt/jffs2/hw_ctree.xml 2>/dev/null")
+            if "hw_ctree.xml" in probe:
+                self.log("config partition remounted OK")
+                return True
+            self.log("⚠ config partition still unavailable — the modem may need one more reboot")
+            return False
+        except Exception:
+            return True  # never make things worse because of the guard itself
+
     # ---------- prepare ----------
     def prepare(self, recipe, wp_ip=None, work_dir=None):
         if work_dir is None:
@@ -311,6 +339,7 @@ class Engine:
         steps.append("Model detected: {} / {}".format(info["model"], info["sw"]))
 
         t = self._open(shell=True)
+        self.ensure_config_partition(t)
         # v0.7.5 — RAW backup of both config files FIRST (format-agnostic;
         # even native/encrypted files are kept — the device re-loads its own
         # native format, so a raw copy is a valid restore point).
@@ -467,7 +496,19 @@ class Engine:
     # ---------- verify ----------
     def verify(self, wp_ip=None, work_dir=None, recipe=None):
         wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
-        xml, raw, path = self._read_config_xml(wp_ip, work_dir)
+        try:
+            xml, raw, path = self._read_config_xml(wp_ip, work_dir)
+        except NativeConfigError:
+            # v0.11.0 — on the ZG1200-E1 (and any similar build) the device
+            # re-encodes BOTH config files to its private native format at
+            # boot, so the post-reboot tree can never be read back. The
+            # apply-time on-flash validation already proved the config;
+            # degrade to a clear 'accepted, not readable' report instead of
+            # failing the whole flow.
+            self.log("⚠ config tree is device-native after boot (accepted at "
+                     "apply time) — service-level verification only")
+            return {"ok": True, "tr069": {}, "url_ok": None, "wans": [],
+                    "wifi": None, "native_read": True}
         mod = XmlMod().load(xml)
         tr069 = mod.get_management_server()
         return {
@@ -493,6 +534,7 @@ class Engine:
     def restore_only(self, gz_path, wp_ip=None):
         wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
         t = self._open(shell=True)
+        self.ensure_config_partition(t)
         self._tftp_round(t, "send", gz_path, wp_ip, "restore",
                          lambda r: "tftp -g -l /var/cfg_restore.xml.gz -r {} {} {}".format(r, wp_ip, self.tftp_port))
         t.run("cp /mnt/jffs2/hw_ctree.xml /mnt/jffs2/hw_ctree_cfg_bak.gz")

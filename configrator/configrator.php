@@ -3,7 +3,7 @@
  * Plugin Name:       Configrator
  * Plugin URI:        https://example.com/configrator
  * Description:       پیکربندی خودکار مودم‌های فیبر نوری (هوآوی و سایر برندها) از طریق تلنت؛ شناسایی مدل، تنظیم TR-069 (یارا)، ساخت WAN و مدیریت وایفای.
- * Version:           0.10.0
+ * Version:           0.11.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Configrator
@@ -33,6 +33,7 @@ require_once CONFIGRATOR_DIR . 'includes/class-cfg-xmlmod.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-yara.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver-hg8120c.php';
+require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver-zg1200e1.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-api.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-agent.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-ajax.php';

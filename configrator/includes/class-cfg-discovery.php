@@ -264,10 +264,65 @@ class Configrator_Discovery {
                                 // پروفایل یارای همین مدل با فیلدهای تازه همگام می‌شود.
                                 Configrator_Yara::ensure_default_profile( (int) $existing['id'] );
                         }
+                        // مهاجرت v0.11.0 — مدل دوم (ZG1200-E1) به نصب‌های موجود هم اضافه می‌شود.
+                        if ( ! Configrator_DB::get_model_by_base( 'ZG1200-E1' ) ) {
+                                self::upsert_zg1200e1_model();
+                                Configrator_Plugin::log( 'seed model ZG1200-E1 added (v0.11.0 migration)' );
+                        }
                         return;
                 }
 
                 self::upsert_seed_model();
+                self::upsert_zg1200e1_model();
+        }
+
+        /**
+         * ساخت/به‌روزرسانی مدل seed دوم (ZG1200-E1) — کالبدشکافی زنده از طریق پل
+         * میدانی ۲۰۲۶-۱۰-۰۷: ترمینال GPON با پلتفرم هوآوی (Dopra/HULK2)، بدون وایفای.
+         */
+        private static function upsert_zg1200e1_model() {
+                if ( Configrator_DB::get_model_by_base( 'ZG1200-E1' ) ) {
+                        return; // همین حالا موجود است — دست‌نخورده.
+                }
+                $tr069 = array(
+                        'EnableCWMP'                => '0',
+                        'URL'                       => 'http://yaraacs.tci.ir:7547',
+                        'Username'                  => 'yaraacs',
+                        'ConnectionRequestUsername' => 'yaraacs',
+                        'PeriodicInformInterval'    => '30',
+                );
+                $wans  = array(
+                        array( 'instance' => '1', 'type' => 'PPPoE', 'service' => 'INTERNET', 'vlan' => '800', 'pri' => '0', 'enable' => '1', 'user' => '' ),
+                        array( 'instance' => '2', 'type' => 'IP', 'service' => 'VOIP', 'vlan' => '700', 'pri' => '5', 'enable' => '1', 'user' => '' ),
+                );
+                $schema = self::build_schema( $tr069, $wans, false );
+                $docs   = self::build_docs(
+                        array( 'model' => 'ZG1200-E1', 'hw' => '8B7.A', 'sw' => 'V3R017C10S125' ),
+                        $tr069,
+                        $wans,
+                        false
+                );
+                $docs .= "\n\n### ۷) نکته پلتفرم (کالبدشکافی زنده ۲۰۲۶-۱۰-۰۷)\n"
+                        . "- این مدل با نام تجاری «Internet Box 1000» عرضه می‌شود اما پلتفرم آن **هوآوی** است (بنر تلنت Huawei Home Gateway، هسته EchoLife_WAP 3.10.53-HULK2، پردازنده Hisilicon A9).\n"
+                        . "- دسترسی: telnet root/admin → پرامپت WAP> → su (بدون رمز) → shell — دقیقاً هم‌ساخت HG8120C.\n"
+                        . "- کانفیگ: /mnt/jffs2/hw_ctree.xml و hw_ctree_bak.xml (فرمت بومی 01 00 00 00 + AES)؛ مسیر نوشتن gzip ساده همان خانواده است.\n"
+                        . "- سریال نمونه آزمایشی: 48575443C15FFC65 (پیشوند HWTC) — display sn کار می‌کند.\n"
+                        . "- **این مدل وایفای ندارد** (نبود WLANConfiguration در درخت؛ mtdهای wifi_param موجود ولی بلااستفاده).\n"
+                        . "- ابزار cfgtool روی این فریمور فقط Usage چاپ می‌کند و عملاً غیرفعال است (همه شکل‌های دستور تست شد).\n";
+
+                Configrator_DB::save_model( array(
+                        'slug'          => 'zg1200-e1',
+                        'brand'         => 'Internet Box',
+                        'base_model'    => 'ZG1200-E1',
+                        'display_name'  => 'Internet Box ZG1200-E1',
+                        'wifi'          => 0,
+                        'engine'        => 'huawei_igd_xml',
+                        'config_main'   => '/mnt/jffs2/hw_ctree.xml',
+                        'config_backup' => '/mnt/jffs2/hw_ctree_bak.xml',
+                        'sw_hint'       => 'V3R017C10S125',
+                        'schema_json'   => $schema,
+                        'docs'          => $docs,
+                ) );
         }
 
         /**

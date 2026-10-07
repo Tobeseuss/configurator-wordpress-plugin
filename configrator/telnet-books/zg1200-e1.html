@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>کتابچه جامع تلنت — Internet Box / Huawei ZG1200-E1</title>
+<style>
+body{font-family:Tahoma,Vazirmatn,sans-serif;background:#f5f7fa;color:#1f2937;margin:0;padding:24px;line-height:2;font-size:15px}
+.wrap{max-width:980px;margin:0 auto}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 22px;margin:14px 0}
+h1{color:#1d4ed8;font-size:26px}h2{color:#111827;border-bottom:2px solid #eef1f4;padding-bottom:6px;font-size:20px}h3{font-size:16px}
+code,pre{font-family:Consolas,'Courier New',monospace;direction:ltr;text-align:left;unicode-bidi:embed}
+pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.7}
+code{background:#eef2ff;padding:2px 6px;border-radius:4px}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #e5e7eb;padding:8px}
+th{background:#f3f4f6}
+.warn{background:#fef2f2;border-color:#fecaca}
+.ok{background:#ecfdf5;border-color:#a7f3d0}
+.note{background:#eff6ff;border-color:#bfdbfe}
+.toc a{display:block;padding:3px 0;color:#1d4ed8;text-decoration:none}
+.toc a:hover{text-decoration:underline}
+.badge{display:inline-block;background:#dbeafe;color:#1e40af;border-radius:999px;padding:1px 10px;font-size:12px;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>کتابچه جامع آموزش تلنت مودم Internet Box / Huawei ZG1200-E1</h1>
+<div class="card ok"><b>این کتابچه برای چه کسی است؟</b> برای کسی که می‌خواهد مودم فیبر نوری <b>ZG1200-E1</b> (با نام تجاری «Internet Box 1000») را از داخل بشناسد، با تلنت به آن وصل شود و همه کارهای ممکن — از دیدن وضعیت نوری تا بکاپ کانفیگ و فریمور — را انجام دهد. تمام دستورات این کتابچه <b>روی مودم واقعی از طریق پل میدانی راستی‌آزمایی شده‌اند</b> (۲۰۲۶-۱۰-۰۷).</div>
+
+<div class="card warn"><b>شناسنامه دستگاه (خروجی واقعی):</b><br>
+مدل <code>ZG1200-E1</code> — توضیح کارخانه: <code>ZG1200-E1 GPON Terminal (CLASS B+/PRODUCT ID:2150082768EGG3009927/CHIP:00050020151103)</code> — OUI <code>00259E</code> — سخت‌افزار <code>8B7.A</code> — فریمور <code>V3R017C10S125</code> (V300R017C10SPC125، بیلد ۲۰۱۷-۱۰-۲۰) — پردازنده Hisilicon A9 (ARMv7) — سیستم‌عامل <code>EchoLife_WAP</code> با هسته <code>3.10.53-HULK2</code>.<br>
+<b>نکته مهم:</b> اگرچه برند «Internet Box 1000» است، پلتفرم دستگاه <b>هوآوی</b> است — بنر ورود تلنت می‌گوید <code>Welcome Visiting Huawei Home Gateway</code>. یعنی همه دانش خانواده WAP هوآوی (از جمله HG8120C) روی آن صادق است.
+</div>
+
+<div class="card toc"><h2>فهرست</h2>
+<a href="#s1">۱) اتصال اولیه: ورود با تلنت</a>
+<a href="#s2">۲) سه سطح دسترسی: WAP، سوپرکاربر، شل لینوکس</a>
+<a href="#s3">۳) شناسایی مدل و سریال (برای برنامه Configrator)</a>
+<a href="#s4">۴) نقشه سیستم‌عامل: فایل‌ها و پارتیشن‌ها</a>
+<a href="#s5">۵) فایل کانفیگ (hw_ctree.xml) و نکته بسیار مهم فرمت بومی</a>
+<a href="#s6">۶) خواندن و بردن کانفیگ بیرون (TFTP)</a>
+<a href="#s7">۷) نوشتن تنظیمات و اعمال آن</a>
+<a href="#s8">۸) بکاپ از فریمور (پارتیشن‌های فلش)</a>
+<a href="#s9">۹) ابزار cfgtool — چرا کار نمی‌کند؟</a>
+<a href="#s10">۱۰) وایفای — این مدل ندارد!</a>
+<a href="#s11">۱۱) رابط وب و انگشت‌نگاری مدل</a>
+<a href="#s12">۱۲) عیب‌یابی و نگاشت به پلاگین Configrator</a>
+</div>
+
+<div class="card" id="s1"><h2>۱) اتصال اولیه: ورود با تلنت</h2>
+<p>مودم در IP پیش‌فرض <code>192.168.100.1</code> نشسته و پورت تلنت (23) و وب (80) هر دو باز هستند. از ویندوز: <code>telnet 192.168.100.1</code> (اگر تلنت فعال نیست، از Control Panel → Programs → Turn Windows features on/off گزینه Telnet Client را تیک بزنید).</p>
+<pre>Login: root
+Password: admin</pre>
+<p>پس از ورود این هشدار را می‌بینید که کاملاً طبیعی است و مانع کار نمی‌شود:</p>
+<pre>Password is default value, please modify it!
+WAP&gt;</pre>
+<p>پرامپت <code>WAP&gt;</code> یعنی در سطح اول (CLI مدیریتی هوآوی) هستید. در صورت چندبار رمز اشتباه، مودم ممکن است موقتاً ورود را ببندد — چند دقیقه صبر کنید.</p>
+</div>
+
+<div class="card" id="s2"><h2>۲) سه سطح دسترسی: WAP، سوپرکاربر، شل لینوکس</h2>
+<table>
+<tr><th>سطح</th><th>چطور برسیم</th><th>پرامپت</th><th>چه کارهایی؟</th></tr>
+<tr><td>WAP CLI</td><td>همان بعد از ورود</td><td><code>WAP&gt;</code></td><td>دستورات display، مدیریت سرویس، reboot</td></tr>
+<tr><td>سوپرکاربر</td><td>در WAP&gt; تایپ کنید <code>su</code></td><td><code>SU_WAP&gt;</code></td><td>همه دستورات WAP + دستورات مدیریتی بیشتر</td></tr>
+<tr><td>شل لینوکس</td><td>در SU_WAP&gt; تایپ کنید <code>shell</code></td><td><code>WAP(Dopra Linux) #</code></td><td>BusyBox کامل: ls، cat، tftp، dd، cp، sync و...</td></tr>
+</table>
+<p>در این فریمور، <code>su</code> <b>رمز نمی‌خواهد</b> (برخلاف برخی مدل‌های دیگر). اگر روزی رمز پرسید، رمز همان root/admin است یا مقدار تعریف‌شده در کانفیگ.</p>
+<div class="card note">در شل لینوکس، خروجی دستورات ممکن است با اکو دوبل به‌هم بریزد. با <code>stty -echo</code> اکو را خاموش کنید تا خروجی تمیز شود (برنامه Configrator همین کار را خودکار انجام می‌دهد).</div>
+</div>
+
+<div class="card" id="s3"><h2>۳) شناسایی مدل و سریال (برای برنامه Configrator)</h2>
+<p>سه دستور زیر هویت کامل دستگاه را می‌دهد — در سطح <code>WAP&gt;</code> اجرا کنید:</p>
+<pre>WAP&gt; display deviceInfo
+  Manufacturer     = Technologies Co., Ltd
+  ManufacturerOUI  = 00259E
+  ModelName        = ZG1200-E1
+  Description      = ZG1200-E1 GPON Terminal (CLASS B+/...)
+  ManufactureInfo  = 2150082768EGG3009927.C422
+  ProductClass     = ZG1200-E1
+  UpTime           = 0 day(s) 00:28:50
+  ReleaseTime      = 2017-11-16_08:38:53
+
+WAP&gt; display version
+  hardware version          = 8B7.A
+  main software version     = V3R017C10S125
+  standby software version  = V3R017C10S125
+  uboot version             = 2010.03
+
+WAP&gt; display sn
+  sn = 48575443C15FFC65</pre>
+<p>سریال GPON با پیشوند <code>48575443</code> شروع می‌شود که در واقع همان <code>HWTC</code> (کد سازنده هوآوی) به‌صورت هگز است. بقیه ۱۲ کاراکتر، شناسه یکتای دستگاه است — روی برچسب مودم هم همین سریال حک شده. برنامه Configrator با همین سه دستور مدل/فریمور/سریال را تشخیص می‌دهد.</p>
+</div>
+
+<div class="card" id="s4"><h2>۴) نقشه سیستم‌عامل: فایل‌ها و پارتیشن‌ها</h2>
+<h3>فایل‌های مهم (در <code>/mnt/jffs2</code> — پارتیشن ubifs با 16.7MB):</h3>
+<table>
+<tr><th>فایل</th><th>نقش</th></tr>
+<tr><td><code>hw_ctree.xml</code></td><td><b>کانفیگ اصلی</b> — کل تنظیمات TR-069/WAN/LAN/DHCP</td></tr>
+<tr><td><code>hw_ctree_bak.xml</code></td><td>کپی/بکاپ کانفیگ بارگذاری‌شده در بوت فعلی</td></tr>
+<tr><td><code>hw_boardinfo</code></td><td>هویت سخت‌افزار (سریال، MACها، شماره برد) — متن ساده و قابل‌خواندن</td></tr>
+<tr><td><code>hw_bootcfg.xml</code></td><td>تنظیمات بوت (بانک فعال A/B)</td></tr>
+<tr><td><code>hard_version</code> / <code>main_version</code></td><td>نسخه سخت‌افزار (8B7.A) و فریمور (V300R017C10SPC125B176)</td></tr>
+<tr><td><code>board_type</code></td><td>شناسه برد: <code>24</code></td></tr>
+<tr><td><code>xmlcfgerrorcode</code></td><td>کد خطای پارس قبلی کانفیگ (برای عیب‌یابی)</td></tr>
+</table>
+<h3>جدول پارتیشن‌های فلش (<code>cat /proc/mtd</code> — خروجی واقعی این مدل):</h3>
+<pre>mtd0: 00100000 "startcode"        mtd7: 0003e000 "slave_paramA"
+mtd1: 07f00000 "ubifs"            mtd8: 0003e000 "slave_paramB"
+mtd2: "reserved"                  mtd9:  00307000 "kernelA"
+mtd3: 0009b000 "ubootA"           mtd10: 00307000 "kernelB"
+mtd4: 0009b000 "ubootB"           mtd11: 01c18000 "rootfsA"
+mtd5: 0003e000 "flash_configA"    mtd12: 01c18000 "rootfsB"
+mtd6: 0003e000 "flash_configB"    mtd13/14: "wifi_paramA/B" (بی‌استفاده)
+                                  mtd15: "system_param"  mtd16: "file_system"</pre>
+<p>سیستم بوت دو بانکی A/B دارد: فریمور فعال در یکی از جفت‌های kernelA/rootfsA یا kernelB/rootfsB است. دستور <code>display swm bootstate</code> در WAP&gt; می‌گوید کدام بانک فعال است (RunArea:1 = A). <b>هرگز از بانک فعال dd نگیرید/nکنید</b> — ممکن است مودم هنگ کند.</p>
+</div>
+
+<div class="card warn" id="s5"><h2>۵) فایل کانفیگ (hw_ctree.xml) و نکته بسیار مهم فرمت بومی</h2>
+<p>در <b>این فریمور</b>، بعد از بوت معمولی <b>هر دو</b> فایل <code>hw_ctree.xml</code> و <code>hw_ctree_bak.xml</code> در قالب بومی رمزشده خود دستگاه هستند — هدر <code>01 00 00 00</code> + بدنه AES (در درخت XML صفت <code>DBEncrypt="1"</code>). این فرمت با gzip اشتباه گرفته نمی‌شود: تلاش برای باز کردن با zcat/gzip خطای <code>Not a gzipped file</code> می‌دهد.</p>
+<p>یعنی چه از نظر عملی؟</p>
+<ul>
+<li><b>بکاپ خام</b> (کپی بایت‌به‌بایت فایل از فلش) همیشه معتبر است — مودم خودش فرمت خودش را می‌خواند.</li>
+<li><b>خواندن محتوای فعلی</b> از فایل فلش در این حالت ممکن نیست (رمز است) — برنامه Configrator در این وضعیت از «درخت پایه» (baseline) همین مدل استفاده می‌کند و بعد از اولین اعمال موفق، مسیر خواندن خودبه‌خود ترمیم می‌شود (bak به فرمت gzip برمی‌گردد).</li>
+<li><b>نوشتن</b> مشکلی ندارد: مودم در بوت بعدی، فایل gzip ساده (XML متنی فشرده‌شده) را می‌پذیرد، پارس می‌کند و اعمال می‌کند — این مسیر روی همین خانواده چندین بار end-to-end تست شده است.</li>
+</ul>
+<p>قبل از هر نوشتنی، برنامه یک نسخه از کانفیگ فعلی را به <code>hw_ctree_cfg_bak.gz</code> کپی می‌کند تا در صورت خرابی XML، دستگاه با کانفیگ قبلی بالا بیاید.</p>
+</div>
+
+<div class="card" id="s6"><h2>۶) خواندن و بردن کانفیگ بیرون (TFTP)</h2>
+<p>مودم کلاینت TFTP دارد و می‌تواند فایل‌هایش را به یک سرور TFTP روی کامپیوتر شما (مثلاً 192.168.100.56) بفرستد. در شل لینوکس:</p>
+<pre># بکاپ خام از فلش (هر فرمتی که باشد — همین بایت‌ها را نگه دارید)
+tftp -p -l /mnt/jffs2/hw_ctree.xml -r hw_ctree.xml 192.168.100.56 1069
+tftp -p -l /mnt/jffs2/hw_ctree_bak.xml -r hw_ctree_bak.xml 192.168.100.56 1069
+tftp -p -l /mnt/jffs2/hw_boardinfo -r boardinfo.bin 192.168.100.56 1069
+
+# خواندن محتوا (فقط وقتی فایل gzip باشد — در این مدل معمولاً بومی است)
+zcat /mnt/jffs2/hw_ctree.xml > /var/work.xml</pre>
+<p>سمت کامپیوتر باید یک سرور TFTP (مثل سرور داخلی برنامه Configrator یا tftpd32) روی همان IP و پورت باز باشد و فایروال ویندوز UDP 1069 را بگذرد.</p>
+</div>
+
+<div class="card" id="s7"><h2>۷) نوشتن تنظیمات و اعمال آن</h2>
+<p>جریان کامل (همان چیزی که برنامه به‌صورت خودکار انجام می‌دهد):</p>
+<pre>1) telnet root/admin → su → shell
+2) بکاپ خام: tftp -p (هر دو فایل کانفیگ + boardinfo)
+3) ساخت کانفیگ جدید: XML ویرایش‌شده → gzip  (روی کامپیوتر)
+4) انتقال به مودم: tftp -g -l /var/cfg_new.xml.gz -r cfg_new.xml.gz 192.168.100.56 1069
+5) جایگزینی: cp /mnt/jffs2/hw_ctree.xml /mnt/jffs2/hw_ctree_cfg_bak.gz
+              cp /var/cfg_new.xml.gz /mnt/jffs2/hw_ctree.xml
+6) تثبیت: sync
+7) اعتبارسنجی: zcat /mnt/jffs2/hw_ctree.xml > /var/vchk.xml && wc -c /var/vchk.xml
+8) reboot
+9) پس از بوت (~۱ تا ۴ دقیقه): راستی‌آزمایی WANها و TR-069</pre>
+<div class="card warn"><b>هشدار:</b> XML باید کاملاً معتبر بماند. خطای پارس در بوت می‌تواند به بازگشت به کانفیگ قبلی یا رفتار پیش‌فرض منجر شود. همچنین با فعال بودن CWMP، ACS اپراتور می‌تواند کانفیگ را از راه دور بازسازی کند — برای خروج از اپراتور قبلی، اول TR-069 را خاموش/بازتخصیص کنید.</div>
+</div>
+
+<div class="card" id="s8"><h2>۸) بکاپ از فریمور (پارتیشن‌های فلش)</h2>
+<p>بکاپ کامل فریمور یعنی dd گرفتن از پارتیشن‌های جدول بالا، فشرده‌سازی روی خود مودم و ارسال با TFTP:</p>
+<pre>dd if=/dev/mtd9 bs=65536 2>/dev/null | gzip > /var/kernelA.gz
+tftp -p -l /var/kernelA.gz -r fw-kernelA.gz 192.168.100.56 1069
+rm -f /var/kernelA.gz</pre>
+<p>قوانین ایمنی که برنامه رعایت می‌کند (شما هم رعایت کنید):</p>
+<ul>
+<li>از <code>rootfs</code>/<code>kernel</code> بانک <b>فعال</b> بکاپ نگیرید و روی آن ننویسید (هنگ می‌کند) — اول با <code>display swm bootstate</code> بانک فعال را بفهمید.</li>
+<li>پارتیشن‌های <code>ubifs</code> (۱۲۷MB!)، <code>file_system</code>، <code>reserved</code> و <code>startcode</code> را دستکاری نکنید.</li>
+<li>بازگردانی فریمور فقط در حالت اضطراری و با فایل خودِ همان دستگاه انجام شود — خطر brick واقعی است.</li>
+</ul>
+</div>
+
+<div class="card" id="s9"><h2>۹) ابزار cfgtool — چرا کار نمی‌کند؟</h2>
+<p>روی فایل‌های سیستم، برنامه <code>cfgtool</code> وجود دارد و اجرایش هم Usage چاپ می‌کند:</p>
+<pre>[cfgtool]
+Usage: cfgtool [OPER] [FILE] [PATH] {AttName and Value}
+  [OPER] : get/gettofile/set/add/del/batch/create
+  [FILE] : deftree/[abs path]
+  [PATH] : as, a.b.c(single-instance) or a.b.c.2(multi-instance)</pre>
+<p>اما در عمل <b>همه</b> شکل‌های دستور (get با مسیر عمیق، gettofile با ترتیب‌های مختلف، clone با مسیر نمونه Usage) فقط همان Usage را برمی‌گردانند و هیچ فایلی می‌سازند — یعنی دیمون/سرویس پشت آن روی این فریمور غیرفعال است (دقیقاً مثل HG8120C). پس اتکا به cfgtool برای خواندن/نوشتن <b>ممنوع</b>؛ مسیر مطمئن همان فایل کانفیگ + TFTP است.</p>
+</div>
+
+<div class="card note" id="s10"><h2>۱۰) وایفای — این مدل ندارد!</h2>
+<p>ZG1200-E1 مودم <b>وایفای‌داری نیست</b>: در درخت کانفیگ هیچ زیردرخت <code>WLANConfiguration</code> وجود ندارد و از رابط وب هم منوی وایفای نیست (متغیر <code>wlanFlag='0'</code>). پارتیشن‌های <code>wifi_paramA/B</code> در فلش هست ولی برای این مدل بلااستفاده‌اند.</p>
+<p>در برنامه Configrator گام وایفای برای این مدل خودکار «رد» می‌شود و به‌جایش پیام «This modem has no WiFi» می‌بینید — طبیعی است و مشکلی نیست.</p>
+</div>
+
+<div class="card" id="s11"><h2>۱۱) رابط وب و انگشت‌نگاری مدل</h2>
+<p>وب مودم روی <code>http://192.168.100.1</code> با عنوان محصول <code>Internet Box 1000</code> بالا می‌آید و در کد صفحه، شناسه مدل به‌صورت <code>ProductName = 'ZG1200-E1'</code> (با کد <code>\x2d</code> به‌جای خط تیره) ذخیره شده است — این خط دوم quickest راه شناسایی مدل از روی وب بدون ورود است. کاربران وب مثل بقیه خانواده هوآوی: <code>root/admin</code> (سطح ۱) و <code>telecomadmin/admintelecom</code> (سطح ۰).</p>
+<p>صفحات مفید وب: <code>html/bbsp/waninfo/waninfo.asp</code> (وضعیت WAN)، <code>html/ssmp/cfgfile/cfgfileroot.asp</code> (مدیریت فایل کانفیگ)، <code>html/amp/ontauth/passwordcommon.asp</code> (احراز GPON).</p>
+</div>
+
+<div class="card" id="s12"><h2>۱۲) عیب‌یابی و نگاشت به پلاگین Configrator</h2>
+<table>
+<tr><th>مشکل</th><th>علت/راه‌حل</th></tr>
+<tr><td><code>display: not found</code></td><td>در شل لینوکس هستید نه WAP&gt; — دستورات display فقط در سطح WAP/SU_WAP کار می‌کنند.</td></tr>
+<tr><td><code>Not a gzipped file (b'\x01\x00')</code></td><td>کانفیگ در فرمت بومی است — بکاپ خام معتبر است؛ برای خواندن باید صبر کنید تا برنامه baseline را ببرد یا پس از یک اعمال موفق bak به gzip برگردد.</td></tr>
+<tr><td>TFTP ساکت ماند</td><td>فایروال ویندوز UDP 1069 — برنامه را یک‌بار Run as administrator کنید یا دستی rule اضافه کنید.</td></tr>
+<tr><td>تلنت بعد از ریبوت وصل نمی‌شود</td><td>دیمون تلنت تا حدود یک دقیقه بعد از بوت آماده نیست — چند بار تلاش با فاصله ۵ ثانیه (برنامه خودش ۶ بار تلاش می‌کند).</td></tr>
+<tr><td>بعد از اعمال، اینترنت نیامد</td><td>مشخصات PPPoE/VAAN را چک کنید؛ HW_ctree_cfg_bak.gz نقطه بازگشت است.</td></tr>
+</table>
+<p><b>نگاشت پلاگین:</b> مدل <code>ZG1200-E1</code> با درایور <code>zg1200e1</code> (زیرکلاس درایور HG8120C/خانواده WAP هوآوی) پشتیبانی می‌شود؛ engine برابر <code>huawei_igd_xml</code>، مسیر کانفیگ اصلی/بکاپ <code>/mnt/jffs2/hw_ctree.xml</code> و <code>/mnt/jffs2/hw_ctree_bak.xml</code> و وایفای = خیر. همه قابلیت‌های پلاگین (تشخیص، پروفایل، اعمال، بکاپ سریالی، بکاپ فریمور، batch اکسل) روی این مدل فعال است.</p>
+</div>
+
+</div>
+</body>
+</html>

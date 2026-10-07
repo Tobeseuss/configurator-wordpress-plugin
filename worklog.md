@@ -300,3 +300,21 @@ Stage Summary:
 - هر شش محور درخواست پیاده شد؛ دو باگ ریشه‌ای (انتخاب مدل پلاگین + TR-069 برنامه) کشف و رفع شد.
 - کاربر باید configrator-v0.10.0.zip را روی سایت و configurator-app-v0.10.0.zip را روی PC نصب کند.
 - Release v0.10.0 در ادامهٔ همین تسک ساخته و پوش می‌شود (سه zip + داکیومنت + کامیت).
+
+---
+
+## Task 18 — v0.11.0: مدل دوم ZG1200-E1 (Internet Box 1000) — کالبدشکافی ریموت + پشتیبانی سه‌جزئی + اثبات میدانی
+
+- کالبدشکافی ۹مرحله‌ای از طریق پل (scripts/probe_new_model*.py): ZG1200-E1 = پلتفرم هوآوی Dopra/HULK2 (V3R017C10S125 / 8B7.A / board_type=24 / سریال 48575443C15FFC65)؛ برند وب «Internet Box 1000»؛ بدون وایفای؛ هر دو فایل کانفیگ native (01 00 00 00+AES)؛ cfgtool معلول؛ /proc/mtd ۱۷ پارتیشن؛ hw_boardinfo متن ساده.
+- اپ: baseline جدید zg1200e1_v3r017.xml.gz (scripts/build_zg1200e1_baseline.py؛ WlanEnable=0) + Engine.BASELINES + BASELINE_FAMILY_DEFAULT (رفع رگرسیون fallback تک‌baseline) + ensure_config_partition (remount ubi0_13 — کشف میدانی unmount بعد از بوت) + verify() مقاوم (native-read → گزارش شفاف).
+- پلاگین: Configrator_Driver_ZG1200E1 (زیرکلاس HG8120C؛ detect: driver=zg1200e1, wifi=false) + Factory صریح + upsert_zg1200e1_model (seed تازه + مهاجرت نصب موجود، idempotent) + telnet-books/zg1200-e1.html + require در configrator.php.
+- مستندات: research/ZG1200-E1-RESEARCH.md، README (بلاک 0.11.0)، project.md، app README+project.md، راهنمای جامع، projecthistory فصل ۲۰.
+- حادثهٔ میدانی: اولین apply با unmount پارتیشن شکست خورد → diag (dmesg: UBI error -16 → unmount عمدی) → remount دستی موفق (فایل‌ها سالم؛ hw_ctree.xml=21860 یعنی دستگاه کانفیگ ما را انکود کرده) → دو بهبود ساختاری (گارد + verify) → رانر رهاشده با tasklist/CSV kill شد.
+- اثبات نهایی روی مودم واقعی (scripts/field_apply_zg1200*.py): چرخهٔ کامل سبز — detect/بکاپ خام/boardinfo/ساخت از درخت خوانا/اعتبارسنجی فلش/reboot(~19s)/verify از درخت واقعی (TR-069=http://yaraacs.tci.ir:7547 ✓، ۲ WAN ✓)/بکاپ سریالی محلی bundle-48575443C15FFC65-*.zip + آپلود آنلاین remote-*.zip. نکتهٔ محیطی: سیگنال نوری قطع (LinkStatus: nok) — WANها تا اتصال فیبر بالا نمی‌آیند (غیرمرتبط با کانفیگ).
+- استقرار از طریق پل روی PC کاربر: engine.py + baseline (b64) — py_compile سبز، guard/baselines تأیید ریموت.
+- تست‌ها: core 248/248 (بخش ۱۸ — ۱۲ چک)، agent 73/73، php -l، e2e سندباکس (scripts/e2e_zg1200_0110.php — seed/مهاجرت/routing/کتابچه/idempotency سبز).
+- نسخه‌ها → 0.11.0 (هر سه جزء). Release + zipها در ادامهٔ همین تسک.
+
+Stage Summary:
+- مدل دوم با «همهٔ قابلیت‌ها» (تشخیص/پروفایل/اعمال/بکاپ سریالی/فریمور/batch/سینک) پشتیبانی و روی مودم واقعی اثبات شد.
+- دو کشف میدانی جدید به دانش خانواده اضافه شد: unmount عمدی پارتیشن بعد از بوت + بازنویسی native هر دو فایل (خودترمیمی مسیر خواندن پس از اعمال موفق روی این فریمور رخ نمی‌دهد — verify باید native-tolerant باشد).

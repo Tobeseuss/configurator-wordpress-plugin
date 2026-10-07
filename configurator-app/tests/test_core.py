@@ -1267,5 +1267,41 @@ _fa17 = [c for k in _new_keys for c in _STRINGS[k]
          if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
 check(not _fa17, "i18n v0.10.0: رشته‌های جدید کاملاً انگلیسی هستند")
 
+# === 18) v0.11.0 — ZG1200-E1 second model support ===
+print("=== 18) v0.11.0 — ZG1200-E1 model (baseline, family default, watcher, docs) ===")
+_bl18 = APP / "cfglib" / "baselines" / "zg1200e1_v3r017.xml.gz"
+check(_bl18.exists(), "ZG1200-E1: baseline باندل‌شده موجود است (zg1200e1_v3r017.xml.gz)")
+import gzip as _gz18
+_xml18 = _gz18.decompress(_bl18.read_bytes()).decode("utf-8", "replace")
+check("<InternetGatewayDevice" in _xml18, "ZG1200-E1: baseline درخت IGD معتبر دارد")
+check("WLANConfiguration" not in _xml18, "ZG1200-E1: baseline بدون زیردرخت وایفای است")
+check('X_HW_WlanEnable="0"' in _xml18, "ZG1200-E1: WlanEnable=0 در baseline")
+_eng18 = Engine("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}})
+_bl18b = _eng18._load_baseline("ZG1200-E1")
+check(_bl18b is not None and "InternetGatewayDevice" in _bl18b,
+      "ZG1200-E1: _load_baseline مدل جدید درخت خودش را برمی‌گرداند")
+check(_eng18._load_baseline("HG8120C") is not None, "HG8120C: baseline قبلی دست‌نخورده")
+_eng18u = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
+check(_eng18u._load_baseline("HG8245H") is not None,
+      "مدل ناشناخته: fallback به پیش‌فرض خانواده (رفتار قبلی حفظ شد)")
+from cfglib.watcher import model_matches as _mm18
+check(_mm18("ZG1200-E1", "Internet Box ZG1200-E1 (V3R017C10S125)"),
+      "watcher: تطابق مدل جدید با نام نمایشی فارغ از برند")
+check(_mm18("ZG1200-E1", "ZG1200-E1") and not _mm18("ZG1200-E1", "HG8120C"),
+      "watcher: تطابق دقیق و عدم تطابق با مدل دیگر")
+_d18 = Engine.parse_serial("sn = 48575443C15FFC65")
+check(_d18 == "48575443C15FFC65", "ZG1200-E1: پارس سریال واقعی از display sn")
+
+_eng18v = Engine("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}})
+check(hasattr(_eng18v, "ensure_config_partition"), "ZG1200-E1: گارد پارتیشن کانفیگ (ensure_config_partition) موجود است")
+# verify() must degrade gracefully on native-read (ZG1200-E1 boots both files as native)
+class _EngNative18(Engine):
+    def _read_config_xml(self, wp_ip, work_dir, attempts=3, gap=12):
+        raise NativeConfigError("native")
+_ver18 = _EngNative18("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}})
+_vres18 = _ver18.verify(None, None, {"acs_url": "http://yaraacs.tci.ir:7547"})
+check(_vres18.get("ok") is True and _vres18.get("native_read") is True and _vres18.get("tr069") == {},
+      "verify(): خواندن native → گزارش شفاف به‌جای شکست کل جریان (درس میدانی ZG1200-E1)")
+
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
