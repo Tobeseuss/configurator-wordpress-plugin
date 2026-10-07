@@ -65,3 +65,44 @@ mtd7/8  slave_paramA/B
 - باز: رفتار دقیق ACS اپراتور قبلی این مدل (اگر دستگاه provision شده باشد) — مثل HG8120C باید CWMP را در اولین پروفایل‌دهی بازتخصیص داد
 - باز: الگوریتم دقیق رمزنگاری فرمت بومی `01 00 00 00` (فقط برای خواندن کلیدهای فعلی لازم است؛ برای نوشتن لازم نیست)
 - بسته: روش شناسایی (سه دستور استاندارد)، معماری فایل‌ها، مسیر نوشتن، نقشه پارتیشن‌ها، وضعیت cfgtool، وضعیت وایفای
+
+## 9. یافته‌های تکمیلی v0.12.0 (کالبدشکافی دوم ۲۰۲۶-۱۰-۰۷/۰۸ — ریبوت و فلش)
+
+### 9.1 ریبوت — ریشهٔ واقعی «مودم ریبوت نمی‌شود»
+* `/sbin/reboot` روی این فریمور **اسکریپت شل ۲۳۲ بایتی** است (نه symlink به busybox):
+  ```sh
+  umount -f /mnt/jffs2 > /dev/null
+  release.sh 1> /dev/null 2> /dev/null
+  killall -12 ctrg_m
+  sleep 2
+  busybox reboot -f   # (با آرگومان: busybox reboot $* -f)
+  ```
+* وقتی `/mnt/jffs2` unmount باشد (رفتار عادی دیمون provision بعد از بوت — بخش 3)،
+  `umount -f` با «Invalid argument» می‌شکند و **کل چرخهٔ ریبوت بی‌اثر می‌شود**؛ حتی
+  فراخوانی مستقیم `busybox reboot -f` هم مودم را خاموش نمی‌کند (بازتولید واقعی از
+  طریق پل: پورت تلنت هرگز پایین نیامد؛ uptime تغییری نکرد).
+* **مسیر مطمئن OEM: فرمان CLI `reset` در پرامپت SU_WAP>** (قبل از `shell`). خروجی
+  `reset ?`: «reset -- reset board» یعنی ریستارت برد؛ ریست کارخانه جداگانه
+  `restore manufactory` است. روی مودم واقعی: پورت بعد از ~۶ ثانیه پایین، بوت ~۵۷ ثانیه.
+* راه‌حل پیاده‌شده (اپ + درایور پلاگین): نردبان ریبوت `reboot` (شل) → `reset` (CLI)
+  → `busybox reboot -f`، هر بار با پایش واقعی پایین‌آمدن پورت تلنت (تا ۳۵ ثانیه).
+
+### 9.2 فلش — پارتیشن‌ها UBI هستند
+* `cat /sys/class/mtd/mtd6/{type,writesize,erasesize,size}` → `ubi / 2048 / 126976 / 253952`.
+* نوشتن خام با dd با بلاک پیش‌فرض ۵۱۲ بایت با EINVAL می‌میرد؛ نوشتن **هم‌صفحهٔ
+  ۲۰۴۸** تأیید شد (۱۲۴+۰ رکورد؛ md5 پارتیشن قبل/بعد یکسان با بایت‌های یکسان).
+* ابزارهای ubi/flash در busybox این فریمور وجود ندارند (فقط md5sum و gunzip مرتبط)؛
+  پس نوشتن = dd هم‌صفحه + تأیید md5.
+* رد کردن فلاش‌های عمدتاً خالی: پارتیشن‌های پارامتر ~۲۴۸KB به زیر ۱KB gzip می‌رسند
+  (نمونهٔ واقعی: system_param → ۴۷۲ بایت) — چک «<۱KB = خطا» اشتباه بود و حذف شد؛
+  به‌جایش جادوی gzip + مقایسهٔ دقیق حجم سمت مودم (`ls -l`) با بایت‌های دریافتی.
+
+### 9.3 بلوک صوت (Voice/SIP) در درخت کانفیگ
+مسیر گره‌ها (برای XmlMod): `VoiceServiceInstance/VoiceProfile/VoiceProfileInstance`
+(نمونهٔ واقعی InstanceID=1 + یک «قالب» با InstanceID=4294967294 که نباید ویرایش شود)
+→ `SIP` (ProxyServer/Port/Transport، X_HW_SecondaryProxyServer…، RegistrarServer…،
+OutboundProxy…، UserAgentDomain، RegistrationPeriod، RegisterRetryInterval، DSCPMark)
++ `Line/LineInstance` (Enable=Enabled/Disabled، DirectoryNumber، SIP/AuthUserName/
+AuthPassword/URI، CallingFeatures/*) + `RTP` (DSCPMark) و `RTP/X_HW_Extend`
+(DefaultCodec). سرورهای SIP واقعی شبکهٔ یارا/مخابرات در نمونهٔ کالبدشکافی‌شده:
+Proxy = 10.123.101.84 و ثانویه = 10.123.101.79 (پورت 5060/UDP).

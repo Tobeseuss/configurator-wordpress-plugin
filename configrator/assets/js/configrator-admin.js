@@ -339,6 +339,26 @@
                         edit.type = 'button';
                         edit.addEventListener('click', function () { openEditor(p); });
                         td.appendChild(edit);
+                        if (p.is_default) {
+                                // v0.12.0 — بازگرداندن پروفایل پیش‌فرض به مقادیر استاندارد یارا.
+                                var reset = el('button', 'cfg-btn', 'بازنشانی به یارا');
+                                reset.type = 'button';
+                                reset.style.marginRight = '6px';
+                                reset.title = 'همهٔ مقادیر این پروفایل با تنظیمات استاندارد یارا (از جمله صوت) بازنویسی می‌شود.';
+                                reset.addEventListener('click', async function () {
+                                        if (!confirm('همهٔ مقادیر پروفایل «' + p.name + '» با مقادیر استاندارد یارا بازنویسی شود؟')) return;
+                                        reset.disabled = true;
+                                        try {
+                                                await api('/profiles/reset-default', { model_id: profileCtx.currentModel.id }, 'POST');
+                                                loadProfileList();
+                                        } catch (e) {
+                                                alert('بازنشانی ناموفق: ' + e.message);
+                                        } finally {
+                                                reset.disabled = false;
+                                        }
+                                });
+                                td.appendChild(reset);
+                        }
                         var del = el('button', 'cfg-btn cfg-danger', 'حذف');
                         del.type = 'button';
                         del.style.marginRight = '6px';

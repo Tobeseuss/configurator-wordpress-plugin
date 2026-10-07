@@ -600,6 +600,213 @@ class Configrator_XmlMod {
         }
 
         /**
+         * اولین نمونهٔ واقعی یک تگ (InstanceID عددی، نه قالب 4294967294).
+         *
+         * درخت‌های هوآوی یک نمونهٔ «قالب» با InstanceID=4294967294 دارند؛
+         * ویرایش باید فقط روی نمونهٔ واقعی انجام شود.
+         *
+         * @param string $tag نام تگ.
+         * @return DOMElement|null
+         */
+        private function real_instance( $tag ) {
+                foreach ( $this->root->getElementsByTagName( $tag ) as $el ) {
+                        $iid = (string) $el->getAttribute( 'InstanceID' );
+                        if ( '' !== $iid && '4294967294' !== $iid ) {
+                                return $el;
+                        }
+                }
+                return null;
+        }
+
+        /**
+         * تنظیمات صوت (SIP) — v0.12.0.
+         * ساختار از کانفیگ واقعی HG8120C/ZG1200-E1:
+         *   VoiceProfileInstance → SIP (سرورها) و Line/LineInstance → SIP (اعتبارنامهٔ خط).
+         *
+         * @param array $v کلیدهای اختیاری: enable,phone_number,auth_user,auth_pass,uri,
+         *                 proxy,proxy_port,proxy_transport,proxy2,proxy2_port,registrar,registrar_port,
+         *                 outbound_proxy,outbound_proxy_port,ua_domain,reg_period,reg_retry,
+         *                 dtmf,region,digitmap_enable,digitmap,dscp,rtp_dscp,codec,
+         *                 caller_id,call_waiting,hotline_enable,hotline_number.
+         */
+        public function set_voice( $v ) {
+                $v    = (array) $v;
+                $vpi  = $this->real_instance( 'VoiceProfileInstance' );
+                if ( ! $vpi ) {
+                        return; // مدل بدون بلوک صوت — هیچ تغییری نمی‌نویسیم.
+                }
+                $bool = function ( $key ) use ( $v ) {
+                        if ( ! isset( $v[ $key ] ) || '' === $v[ $key ] ) {
+                                return null;
+                        }
+                        return (int) (bool) $v[ $key ] ? '1' : '0';
+                };
+                $txt  = function ( $key ) use ( $v ) {
+                        if ( ! array_key_exists( $key, $v ) ) {
+                                return null;
+                        }
+                        $s = (string) $v[ $key ];
+                        return ( '' === $s ) ? null : $s; // خالی = دست‌نخورده.
+                };
+
+                // پروفایل SIP (سرورها) — همان VoiceProfileInstance/SIP.
+                $sip = $this->find_child( $vpi, 'SIP' );
+                if ( $sip ) {
+                        $this->set_attrs( $sip, array(
+                                'ProxyServer'                    => $txt( 'proxy' ),
+                                'ProxyServerPort'                => $txt( 'proxy_port' ),
+                                'ProxyServerTransport'           => $txt( 'proxy_transport' ),
+                                'X_HW_SecondaryProxyServer'      => $txt( 'proxy2' ),
+                                'X_HW_SecondaryProxyServerPort'  => $txt( 'proxy2_port' ),
+                                'RegistrarServer'                => $txt( 'registrar' ),
+                                'RegistrarServerPort'            => $txt( 'registrar_port' ),
+                                'OutboundProxy'                  => $txt( 'outbound_proxy' ),
+                                'OutboundProxyPort'              => $txt( 'outbound_proxy_port' ),
+                                'UserAgentDomain'                => $txt( 'ua_domain' ),
+                                'RegistrationPeriod'             => $txt( 'reg_period' ),
+                                'RegisterRetryInterval'          => $txt( 'reg_retry' ),
+                                'DSCPMark'                       => $txt( 'dscp' ),
+                        ) );
+                }
+                // خط تلفن — Line/LineInstance واقعی.
+                $line = $this->real_instance( 'LineInstance' );
+                if ( $line ) {
+                        $this->set_attrs( $line, array(
+                                'Enable'           => isset( $v['enable'] ) && '' !== (string) $v['enable'] ? ( (int) (bool) $v['enable'] ? 'Enabled' : 'Disabled' ) : null,
+                                'DirectoryNumber'  => $txt( 'phone_number' ),
+                        ) );
+                        $lsip = $this->find_child( $line, 'SIP' );
+                        if ( $lsip ) {
+                                $this->set_attrs( $lsip, array(
+                                        'AuthUserName' => $txt( 'auth_user' ),
+                                        'AuthPassword' => $txt( 'auth_pass' ),
+                                        'URI'          => $txt( 'uri' ),
+                                ) );
+                        }
+                        $cf = $this->find_child( $line, 'CallingFeatures' );
+                        if ( $cf ) {
+                                $this->set_attrs( $cf, array(
+                                        'CallerIDEnable'      => $bool( 'caller_id' ),
+                                        'CallWaitingEnable'   => $bool( 'call_waiting' ),
+                                        'X_HW_HotlineEnable'  => $bool( 'hotline_enable' ),
+                                        'X_HW_HotlineNumber'  => $txt( 'hotline_number' ),
+                                ) );
+                        }
+                }
+                // RTP/کُدک.
+                $rtp = $vpi->getElementsByTagName( 'RTP' )->length ? $vpi->getElementsByTagName( 'RTP' )->item( 0 ) : null;
+                if ( $rtp ) {
+                        $this->set_attrs( $rtp, array( 'DSCPMark' => $txt( 'rtp_dscp' ) ) );
+                        $ext = $this->find_child( $rtp, 'X_HW_Extend' );
+                        if ( $ext ) {
+                                $this->set_attrs( $ext, array( 'DefaultCodec' => $txt( 'codec' ) ) );
+                        }
+                }
+                // DTMF/DigitMap/Region روی خود VoiceProfileInstance.
+                $this->set_attrs( $vpi, array(
+                        'DTMFMethod'      => $txt( 'dtmf' ),
+                        'Region'          => $txt( 'region' ),
+                        'DigitMap'        => $txt( 'digitmap' ),
+                        'DigitMapEnable'  => $bool( 'digitmap_enable' ),
+                ) );
+                $this->add_change( 'Voice: SIP/phone settings applied (fields provided in the profile)' );
+        }
+
+        /**
+         * تنظیمات LAN (IP محلی + DHCP) — v0.12.0.
+         *
+         * @param array $l کلیدها: lan_ip,lan_mask,dhcp_enable,dhcp_min,dhcp_max,dhcp_lease,lan_dns,lan_domain.
+         */
+        public function set_lan( $l ) {
+                $l = (array) $l;
+                // LANHostConfigManagement گرهٔ تکی تو در تو است (بدون InstanceID).
+                $nodes = $this->root->getElementsByTagName( 'LANHostConfigManagement' );
+                $lhcm  = $nodes->length ? $nodes->item( 0 ) : null;
+                if ( $lhcm ) {
+                        $this->set_attrs( $lhcm, array(
+                                'DHCPServerEnable' => isset( $l['dhcp_enable'] ) && '' !== (string) $l['dhcp_enable'] ? ( (int) (bool) $l['dhcp_enable'] ? '1' : '0' ) : null,
+                                'MinAddress'       => ( isset( $l['dhcp_min'] ) && '' !== (string) $l['dhcp_min'] ) ? $l['dhcp_min'] : null,
+                                'MaxAddress'       => ( isset( $l['dhcp_max'] ) && '' !== (string) $l['dhcp_max'] ) ? $l['dhcp_max'] : null,
+                                'DHCPLeaseTime'    => ( isset( $l['dhcp_lease'] ) && '' !== (string) $l['dhcp_lease'] ) ? (string) (int) $l['dhcp_lease'] : null,
+                                'DNSServers'       => ( isset( $l['lan_dns'] ) && '' !== (string) $l['lan_dns'] ) ? $l['lan_dns'] : null,
+                                'DomainName'       => ( isset( $l['lan_domain'] ) && '' !== (string) $l['lan_domain'] ) ? $l['lan_domain'] : null,
+                        ) );
+                }
+                $ipif = $this->real_instance( 'IPInterfaceInstance' );
+                if ( $ipif ) {
+                        $this->set_attrs( $ipif, array(
+                                'IPInterfaceIPAddress'   => ( isset( $l['lan_ip'] ) && '' !== (string) $l['lan_ip'] ) ? $l['lan_ip'] : null,
+                                'IPInterfaceSubnetMask'  => ( isset( $l['lan_mask'] ) && '' !== (string) $l['lan_mask'] ) ? $l['lan_mask'] : null,
+                        ) );
+                }
+                $this->add_change( 'LAN: IP/DHCP settings applied (fields provided in the profile)' );
+        }
+
+        /**
+         * تنظیمات زمان/NTP — v0.12.0.
+         *
+         * @param array $t کلیدها: ntp_enable,ntp_server1..3,tz,tz_name,ntp_interval.
+         */
+        public function set_time( $t ) {
+                $t = (array) $t;
+                $node = $this->find_child( $this->root, 'Time' );
+                if ( ! $node ) {
+                        return;
+                }
+                $this->set_attrs( $node, array(
+                        'Enable'             => isset( $t['ntp_enable'] ) && '' !== (string) $t['ntp_enable'] ? ( (int) (bool) $t['ntp_enable'] ? '1' : '0' ) : null,
+                        'NTPServer1'         => ( isset( $t['ntp_server1'] ) && '' !== (string) $t['ntp_server1'] ) ? $t['ntp_server1'] : null,
+                        'NTPServer2'         => ( isset( $t['ntp_server2'] ) && '' !== (string) $t['ntp_server2'] ) ? $t['ntp_server2'] : null,
+                        'NTPServer3'         => ( isset( $t['ntp_server3'] ) && '' !== (string) $t['ntp_server3'] ) ? $t['ntp_server3'] : null,
+                        'LocalTimeZone'      => ( isset( $t['tz'] ) && '' !== (string) $t['tz'] ) ? $t['tz'] : null,
+                        'LocalTimeZoneName'  => ( isset( $t['tz_name'] ) && '' !== (string) $t['tz_name'] ) ? $t['tz_name'] : null,
+                        'X_HW_SynInterval'   => ( isset( $t['ntp_interval'] ) && '' !== (string) $t['ntp_interval'] ) ? (string) (int) $t['ntp_interval'] : null,
+                ) );
+                $this->add_change( 'Time/NTP: settings applied (fields provided in the profile)' );
+        }
+
+        /**
+         * سرویس‌های سیستمی (UPnP، تلنت، ALG) — v0.12.0.
+         *
+         * @param array $s کلیدها: upnp_enable,telnet_enable,telnet_port,alg_sip,alg_h323,
+         *                 alg_rtsp,alg_ftp,alg_l2tp,alg_ipsec,alg_pptp,alg_tftp.
+         */
+        public function set_system( $s ) {
+                $s = (array) $s;
+                $bool = function ( $key ) use ( $s ) {
+                        if ( ! isset( $s[ $key ] ) || '' === $s[ $key ] ) {
+                                return null;
+                        }
+                        return (int) (bool) $s[ $key ] ? '1' : '0';
+                };
+                $upnp = $this->find_child( $this->root, 'X_HW_MainUPnP' );
+                if ( $upnp ) {
+                        $this->set_attrs( $upnp, array( 'Enable' => $bool( 'upnp_enable' ) ) );
+                }
+                $tel = $this->find_child( $this->root, 'X_HW_CLITelnetAccess' );
+                if ( $tel ) {
+                        $this->set_attrs( $tel, array(
+                                'Access'     => $bool( 'telnet_enable' ),
+                                'TelnetPort' => ( isset( $s['telnet_port'] ) && '' !== (string) $s['telnet_port'] ) ? (string) (int) $s['telnet_port'] : null,
+                        ) );
+                }
+                $alg = $this->find_child( $this->root, 'X_HW_ALG' );
+                if ( $alg ) {
+                        $this->set_attrs( $alg, array(
+                                'SipEnable'    => $bool( 'alg_sip' ),
+                                'H323Enable'   => $bool( 'alg_h323' ),
+                                'RTSPEnable'   => $bool( 'alg_rtsp' ),
+                                'FtpEnable'    => $bool( 'alg_ftp' ),
+                                'L2TPEnable'   => $bool( 'alg_l2tp' ),
+                                'IpSecEnable'  => $bool( 'alg_ipsec' ),
+                                'PptpEnable'   => $bool( 'alg_pptp' ),
+                                'TftpEnable'   => $bool( 'alg_tftp' ),
+                        ) );
+                }
+                $this->add_change( 'System: UPnP/telnet/ALG settings applied (fields provided in the profile)' );
+        }
+
+        /**
          * تولید مشخصات وایفای رندوم (SSID + رمز عددی ساده ۸ رقمی).
          *
          * @param string $prefix پیشوند SSID.

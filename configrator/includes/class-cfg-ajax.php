@@ -86,6 +86,11 @@ class Configrator_Ajax {
                         'methods'  => array( 'GET', 'DELETE' ),
                         'callback' => array( __CLASS__, 'route_profile_single' ),
                 ) ) );
+                // v0.12.0 — بازنشانی پروفایل پیش‌فرض یارا به مقادیر استاندارد یارا.
+                register_rest_route( 'configrator/v1', '/profiles/reset-default', array_merge( $admin, array(
+                        'methods'  => 'POST',
+                        'callback' => array( __CLASS__, 'route_profile_reset_default' ),
+                ) ) );
                 register_rest_route( 'configrator/v1', '/logs', array_merge( $admin, array(
                         'methods'  => 'GET',
                         'callback' => array( __CLASS__, 'route_logs' ),
@@ -553,6 +558,48 @@ class Configrator_Ajax {
                         return new WP_Error( 'configrator_profiles', 'پروفایل یافت نشد', array( 'status' => 200 ) );
                 }
                 return rest_ensure_response( array( 'ok' => true, 'profile' => $profile ) );
+        }
+
+        /**
+         * v0.12.0 — بازنشانی پروفایل پیش‌فرض یارا به مقادیر استاندارد یارا.
+         * بدنه: {model_id}. پروفایل «یارا (پیش‌فرض)» همان مدل با دادهٔ کامل یارا
+         * (از اسکیمای فعلی مدل) بازنویسی می‌شود — برای زمانی که ویرایش مدیر
+         * پروفایل را به‌هم ریخته است. اگر پروفایلی نباشد ساخته می‌شود.
+         */
+        public static function route_profile_reset_default( WP_REST_Request $req ) {
+                $model_id = (int) $req->get_param( 'model_id' );
+                $model    = Configrator_DB::get_model( $model_id );
+                if ( ! $model ) {
+                        return new WP_Error( 'configrator_profiles', 'مدل یافت نشد', array( 'status' => 200 ) );
+                }
+                $schema = json_decode( (string) ( $model['schema_json'] ?? '' ), true );
+                if ( ! is_array( $schema ) ) {
+                        return new WP_Error( 'configrator_profiles', 'این مدل اسکیمای تنظیمات ندارد', array( 'status' => 200 ) );
+                }
+                $data = Configrator_Yara::profile_data_for_schema( $schema );
+                if ( empty( $data ) ) {
+                        return new WP_Error( 'configrator_profiles', 'مقادیر یارا برای این اسکیما تولید نشد', array( 'status' => 200 ) );
+                }
+                $name     = 'یارا (پیش‌فرض)';
+                $existing = null;
+                foreach ( (array) Configrator_DB::get_profiles( $model_id ) as $p ) {
+                        if ( trim( (string) $p['name'] ) === $name ) {
+                                $existing = $p;
+                                break;
+                        }
+                }
+                $payload = array(
+                        'model_id'   => $model_id,
+                        'name'       => $name,
+                        'is_default' => 1,
+                        'data'       => $data,
+                );
+                if ( $existing ) {
+                        $payload['id'] = (int) $existing['id'];
+                }
+                $id = Configrator_DB::save_profile( $payload );
+                Configrator_Plugin::log( "profile reset to Yara defaults: id={$id} model={$model_id}" );
+                return rest_ensure_response( array( 'ok' => true, 'id' => $id ) );
         }
 
         public static function route_logs( WP_REST_Request $req ) {

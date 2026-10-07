@@ -79,6 +79,9 @@ class Engine:
         self.tftp_port = int(self.creds.get("tftp_port", 1069) or 1069)
         self.tftp_timeout = float(self.creds.get("tftp_timeout", 60) or 60)
         self.telnet_port = int(self.creds.get("telnet_port", 23) or 23)
+        # v0.12.0 — reboot-ladder timings (injectable for tests)
+        self.reboot_confirm_s = 35
+        self.reboot_poll_s = 3
 
     def log(self, msg):
         if self.log_cb:
@@ -394,6 +397,16 @@ class Engine:
         if wans:
             steps.extend(mod.apply_wan_recipe(wans))
 
+        # v0.12.0 — full admin-panel groups (voice/lan/time/system): applied only
+        # when the profile defines them; empty fields keep the modem's current value.
+        for grp in ("voice", "lan", "time", "system"):
+            if isinstance(recipe.get(grp), dict) and recipe[grp]:
+                changes = getattr(mod, "set_" + grp)(recipe[grp])
+                if changes:
+                    steps.extend(changes)
+                else:
+                    steps.append("{}: nothing to change (empty/unsupported fields)".format(grp.title()))
+
         wifi_info = None
         if recipe.get("wifi_apply"):
             if mod.has_wifi():
@@ -437,15 +450,6 @@ class Engine:
         }
 
     # ---------- flash ----------
-    def flash(self):
-        t = self._open(shell=True)
-        self.log("reboot command sent — modem will restart (usually 1–4 minutes)")
-        t.send_line("reboot")
-        t.read(3.0, 1.0)
-        t.close()
-        return True
-
-    # ---------- reboot wait (v0.7.4) ----------
     def _port_open(self, port=23, timeout=2.0):
         try:
             s = socket.create_connection((self.host, port), timeout=timeout)
@@ -453,6 +457,82 @@ class Engine:
             return True
         except OSError:
             return False
+
+    def flash(self):
+        """Send the reboot command and CONFIRM the modem actually goes down.
+
+        v0.12.0 — field findings on the ZG1200-E1 (reproduced live through the
+        bridge): /sbin/reboot is a shell script (umount jffs2 → killall -12
+        ctrg_m → busybox reboot -f) that is SWALLOWED when /mnt/jffs2 is not
+        mounted (the provision daemon unmounts it after boot) — the modem
+        stayed up through `reboot`, `reboot` again AND `reboot -f`.
+        The reliable OEM path is the CLI command `reset` ("reset -- reset
+        board") at the SU_WAP> prompt — port drops in ~6s, boot ~57s.
+        Ladder: shell `reboot` → CLI `reset` → `busybox reboot -f`.
+        Raises a clear error only after the modem refused to go down thrice."""
+        ladder = (
+            ("reboot (shell script)", self._reboot_shell),
+            ("reset (SU_WAP CLI — OEM board restart)", self._reboot_cli),
+            ("busybox reboot -f", self._reboot_force),
+        )
+        for i, (label, fn) in enumerate(ladder):
+            try:
+                fn()
+                self.log("reboot command sent — modem will restart (usually 1–4 minutes)")
+            except (TelnetError, EngineError) as e:
+                self.log("⚠ telnet for the reboot attempt {} ({}) failed: {}".format(i + 1, label, e))
+                if i == len(ladder) - 1:
+                    raise
+                time.sleep(8)
+                continue
+            deadline = time.time() + self.reboot_confirm_s
+            while time.time() < deadline:
+                time.sleep(self.reboot_poll_s)
+                if not self._port_open(self.telnet_port, 2.0):
+                    return True  # modem is going down — wait_for_reboot takes over
+            if i < len(ladder) - 1:
+                self.log("⚠ modem stayed up after {} — escalating ({})".format(label, ladder[i + 1][0]))
+        raise EngineError("the modem did not restart after three reboot attempts — power-cycle it manually")
+
+    def _reboot_shell(self):
+        t = self._open(shell=True)
+        try:
+            t.send_line("reboot")
+            try:
+                t.read(3.0, 1.0)
+            except (TelnetError, OSError):
+                pass  # the connection dropping = the modem going down
+        finally:
+            t.close()
+
+    def _reboot_cli(self):
+        """OEM board restart: `reset` at the SU_WAP> prompt (BEFORE `shell`)."""
+        t = self._open(shell=False)
+        try:
+            t.send_line("su")
+            time.sleep(2.0)
+            try:
+                t.read(2.0, 1.0)
+            except (TelnetError, OSError):
+                pass
+            t.send_line("reset")
+            try:
+                t.read(3.0, 1.0)
+            except (TelnetError, OSError):
+                pass
+        finally:
+            t.close()
+
+    def _reboot_force(self):
+        t = self._open(shell=True)
+        try:
+            t.send_line("/bin/busybox reboot -f")
+            try:
+                t.read(3.0, 1.0)
+            except (TelnetError, OSError):
+                pass
+        finally:
+            t.close()
 
     def wait_for_reboot(self, deadline_s=420, poll_s=10, log_cb=None, progress_cb=None):
         """Wait for the modem to come back after 'reboot'.
@@ -511,13 +591,33 @@ class Engine:
                     "wifi": None, "native_read": True}
         mod = XmlMod().load(xml)
         tr069 = mod.get_management_server()
-        return {
+        report = {
             "ok": True,
             "tr069": tr069,
             "url_ok": bool(recipe.get("acs_url")) and tr069.get("URL") == recipe.get("acs_url"),
             "wans": mod.list_wans(),
             "wifi": mod.has_wifi(),
         }
+        # v0.12.0 — voice/lan summary so the operator sees the new groups applied
+        try:
+            vpi = mod._real_instance(mod.root, "VoiceProfileInstance")
+            if vpi is not None:
+                sip = vpi.find("SIP")
+                line = mod._real_instance(mod.root, "LineInstance")
+                report["voice"] = {
+                    "proxy": sip.get("ProxyServer", "") if sip is not None else "",
+                    "phone": (line.get("DirectoryNumber", "") if line is not None else ""),
+                    "enabled": (line.get("Enable", "") if line is not None else ""),
+                }
+        except Exception:  # noqa: BLE001 — reporting only
+            pass
+        try:
+            lhcm = mod._real_instance(mod.root, "LANHostConfigManagement")
+            if lhcm is not None:
+                report["lan"] = {"dhcp": lhcm.get("DHCPServerEnable", "")}
+        except Exception:  # noqa: BLE001
+            pass
+        return report
 
     # ---------- restore ----------
     def restore(self, gz_path, wp_ip=None, work_dir=None):
@@ -601,7 +701,14 @@ class Engine:
         """Dump every safe partition (dd | gzip ON the modem) and TFTP-pull it.
 
         Returns {'parts': [(dev, name, gz_path)], 'mtd_txt':…, 'bank':…}.
-        Transfers can take a few minutes each (rootfs ≈ 28 MB compressed)."""
+        Transfers can take a few minutes each (rootfs ≈ 28 MB compressed).
+
+        v0.12.0 — ZG1200-E1 field fix: the small param partitions (~248 KB of
+        mostly empty flash) compress to well UNDER 1 KB, so the old naive
+        'size < 1024 = empty' check aborted the whole backup with 'transfer
+        came back empty'. Validation is now format+size aware: gzip magic,
+        a sane minimum, and the modem-side `ls -l` size compared EXACTLY
+        against the bytes we received."""
         wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
         os.makedirs(dest_dir, exist_ok=True)
         parts, mtd_txt, bank = self.firmware_partitions()
@@ -626,14 +733,33 @@ class Engine:
                     seen += chunk
                     if "#" in seen[-8:] or ">" in seen[-8:]:
                         break
+                # modem-side ground truth for the validation below (v0.12.0)
+                remote_size = -1
+                try:
+                    ls = t.run("ls -l /var/{}".format(remote), 20)
+                    m = re.search(r"\s(\d+)\s+\w+\s+\w+\s+/var/", ls)
+                    if m:
+                        remote_size = int(m.group(1))
+                except Exception:  # noqa: BLE001 — size check is best-effort
+                    remote_size = -1
                 self._pull_via(t, "/var/{}".format(remote), gz_path, wp_ip)
                 t.run("rm -f /var/{}".format(remote))
             finally:
                 t.close()
-            if not os.path.exists(gz_path) or os.path.getsize(gz_path) < 1024:
-                raise EngineError("partition {} transfer came back empty — check the TFTP path".format(p["name"]))
+            if not os.path.exists(gz_path):
+                raise EngineError("partition {} transfer produced no file — check the TFTP path".format(p["name"]))
+            size = os.path.getsize(gz_path)
+            with open(gz_path, "rb") as f:
+                magic = f.read(2)
+            if magic != b"\x1f\x8b":
+                raise EngineError("partition {} transfer is not gzip ({} bytes, head invalid)".format(p["name"], size))
+            if size < 64:
+                raise EngineError("partition {} transfer is implausibly small ({} bytes)".format(p["name"], size))
+            if remote_size >= 0 and size != remote_size:
+                raise EngineError("partition {} transfer came back INCOMPLETE ({} of {} bytes) — retry the backup".format(
+                    p["name"], size, remote_size))
             out.append((p["dev"], p["name"], gz_path))
-            self.log("  ✓ {} ({} bytes gz)".format(p["name"], os.path.getsize(gz_path)))
+            self.log("  ✓ {} ({} bytes gz)".format(p["name"], size))
         if progress_cb:
             progress_cb(100, "done")
         return {"parts": out, "mtd_txt": mtd_txt, "bank": bank}
@@ -645,8 +771,15 @@ class Engine:
           * refuses to touch the ACTIVE rootfs/kernel bank;
           * refuses ubifs / file_system / reserved / startcode;
           * refuses when the on-device partition table no longer matches.
-        Each image is TFTP-pushed, gunzipped on the modem, dd-written and
-        byte-compared against the source."""
+        Each image is TFTP-pushed, gunzipped on the modem, written with a
+        PAGE-SIZE dd and byte-verified with md5sum afterwards.
+
+        v0.12.0 — ZG1200-E1 field findings: (1) the mtd partitions are UBI
+        (NAND pages of 2048) and dd with the default 512-byte block dies with
+        'Invalid argument' — the page size is now read from
+        /sys/class/mtd/mtdX/writesize and used as the dd block size;
+        (2) dd exit codes alone prove nothing, so after every write the
+        partition md5 is compared against the image we just wrote."""
         wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
         current, mtd_txt, bank = self.firmware_partitions()
         by_name = {p["name"].lower(): p for p in current}
@@ -663,25 +796,51 @@ class Engine:
         for i, item in enumerate(plan, 1):
             if progress_cb:
                 progress_cb(int(100 * (i - 1) / max(1, len(plan))), item["name"])
+            # local ground truth: md5 of the DECOMPRESSED image we are writing
+            import gzip as _gzip
+            import hashlib
+            with open(item["gz_path"], "rb") as f:
+                image = _gzip.decompress(f.read())
+            want_md5 = hashlib.md5(image).hexdigest()
             t = self._open(shell=True)
             try:
                 remote = "fwrst{}{}.gz".format(int(time.time() * 1000) % 1000000, i)
                 self._tftp_round(t, "send", item["gz_path"], wp_ip, "fw-push",
                                  lambda r: "tftp -g -l /var/{} -r {} {} {}".format(remote, r, wp_ip, self.tftp_port))
                 dev = by_name[item["name"].lower()]["dev"]
-                self.log("  gunzip + dd → /dev/{} ({})".format(dev, item["name"]))
+                # page size from the device itself (UBI/NAND needs block-aligned writes)
+                bs = "2048"
+                try:
+                    ws = t.run("cat /sys/class/mtd/{}/writesize 2>/dev/null".format(dev), 15)
+                    m = re.search(r"(\d{3,})", ws)
+                    if m and int(m.group(1)) >= 512:
+                        bs = m.group(1)
+                except Exception:  # noqa: BLE001 — fallback stays 2048
+                    pass
+                self.log("  gunzip + dd (bs={}) → /dev/{} ({})".format(bs, dev, item["name"]))
                 t.send_line("gunzip -c /var/{r} > /var/{r}.bin && dd if=/var/{r}.bin of=/dev/{d} "
-                            "conv=notrunc 2>/dev/null && sync".format(r=remote, d=dev))
+                            "bs={bs} conv=notrunc 2>&1 && sync && md5sum /dev/{d}".format(r=remote, d=dev, bs=bs))
                 deadline = time.time() + 300
                 seen = ""
+                md5_line = ""
                 while time.time() < deadline:
                     chunk = t.read(5.0, 2.0)
                     seen += chunk
-                    if "#" in seen[-8:] or ">" in seen[-8:]:
+                    m = re.search(r"([0-9a-f]{32})\s+/dev/{}\b".format(dev), seen)
+                    if m:
+                        md5_line = m.group(1)
+                    if md5_line and ("#" in seen[-8:] or ">" in seen[-8:]):
                         break
+                got_md5 = md5_line.lower()
+                self.log("  md5 want {} / got {}".format(want_md5, got_md5 or "(none)"))
                 t.run("rm -f /var/{} /var/{}.bin".format(remote, remote))
             finally:
                 t.close()
+            if not got_md5:
+                raise EngineError("partition {} was written but the verification could not be read — check manually before retrying".format(item["name"]))
+            if got_md5 != want_md5:
+                raise EngineError("partition {} verification FAILED (flash md5 ≠ image md5) — do not reboot; retry the restore or restore this partition again".format(item["name"]))
+            self.log("  ✓ {} verified".format(item["name"]))
         if progress_cb:
             progress_cb(100, "done")
         return True
@@ -743,6 +902,30 @@ def recipe_from_profile(model, data):
             if not saw_type and ("ppp_user" in wan or "ppp_pass" in wan):
                 wan["type"] = "ppp"
             wans.append(wan)
+            continue
+        # v0.12.0 — generic mapped groups (voice/lan/time/system): the group's
+        # map turns dotted profile keys into a sub-dict of driver-level keys;
+        # Engine.prepare hands it to XmlMod.set_voice/set_lan/set_time/set_system.
+        if fmap and gid not in ("tr069", "wifi"):
+            grp = {}
+            for fid, recipe_key in fmap.items():
+                key = "{}.{}".format(gid, fid)
+                if key not in data:
+                    continue
+                val = data[key]
+                if ftypes.get(fid) == "bool":
+                    val = 1 if str(val) in ("1", "true", "True") else 0
+                elif ftypes.get(fid) == "number":
+                    try:
+                        val = int(val)
+                    except (TypeError, ValueError):
+                        try:
+                            val = float(val)
+                        except (TypeError, ValueError):
+                            pass
+                grp[recipe_key] = val
+            if grp:
+                recipe[gid] = grp
     if wans:
         recipe["wans"] = wans
     return recipe

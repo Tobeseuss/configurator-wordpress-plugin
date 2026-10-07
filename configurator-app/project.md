@@ -73,6 +73,9 @@ Configurator برنامه‌ای است که تکنسین روی موبایل/ک
 - تست: `tests/test_core.py` = ۱۹۴ چک (به‌روز 0.9.0 — بخش ۱۶: parse_serial/model_matches/guard سریال/WAV/xlsx/لاگ نصب) + smoke GUI `tests/smoke_gui_090.py` (۹ مرحله زیر Xvfb) (۱۵ بخش: XML واقعی، رِسیپی، mock API + storage، کد اتصال، یارا، مهاجرت، ماشین وضعیت لایسنس، چک‌این/آپلود، آفلاین‌محوری، حل چالش آنتی‌بات، پارس مقاوم + تشخیص اتصال، busy-flag + wait_for_reboot + retry/friendly-TFTP + فایروال + کلیدهای i18n اعمال، نردبان SSL، **تشخیص آی‌پی مودم‌محور lanip/Engine.resolve_wp_ip/settings**).
 - باز: بکاپ فریمور در اپ (منطق در پلاگین موجود است — پورت به engine.py)، استریم لاگ، نصب‌پکنر (pyinstaller) برای exe، اندروید، نمایش بکاپ‌های ریموت در پنل سایت.
 
+## v0.12.0 — پروفایل‌های کامل + ریبوت/بکاپ فریمور
+چهار گروه voice/lan/time/system در XmlMod + recipe_from_profile عمومی؛ نردبان ریبوت (reboot → OEM reset در SU_WAP> → busybox reboot -f) با تأیید خاموش‌شدن؛ fw-backup اعتبارسنجی gzip + حجم سمت مودم؛ fw-restore هم‌صفحهٔ UBI + md5-verify. اثبات میدانی کامل روی ZG1200-E1 (بخش ۵ RELEASE-NOTES-0.12.0).
+
 ## v0.11.0 — مدل دوم ZG1200-E1
 baseline اختصاصی + گارد پارتیشن کانفیگ (`ensure_config_partition`) + verify() مقاوم در برابر native-read (کشف‌های میدانی از کالبدشکافی ZG1200-E1 از طریق پل — `research/ZG1200-E1-RESEARCH.md`). اثبات end-to-end روی مودم واقعی: چرخهٔ کامل سبز.
 

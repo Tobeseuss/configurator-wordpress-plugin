@@ -333,3 +333,178 @@ class XmlMod:
                     psk.set("KeyPassphrase", band["pass"])
             applied.append(band)
         return len(applied), applied
+
+    # ---------- v0.12.0 — full admin-panel groups (voice / lan / time / system) ----------
+    @staticmethod
+    def _real_instance(root, tag):
+        """First REAL instance of a tag (skips the 4294967294 template node)."""
+        for el in root.iter(tag):
+            iid = el.get("InstanceID", "")
+            if iid and iid != "4294967294":
+                return el
+        return None
+
+    @staticmethod
+    def _val(group, key, blank_is_none=True):
+        """Group value → None when absent (untouched) or empty (keep current)."""
+        if key not in group:
+            return None
+        s = str(group[key])
+        if s == "" and blank_is_none:
+            return None
+        return s
+
+    @staticmethod
+    def _bval(group, key):
+        """Bool-ish group value → '1'/'0' or None when absent/empty."""
+        if key not in group or str(group[key]) == "":
+            return None
+        return "1" if str(group[key]) in ("1", "true", "True", "Enabled") else "0"
+
+    @classmethod
+    def _set_group_attrs(cls, el, group, spec, log, label):
+        """Apply {attr: group_key} pairs defensively (only existing attributes)."""
+        changed = []
+        for attr, key in spec.items():
+            v = cls._val(group, key)
+            b = cls._bval(group, key) if v is None else None
+            value = v if v is not None else b
+            if value is None or attr not in el.attrib:
+                continue
+            el.set(attr, str(value))
+            shown = str(value)[:40] + "…" if len(str(value)) > 40 else str(value)
+            changed.append("{}: {} → {}".format(label, attr, shown))
+        if changed:
+            log.extend(changed)
+        return changed
+
+    def set_voice(self, v):
+        """Voice/SIP settings on VoiceProfileInstance/SIP + Line/SIP + RTP."""
+        v = dict(v or {})
+        changes = []
+        vpi = self._real_instance(self.root, "VoiceProfileInstance")
+        if vpi is None:
+            return changes  # no voice block on this model — nothing to touch
+        sip = vpi.find("SIP")
+        if sip is not None:
+            self._set_group_attrs(sip, v, {
+                "ProxyServer": "proxy",
+                "ProxyServerPort": "proxy_port",
+                "ProxyServerTransport": "proxy_transport",
+                "X_HW_SecondaryProxyServer": "proxy2",
+                "X_HW_SecondaryProxyServerPort": "proxy2_port",
+                "RegistrarServer": "registrar",
+                "RegistrarServerPort": "registrar_port",
+                "OutboundProxy": "outbound_proxy",
+                "OutboundProxyPort": "outbound_proxy_port",
+                "UserAgentDomain": "ua_domain",
+                "RegistrationPeriod": "reg_period",
+                "RegisterRetryInterval": "reg_retry",
+                "DSCPMark": "dscp",
+            }, changes, "Voice")
+        line = self._real_instance(self.root, "LineInstance")
+        if line is not None:
+            if "enable" in v and str(v["enable"]) != "":
+                if "Enable" in line.attrib:
+                    line.set("Enable", "Enabled" if str(v["enable"]) in ("1", "true", "True") else "Disabled")
+                    changes.append("Voice: line Enable → {}".format(line.get("Enable")))
+            if "phone_number" in v and str(v["phone_number"]) != "" and "DirectoryNumber" in line.attrib:
+                line.set("DirectoryNumber", str(v["phone_number"]))
+                changes.append("Voice: DirectoryNumber → {}".format(line.get("DirectoryNumber")))
+            lsip = line.find("SIP")
+            if lsip is not None:
+                self._set_group_attrs(lsip, v, {
+                    "AuthUserName": "auth_user",
+                    "AuthPassword": "auth_pass",
+                    "URI": "uri",
+                }, changes, "Voice")
+            cf = line.find("CallingFeatures")
+            if cf is not None:
+                self._set_group_attrs(cf, v, {
+                    "CallerIDEnable": "caller_id",
+                    "CallWaitingEnable": "call_waiting",
+                    "X_HW_HotlineEnable": "hotline_enable",
+                }, changes, "Voice")
+                if "hotline_number" in v and str(v["hotline_number"]) != "" and "X_HW_HotlineNumber" in cf.attrib:
+                    cf.set("X_HW_HotlineNumber", str(v["hotline_number"]))
+                    changes.append("Voice: X_HW_HotlineNumber → {}".format(cf.get("X_HW_HotlineNumber")))
+        rtp = next(vpi.iter("RTP"), None)
+        if rtp is not None:
+            self._set_group_attrs(rtp, v, {"DSCPMark": "rtp_dscp"}, changes, "Voice")
+            ext = rtp.find("X_HW_Extend")
+            if ext is not None:
+                self._set_group_attrs(ext, v, {"DefaultCodec": "codec"}, changes, "Voice")
+        self._set_group_attrs(vpi, v, {
+            "DTMFMethod": "dtmf",
+            "Region": "region",
+            "DigitMap": "digitmap",
+            "DigitMapEnable": "digitmap_enable",
+        }, changes, "Voice")
+        return changes
+
+    def set_lan(self, l):
+        """LAN IP + DHCP server settings."""
+        l = dict(l or {})
+        changes = []
+        lhcm = self.root.find(".//LANHostConfigManagement")  # nested, no InstanceID
+        if lhcm is not None:
+            self._set_group_attrs(lhcm, l, {
+                "DHCPServerEnable": "dhcp_enable",
+                "MinAddress": "dhcp_min",
+                "MaxAddress": "dhcp_max",
+                "DHCPLeaseTime": "dhcp_lease",
+                "DNSServers": "lan_dns",
+                "DomainName": "lan_domain",
+            }, changes, "LAN")
+        ipif = self._real_instance(self.root, "IPInterfaceInstance")
+        if ipif is not None:
+            self._set_group_attrs(ipif, l, {
+                "IPInterfaceIPAddress": "lan_ip",
+                "IPInterfaceSubnetMask": "lan_mask",
+            }, changes, "LAN")
+        return changes
+
+    def set_time(self, t):
+        """NTP/time settings on the Time node."""
+        t = dict(t or {})
+        changes = []
+        node = self.root.find("Time")
+        if node is None:
+            return changes
+        self._set_group_attrs(node, t, {
+            "Enable": "ntp_enable",
+            "NTPServer1": "ntp_server1",
+            "NTPServer2": "ntp_server2",
+            "NTPServer3": "ntp_server3",
+            "LocalTimeZone": "tz",
+            "LocalTimeZoneName": "tz_name",
+            "X_HW_SynInterval": "ntp_interval",
+        }, changes, "Time")
+        return changes
+
+    def set_system(self, s):
+        """System services: UPnP, telnet access, ALG toggles."""
+        s = dict(s or {})
+        changes = []
+        upnp = self.root.find("X_HW_MainUPnP")
+        if upnp is not None:
+            self._set_group_attrs(upnp, s, {"Enable": "upnp_enable"}, changes, "System")
+        tel = self.root.find("X_HW_CLITelnetAccess")
+        if tel is not None:
+            self._set_group_attrs(tel, s, {
+                "Access": "telnet_enable",
+                "TelnetPort": "telnet_port",
+            }, changes, "System")
+        alg = self.root.find("X_HW_ALG")
+        if alg is not None:
+            self._set_group_attrs(alg, s, {
+                "SipEnable": "alg_sip",
+                "H323Enable": "alg_h323",
+                "RTSPEnable": "alg_rtsp",
+                "FtpEnable": "alg_ftp",
+                "L2TPEnable": "alg_l2tp",
+                "IpSecEnable": "alg_ipsec",
+                "PptpEnable": "alg_pptp",
+                "TftpEnable": "alg_tftp",
+            }, changes, "System")
+        return changes

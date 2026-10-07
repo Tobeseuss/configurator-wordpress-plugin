@@ -567,6 +567,29 @@ class Configrator_DB {
                                         }
                                 }
                                 $wans[] = $wan;
+                                continue;
+                        }
+                        // v0.12.0 — گروه‌های عمودی جدید (voice/lan/time/system): هر گروه با
+                        // نقشهٔ خودش به یک زیردیکشنری از کلیدهای رِسیپی تبدیل می‌شود و
+                        // درایور آن را با set_voice/set_lan/set_time/set_system اعمال می‌کند.
+                        if ( isset( $group['map'] ) && is_array( $group['map'] ) && ! empty( $group['map'] ) ) {
+                                $grp = array();
+                                foreach ( $group['map'] as $field_id => $recipe_key ) {
+                                        if ( ! isset( $data[ $gid . '.' . $field_id ] ) ) {
+                                                continue;
+                                        }
+                                        $val   = $data[ $gid . '.' . $field_id ];
+                                        $ftype = $group['field_types'][ $field_id ] ?? '';
+                                        if ( 'bool' === $ftype ) {
+                                                $val = (int) (bool) $val;
+                                        } elseif ( 'number' === $ftype ) {
+                                                $val = is_numeric( $val ) ? $val + 0 : $val;
+                                        }
+                                        $grp[ $recipe_key ] = $val;
+                                }
+                                if ( ! empty( $grp ) ) {
+                                        $recipe[ $gid ] = $grp;
+                                }
                         }
                 }
                 if ( $wans ) {

@@ -185,10 +185,164 @@ class Configrator_Discovery {
                         ),
                 );
 
+                // v0.12.0 — همهٔ بخش‌های پنل مدیریتی مودم (صوت، LAN، زمان، سرویس‌ها).
+                $groups = array_merge( $groups, self::static_groups() );
+
                 return array(
                         'engine' => 'huawei_igd_xml',
                         'groups' => $groups,
                 );
+        }
+
+        /**
+         * گروه‌های ثابت اسکیما (v0.12.0) — صوت/SIP، LAN/DHCP، زمان/NTP و سرویس‌های سیستمی.
+         * نام attributeها مستقیماً از درخت کانفیگ واقعی استخراج شده است؛ کلیدهای «map»
+         * مستقیم به کلیدهای رِسیپی (set_voice/set_lan/set_time/set_system) می‌روند.
+         *
+         * @return array
+         */
+        public static function static_groups() {
+                $groups = array();
+
+                // ---- صوت (SIP / تلفن) ----
+                $groups[] = array(
+                        'id'          => 'voice',
+                        'title'       => 'تنظیمات صوت (SIP / تلفن)',
+                        'description' => 'سرورهای SIP، اعتبارنامهٔ خط تلفن، کُدک و امکانات تماس. فیلدهای خالی حفظ می‌شوند.',
+                        'field_types' => array(
+                                'enable' => 'bool', 'proxy_port' => 'number', 'proxy2_port' => 'number',
+                                'registrar_port' => 'number', 'outbound_proxy_port' => 'number',
+                                'reg_period' => 'number', 'reg_retry' => 'number',
+                                'dscp' => 'number', 'rtp_dscp' => 'number', 'digitmap_enable' => 'bool',
+                                'caller_id' => 'bool', 'call_waiting' => 'bool', 'hotline_enable' => 'bool',
+                        ),
+                        'map'         => array(
+                                'enable' => 'enable', 'phone_number' => 'phone_number',
+                                'auth_user' => 'auth_user', 'auth_pass' => 'auth_pass', 'uri' => 'uri',
+                                'proxy' => 'proxy', 'proxy_port' => 'proxy_port',
+                                'proxy_transport' => 'proxy_transport', 'proxy2' => 'proxy2',
+                                'proxy2_port' => 'proxy2_port', 'registrar' => 'registrar',
+                                'registrar_port' => 'registrar_port', 'outbound_proxy' => 'outbound_proxy',
+                                'outbound_proxy_port' => 'outbound_proxy_port', 'ua_domain' => 'ua_domain',
+                                'reg_period' => 'reg_period', 'reg_retry' => 'reg_retry',
+                                'dtmf' => 'dtmf', 'region' => 'region',
+                                'digitmap_enable' => 'digitmap_enable', 'digitmap' => 'digitmap',
+                                'dscp' => 'dscp', 'rtp_dscp' => 'rtp_dscp', 'codec' => 'codec',
+                                'caller_id' => 'caller_id', 'call_waiting' => 'call_waiting',
+                                'hotline_enable' => 'hotline_enable', 'hotline_number' => 'hotline_number',
+                        ),
+                        'fields'      => array(
+                                array( 'id' => 'enable', 'label' => 'خط تلفن فعال باشد', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'phone_number', 'label' => 'شماره تلفن (Directory Number)', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'auth_user', 'label' => 'نام کاربری احراز هویت SIP خط', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'auth_pass', 'label' => 'رمز احراز هویت SIP خط', 'type' => 'secret', 'value' => '', 'hint' => 'خالی = حفظ مقدار فعلی مودم' ),
+                                array( 'id' => 'uri', 'label' => 'URI خط SIP', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'proxy', 'label' => 'سرور SIP Proxy', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'proxy_port', 'label' => 'پورت Proxy', 'type' => 'number', 'value' => '5060' ),
+                                array( 'id' => 'proxy_transport', 'label' => 'ترنسپورت Proxy', 'type' => 'select', 'options' => array( 'UDP', 'TCP', 'TLS' ), 'value' => 'UDP' ),
+                                array( 'id' => 'proxy2', 'label' => 'سرور Proxy دوم', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'proxy2_port', 'label' => 'پورت Proxy دوم', 'type' => 'number', 'value' => '5060' ),
+                                array( 'id' => 'registrar', 'label' => 'سرور Registrar', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'registrar_port', 'label' => 'پورت Registrar', 'type' => 'number', 'value' => '5060' ),
+                                array( 'id' => 'outbound_proxy', 'label' => 'Outbound Proxy', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'outbound_proxy_port', 'label' => 'پورت Outbound Proxy', 'type' => 'number', 'value' => '5060' ),
+                                array( 'id' => 'ua_domain', 'label' => 'دامنه User Agent', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'reg_period', 'label' => 'مدت ثبت‌نام (ثانیه)', 'type' => 'number', 'value' => '600' ),
+                                array( 'id' => 'reg_retry', 'label' => 'فاصله تلاش مجدد ثبت‌نام (ثانیه)', 'type' => 'number', 'value' => '30' ),
+                                array( 'id' => 'dtmf', 'label' => 'روش DTMF', 'type' => 'select', 'options' => array( 'RFC2833', 'InBand' ), 'value' => 'RFC2833' ),
+                                array( 'id' => 'region', 'label' => 'منطقه (Region)', 'type' => 'text', 'value' => 'IR' ),
+                                array( 'id' => 'digitmap_enable', 'label' => 'DigitMap فعال باشد', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'digitmap', 'label' => 'الگوی DigitMap (خالی = پیش‌فرض مودم)', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'dscp', 'label' => 'DSCP سیگنال SIP', 'type' => 'number', 'value' => '26' ),
+                                array( 'id' => 'rtp_dscp', 'label' => 'DSCP رسانه RTP', 'type' => 'number', 'value' => '46' ),
+                                array( 'id' => 'codec', 'label' => 'کُدک پیش‌فرض', 'type' => 'select', 'options' => array( 'G.711ALaw', 'G.711MuLaw', 'G.729' ), 'value' => 'G.711ALaw' ),
+                                array( 'id' => 'caller_id', 'label' => 'نمایش شماره تماس‌گیرنده (Caller ID)', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'call_waiting', 'label' => 'انتظار مکالمه', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'hotline_enable', 'label' => 'هات‌لاین فعال باشد', 'type' => 'bool', 'value' => '0' ),
+                                array( 'id' => 'hotline_number', 'label' => 'شماره هات‌لاین', 'type' => 'text', 'value' => '' ),
+                        ),
+                );
+
+                // ---- LAN (IP محلی + DHCP) ----
+                $groups[] = array(
+                        'id'          => 'lan',
+                        'title'       => 'تنظیمات LAN (IP محلی و DHCP)',
+                        'description' => 'آدرس IP خود مودم در شبکه محلی، محدوده DHCP و DNS اختصاصی.',
+                        'field_types' => array( 'dhcp_enable' => 'bool', 'dhcp_lease' => 'number' ),
+                        'map'         => array(
+                                'lan_ip' => 'lan_ip', 'lan_mask' => 'lan_mask',
+                                'dhcp_enable' => 'dhcp_enable', 'dhcp_min' => 'dhcp_min',
+                                'dhcp_max' => 'dhcp_max', 'dhcp_lease' => 'dhcp_lease',
+                                'lan_dns' => 'lan_dns', 'lan_domain' => 'lan_domain',
+                        ),
+                        'fields'      => array(
+                                array( 'id' => 'lan_ip', 'label' => 'آدرس IP مودم در شبکه محلی', 'type' => 'text', 'value' => '192.168.100.1' ),
+                                array( 'id' => 'lan_mask', 'label' => 'Subnet Mask شبکه محلی', 'type' => 'text', 'value' => '255.255.255.0' ),
+                                array( 'id' => 'dhcp_enable', 'label' => 'سرور DHCP فعال باشد', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'dhcp_min', 'label' => 'شروع محدوده DHCP', 'type' => 'text', 'value' => '192.168.100.2' ),
+                                array( 'id' => 'dhcp_max', 'label' => 'پایان محدوده DHCP', 'type' => 'text', 'value' => '192.168.100.254' ),
+                                array( 'id' => 'dhcp_lease', 'label' => 'مدت اجاره DHCP (ثانیه)', 'type' => 'number', 'value' => '86400' ),
+                                array( 'id' => 'lan_dns', 'label' => 'DNS اختصاصی LAN (با کاما)', 'type' => 'text', 'value' => '', 'hint' => 'خالی = DNS از WAN' ),
+                                array( 'id' => 'lan_domain', 'label' => 'نام دامنه محلی', 'type' => 'text', 'value' => '' ),
+                        ),
+                );
+
+                // ---- زمان / NTP ----
+                $groups[] = array(
+                        'id'          => 'time',
+                        'title'       => 'تنظیمات زمان (NTP)',
+                        'description' => 'سرورهای زمان، منطقهٔ زمانی و فاصله همگام‌سازی.',
+                        'field_types' => array( 'ntp_enable' => 'bool', 'ntp_interval' => 'number' ),
+                        'map'         => array(
+                                'ntp_enable' => 'ntp_enable', 'ntp_server1' => 'ntp_server1',
+                                'ntp_server2' => 'ntp_server2', 'ntp_server3' => 'ntp_server3',
+                                'tz' => 'tz', 'tz_name' => 'tz_name', 'ntp_interval' => 'ntp_interval',
+                        ),
+                        'fields'      => array(
+                                array( 'id' => 'ntp_enable', 'label' => 'همگام‌سازی زمان فعال باشد', 'type' => 'bool', 'value' => '0' ),
+                                array( 'id' => 'ntp_server1', 'label' => 'سرور زمان ۱', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'ntp_server2', 'label' => 'سرور زمان ۲', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'ntp_server3', 'label' => 'سرور زمان ۳', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'tz', 'label' => 'منطقهٔ زمانی (مثلاً +03:30)', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'tz_name', 'label' => 'نام منطقهٔ زمانی', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'ntp_interval', 'label' => 'فاصله همگام‌سازی (ثانیه)', 'type' => 'number', 'value' => '86400' ),
+                        ),
+                );
+
+                // ---- سرویس‌های سیستمی ----
+                $groups[] = array(
+                        'id'          => 'system',
+                        'title'       => 'سرویس‌های سیستمی (UPnP، تلنت، ALG)',
+                        'description' => 'سرویس‌های سطح سیستم مودم. تغییر تلنت می‌تواند دسترسی مدیریت را قطع کند — با احتیاط.',
+                        'field_types' => array(
+                                'upnp_enable' => 'bool', 'telnet_enable' => 'bool', 'telnet_port' => 'number',
+                                'alg_sip' => 'bool', 'alg_h323' => 'bool', 'alg_rtsp' => 'bool',
+                                'alg_ftp' => 'bool', 'alg_l2tp' => 'bool', 'alg_ipsec' => 'bool',
+                                'alg_pptp' => 'bool', 'alg_tftp' => 'bool',
+                        ),
+                        'map'         => array(
+                                'upnp_enable' => 'upnp_enable', 'telnet_enable' => 'telnet_enable',
+                                'telnet_port' => 'telnet_port', 'alg_sip' => 'alg_sip',
+                                'alg_h323' => 'alg_h323', 'alg_rtsp' => 'alg_rtsp', 'alg_ftp' => 'alg_ftp',
+                                'alg_l2tp' => 'alg_l2tp', 'alg_ipsec' => 'alg_ipsec',
+                                'alg_pptp' => 'alg_pptp', 'alg_tftp' => 'alg_tftp',
+                        ),
+                        'fields'      => array(
+                                array( 'id' => 'upnp_enable', 'label' => 'UPnP فعال باشد', 'type' => 'bool', 'value' => '0' ),
+                                array( 'id' => 'telnet_enable', 'label' => 'دسترسی تلنت فعال باشد', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'telnet_port', 'label' => 'پورت تلنت', 'type' => 'number', 'value' => '23' ),
+                                array( 'id' => 'alg_sip', 'label' => 'ALG سیپ (SIP ALG)', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'alg_h323', 'label' => 'ALG H.323', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'alg_rtsp', 'label' => 'ALG RTSP', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'alg_ftp', 'label' => 'ALG FTP', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'alg_l2tp', 'label' => 'ALG L2TP', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'alg_ipsec', 'label' => 'ALG IPsec', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'alg_pptp', 'label' => 'ALG PPTP', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'alg_tftp', 'label' => 'ALG TFTP', 'type' => 'bool', 'value' => '1' ),
+                        ),
+                );
+
+                return $groups;
         }
 
         /**
@@ -269,11 +423,61 @@ class Configrator_Discovery {
                                 self::upsert_zg1200e1_model();
                                 Configrator_Plugin::log( 'seed model ZG1200-E1 added (v0.11.0 migration)' );
                         }
+                        // مهاجرت v0.12.0 — گروه‌های صوت/LAN/زمان/سرویس‌ها به اسکیمای همهٔ مدل‌های
+                        // موجود (seed و شناسایی‌شده) اضافه می‌شود؛ گروه‌های موجود دست‌نخورده می‌مانند.
+                        self::migrate_v012_groups();
                         return;
                 }
 
                 self::upsert_seed_model();
                 self::upsert_zg1200e1_model();
+        }
+
+        /**
+         * مهاجرت v0.12.0: افزودن گروه‌های ثابت جدید (voice/lan/time/system) به اسکیمای
+         * هر مدل موجود که هنوز آن‌ها را ندارد. گروه‌های قبلی و دادهٔ پروفایل‌ها
+         * دست‌نخورده می‌مانند؛ پروفایل یارا سپس کلیدهای تازه را پر می‌کند.
+         */
+        public static function migrate_v012_groups() {
+                $changed = 0;
+                foreach ( (array) Configrator_DB::get_models() as $m ) {
+                        $schema = json_decode( (string) ( $m['schema_json'] ?? '' ), true );
+                        if ( ! is_array( $schema ) ) {
+                                continue;
+                        }
+                        $have = array();
+                        foreach ( ( $schema['groups'] ?? array() ) as $g ) {
+                                $have[ $g['id'] ?? '' ] = true;
+                        }
+                        if ( isset( $have['voice'] ) ) {
+                                continue; // اسکیما تازه است.
+                        }
+                        foreach ( self::static_groups() as $g ) {
+                                if ( ! isset( $have[ $g['id'] ] ) ) {
+                                        $schema['groups'][] = $g;
+                                }
+                        }
+                        Configrator_DB::save_model( array(
+                                'id'            => (int) $m['id'],
+                                'slug'          => $m['slug'],
+                                'brand'         => $m['brand'],
+                                'base_model'    => $m['base_model'],
+                                'display_name'  => $m['display_name'],
+                                'wifi'          => $m['wifi'],
+                                'engine'        => $m['engine'],
+                                'config_main'   => $m['config_main'],
+                                'config_backup' => $m['config_backup'],
+                                'sw_hint'       => $m['sw_hint'],
+                                'schema_json'   => $schema,
+                                'docs'          => $m['docs'],
+                        ) );
+                        // پروفایل یارا فقط کلیدهای «غایب» را پر می‌کند — ویرایش مدیر حفظ می‌شود.
+                        Configrator_Yara::ensure_default_profile( (int) $m['id'] );
+                        $changed++;
+                }
+                if ( $changed ) {
+                        Configrator_Plugin::log( "v0.12.0 schema migration: voice/lan/time/system groups added to {$changed} model(s)" );
+                }
         }
 
         /**

@@ -132,6 +132,42 @@ class Configrator_Yara {
                         return array(); // وایفای مستقل از یارا است (رندوم ساخته می‌شود).
                 }
 
+                // v0.12.0 — صوت: مقادیر شناخته‌شدهٔ خط تلفن یارا/مخابرات (از کانفیگ واقعی
+                // HG8120C شبکهٔ مخابرات: سرورهای SIP استانی TCI). اعتبارنامهٔ خط و شماره
+                // تلفن برای هر مشترک متفاوت است و خالی می‌ماند (حفظ مقدار فعلی مودم).
+                if ( 'voice' === $gid ) {
+                        $cands = array(
+                                'enable'            => '1',
+                                'proxy'             => '10.123.101.84',
+                                'proxy_port'        => '5060',
+                                'proxy_transport'   => 'UDP',
+                                'proxy2'            => '10.123.101.79',
+                                'proxy2_port'       => '5060',
+                                'registrar'         => '10.123.101.84',
+                                'registrar_port'    => '5060',
+                                'reg_period'        => '600',
+                                'reg_retry'         => '30',
+                                'dtmf'              => 'RFC2833',
+                                'region'            => 'IR',
+                                'digitmap_enable'   => '1',
+                                'dscp'              => '26',
+                                'rtp_dscp'          => '46',
+                                'codec'             => 'G.711ALaw',
+                                'caller_id'         => '1',
+                                'call_waiting'      => '1',
+                                'hotline_enable'    => '0',
+                                'phone_number'      => '',
+                                'auth_user'         => '',
+                                'auth_pass'         => '',
+                        );
+                        foreach ( $cands as $fid => $v ) {
+                                if ( $has( $fid ) ) {
+                                        $vals[ $fid ] = $v;
+                                }
+                        }
+                        return $vals;
+                }
+
                 if ( 0 !== strpos( $gid, 'wan_' ) ) {
                         return array();
                 }

@@ -96,3 +96,5 @@
 - **لینوکس ابری (2026-10-05 اضافه شد):** PHP استاتیک 8.3.14 + WP-CLI + وردپرس 7.1.2 fa_IR با SQLite روی `/home/z/my-project/wordpress` (سیم‌لینک پلاگین؛ بدون sudo) — توکن در `tools/github-token.txt` + نسخه‌های پایدار در `/home/z/my-project/.secrets/` و `.env`؛ اسکریپت‌های `dev.sh`/`dev-server.sh`/`restore-env.sh` در `/home/z/my-project/scripts/`. جزئیات: `docs/DEV-ENVIRONMENT.md`.
 - پوشه کاری: `Documents/Configrator wordpress plugin` — ریپو گیت با remote توکن‌دار (config محلی).
 - کاربر فارسی‌زبان است؛ همه پیام‌ها/مستندات فارسی.
+
+- **v0.12.0 (۲۰۲۶-۱۰-۰۸):** پروفایل‌های کامل (voice/lan/time/system در هر دو موتور PHP+Python) + ویرایش/بازنشانی پروفایل یارا + نردبان ریبوت OEM (`reset` در SU_WAP>) + رفع بکاپ/بازگردانی فریمور UBI (هم‌صفحه ۲۰۴۸ + md5-verify) — اثبات میدانی کامل روی ZG1200-E1 (اعمال یارا+صوت، برگشت ۵۵ثانیه‌ای، بکاپ ۱۲ پارتیشنی). RELEASE-NOTES-0.12.0.md

@@ -340,6 +340,14 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
                         $mod->apply_wan_recipe( $wans );
                 }
 
+                // v0.12.0 — گروه‌های عمودی جدید (صوت/LAN/زمان/سرویس‌ها): هر گروه فقط
+                // وقتی در پروفایل تعریف شده باشد اعمال می‌شود؛ فیلدهای خالی حفظ می‌شوند.
+                foreach ( array( 'voice', 'lan', 'time', 'system' ) as $grp_key ) {
+                        if ( ! empty( $recipe[ $grp_key ] ) && is_array( $recipe[ $grp_key ] ) ) {
+                                $mod->{'set_' . $grp_key}( $recipe[ $grp_key ] );
+                        }
+                }
+
                 // وایفای (فقط مدل‌های WiFiدار).
                 $wifi_info = null;
                 if ( ! empty( $recipe['wifi_apply'] ) ) {
@@ -519,14 +527,75 @@ class Configrator_Driver_HG8120C implements Configrator_Driver_Interface {
 
         public function provision_flash() {
                 try {
-                        $telnet = $this->open_shell();
-                        $telnet->send_line( 'reboot' );
-                        $telnet->read( 3.0, 1.0 ); // اتصال با خاموشی مودم قطع می‌شود — طبیعی است.
-                        $telnet->close();
+                        // v0.12.0 — نردبان ریبوت با تأیید واقعی خاموش‌شدن مودم. یافتهٔ میدانی
+                        // ZG1200-E1: اسکریپت /sbin/reboot وقتی /mnt/jffs2 unmount باشد بی‌اثر
+                        // می‌ماند (حتی busybox reboot -f). مسیر مطمئن OEM فرمان CLI «reset»
+                        // در پرامپت SU_WAP> است (reset -- reset board؛ ریست کارخانه «restore
+                        // manufactory» است و در این جریان استفاده نمی‌شود).
+                        // نردبان: reboot (شل) → reset (CLI) → busybox reboot -f.
+                        $ladder = array(
+                                'reboot (shell script)'            => 'reboot',
+                                'reset (SU_WAP CLI board restart)' => 'reset',
+                                'busybox reboot -f'                => '/bin/busybox reboot -f',
+                        );
+                        $i      = 0;
+                        $total  = count( $ladder );
+                        foreach ( $ladder as $label => $cmd ) {
+                                if ( 'reset' === $cmd ) {
+                                        // مسیر CLI: نشست معمولی WAP> → su → فرمان reset در SU_WAP>.
+                                        $telnet = $this->open_cli();
+                                        $telnet->send_line( 'su' );
+                                        sleep( 2 );
+                                        $telnet->read( 2.0, 1.0 );
+                                } else {
+                                        // مسیرهای شل: su + shell → پرامپت Dopra.
+                                        $telnet = $this->open_shell();
+                                }
+                                $telnet->send_line( $cmd );
+                                try {
+                                        $telnet->read( 3.0, 1.0 );
+                                } catch ( RuntimeException $e ) {
+                                        // اتصال با خاموشی مودم قطع می‌شود — طبیعی است.
+                                }
+                                $telnet->close();
+                                $deadline = time() + 35;
+                                $down     = false;
+                                while ( time() < $deadline ) {
+                                        sleep( 3 );
+                                        if ( ! $this->port_open( 2.0 ) ) {
+                                                $down = true;
+                                                break;
+                                        }
+                                }
+                                if ( $down ) {
+                                        return array( 'ok' => true, 'message' => 'فرمان ریبوت ارسال شد و مودم در حال راه‌اندازی مجدد است' );
+                                }
+                                $i++;
+                                if ( $i < $total ) {
+                                        Configrator_Plugin::log( "flash: modem stayed up after {$label} — escalating" );
+                                }
+                        }
+                        return array( 'ok' => false, 'message' => 'مودم پس از سه تلاش ریبوت خاموش نشد — یک‌بار برق مودم را قطع و وصل کنید' );
                 } catch ( RuntimeException $e ) {
                         return array( 'ok' => false, 'message' => $e->getMessage() );
                 }
-                return array( 'ok' => true, 'message' => 'فرمان ریبوت ارسال شد؛ منتظر بالا آمدن مودم باشید' );
+        }
+
+        /**
+         * بررسی باز بودن پورت تلنت مودم (برای تأیید خاموش‌شدن در نردبان ریبوت).
+         *
+         * @param float $timeout مهلت اتصال (ثانیه).
+         * @return bool
+         */
+        private function port_open( $timeout = 2.0 ) {
+                $err_no = 0;
+                $err_str = '';
+                $sock = @fsockopen( $this->host, 23, $err_no, $err_str, (float) $timeout );
+                if ( $sock ) {
+                        fclose( $sock );
+                        return true;
+                }
+                return false;
         }
 
         public function provision_verify( $recipe ) {

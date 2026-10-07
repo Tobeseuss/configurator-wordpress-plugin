@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.10.0", "app version is 0.10.0 (shown in the window title)")
+check(APP_VERSION == "0.12.0", "app version is 0.12.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1302,6 +1302,136 @@ _ver18 = _EngNative18("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}}
 _vres18 = _ver18.verify(None, None, {"acs_url": "http://yaraacs.tci.ir:7547"})
 check(_vres18.get("ok") is True and _vres18.get("native_read") is True and _vres18.get("tr069") == {},
       "verify(): خواندن native → گزارش شفاف به‌جای شکست کل جریان (درس میدانی ZG1200-E1)")
+
+print("=== 19) v0.12.0 — full admin-panel profiles (voice/lan/time/system) + fw + reboot ===")
+# --- XmlMod.set_voice on the REAL tree ---
+_mod19 = XmlMod().load(REAL_XML)
+_ch19 = _mod19.set_voice({
+    "enable": 1, "phone_number": "2178877", "auth_user": "2178877", "auth_pass": "",
+    "proxy": "10.9.9.9", "proxy_port": 5060, "proxy_transport": "UDP",
+    "proxy2": "10.9.9.8", "reg_period": 600, "dtmf": "RFC2833", "region": "IR",
+    "digitmap_enable": 1, "dscp": 26, "rtp_dscp": 46, "codec": "G.711ALaw",
+    "caller_id": 1, "call_waiting": 0, "hotline_enable": 0,
+})
+check(any("ProxyServer → 10.9.9.9" in c for c in _ch19), "voice: ProxyServer نوشته شد")
+_out19 = _mod19.save()
+check('ProxyServer="10.9.9.9"' in _out19 and 'X_HW_SecondaryProxyServer="10.9.9.8"' in _out19,
+      "voice: سرورهای SIP در درخت ثبت شدند")
+check('DirectoryNumber="2178877"' in _out19 and 'AuthUserName="2178877"' in _out19,
+      "voice: شماره تلفن و اعتبارنامهٔ خط در Line/SIP")
+_m19b = XmlMod().load(_out19)
+_vpi19 = _m19b._real_instance(_m19b.root, "VoiceProfileInstance")
+check(_vpi19 is not None and _vpi19.get("InstanceID") != "4294967294",
+      "voice: نمونهٔ واقعی ویرایش شد (نه قالب 4294967294)")
+_line19 = _m19b._real_instance(_m19b.root, "LineInstance")
+check(_line19.get("Enable") == "Enabled", "voice: Enable خط → Enabled")
+_cf19 = _line19.find("CallingFeatures")
+check(_cf19.get("CallWaitingEnable") == "0" and _cf19.get("CallerIDEnable") == "1",
+      "voice: CallingFeatures (caller_id=1، call_waiting=0)")
+check(next(_vpi19.iter("RTP")).find("X_HW_Extend").get("DefaultCodec") == "G.711ALaw",
+      "voice: کُدک پیش‌فرض روی RTP/X_HW_Extend")
+# empty values keep the modem's current config
+_mod19e = XmlMod().load(REAL_XML)
+_ch19e = _mod19e.set_voice({"proxy": ""})
+check(not any("ProxyServer" in c for c in _ch19e), "voice: مقدار خالی = دست‌نخورده (حفظ مقدار مودم)")
+# --- set_lan / set_time / set_system ---
+_mod19l = XmlMod().load(REAL_XML)
+_mod19l.set_lan({"lan_ip": "192.168.1.1", "dhcp_enable": 1, "dhcp_min": "192.168.1.2",
+                 "dhcp_max": "192.168.1.254", "dhcp_lease": 7200})
+_o19l = _mod19l.save()
+check('IPInterfaceIPAddress="192.168.1.1"' in _o19l and 'MinAddress="192.168.1.2"' in _o19l,
+      "lan: IP محلی و محدودهٔ DHCP نوشته شد")
+_mod19t = XmlMod().load(REAL_XML)
+_mod19t.set_time({"ntp_enable": 1, "ntp_server1": "pool.ntp.org", "tz": "+03:30", "ntp_interval": 86400})
+_o19t = _mod19t.save()
+check('NTPServer1="pool.ntp.org"' in _o19t and 'LocalTimeZone="+03:30"' in _o19t
+      and 'Enable="1"' in _o19t.split("<Time ")[1][:80], "time: NTP/منطقهٔ زمانی نوشته شد")
+_mod19s = XmlMod().load(REAL_XML)
+_mod19s.set_system({"upnp_enable": 1, "telnet_enable": 1, "telnet_port": 23, "alg_sip": 0})
+_o19s = _mod19s.save()
+_upnp19 = _o19s.split("<X_HW_MainUPnP ")[1][:40]
+_alg19 = _o19s.split("<X_HW_ALG ")[1][:60]
+check('Enable="1"' in _upnp19, "system: UPnP فعال شد")
+check('SipEnable="0"' in _alg19, "system: ALG سیپ خاموش شد")
+# --- recipe_from_profile with the new generic mapped groups ---
+_schema19 = {"groups": [
+    {"id": "voice", "field_types": {"proxy_port": "number", "enable": "bool"},
+     "map": {"proxy": "proxy", "proxy_port": "proxy_port", "enable": "enable"}},
+    {"id": "lan", "map": {"lan_ip": "lan_ip"}, "field_types": {}},
+    {"id": "wan_internet", "service": "INTERNET", "fields": [{"id": "enable", "type": "bool"}]},
+]}
+_r19 = recipe_from_profile({"schema": _schema19}, {
+    "voice.proxy": "10.1.1.1", "voice.proxy_port": "5060", "voice.enable": "1", "lan.lan_ip": "192.168.5.1"})
+check(_r19.get("voice", {}).get("proxy") == "10.1.1.1" and _r19.get("voice", {}).get("proxy_port") == 5060,
+      "recipe: گروه voice با تایپ‌ها به کلیدهای درایور تبدیل شد")
+check(_r19.get("lan", {}).get("lan_ip") == "192.168.5.1", "recipe: گروه lan تبدیل شد")
+# --- firmware backup validation (v0.12.0 field fix) ---
+import os as _os19
+import tempfile as _tempfile19
+import struct as _struct19
+_td19 = _tempfile19.mkdtemp(prefix="fwv-")
+# a tiny VALID gzip (small param partitions compress below 1 KB — the old bug)
+import gzip as _gzip19
+_gz19 = _os19.path.join(_td19, "fw-mtd5-flash_configA.gz")
+with open(_gz19, "wb") as _f19:
+    _f19.write(_gzip19.compress(b"\x00" * 200000))
+check(_os19.path.getsize(_gz19) < 1024 and open(_gz19, "rb").read(2) == b"\x1f\x8b",
+      "fw backup: پارتیشن کوچک به زیر ۱KB می‌رسد و gzip معتبر است (سناریوی خطای واقعی ZG1200-E1)")
+_eng19 = Engine("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}})
+check(hasattr(_eng19, "flash") and "reboot -f" in _eng19.flash.__doc__,
+      "fw/reboot: نردبان ریبوت (reboot → تأیید خاموشی → reboot -f) مستند است")
+check(hasattr(_eng19, "_reboot_cli") and "reset" in _eng19.flash.__doc__,
+      "reboot: مسیر OEM «reset» در SU_WAP> (یافتهٔ میدانی ZG1200-E1) در نردبان هست")
+# flash ladder: modem that never goes down must raise EngineError after 3 attempts
+class _EngNoReboot19(Engine):
+    def _open(self, shell=False, attempts=6):
+        class _T:
+            def connect(self): pass
+            def login(self, u, p): pass
+            def enter_shell(self, p): return True
+            def send_line(self, s): pass
+            def read(self, a, b=0.5): return ""
+            def run(self, s, t=20): return ""
+            def close(self): pass
+        return _T()
+_eng19x = _EngNoReboot19("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}})
+_eng19x._port_open = lambda *a, **k: True  # port never drops
+_eng19x.reboot_confirm_s = 0.05
+_eng19x.reboot_poll_s = 0.01
+try:
+    _eng19x.flash()
+    check(False, "reboot: مودمی که پایین نمی‌آید باید خطا بدهد")
+except EngineError as _e19:
+    check("did not restart" in str(_e19), "reboot: پس از ۳ تلاش خطای شفاف می‌دهد ({})".format(str(_e19)[:40]))
+# flash ladder: port drops on the first attempt → success
+class _EngReboot19(_EngNoReboot19):
+    pass
+_eng19ok = _EngReboot19("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}})
+_eng19ok._port_open = lambda *a, **k: False  # modem goes down immediately
+_eng19ok.reboot_confirm_s = 0.05
+_eng19ok.reboot_poll_s = 0.01
+try:
+    check(_eng19ok.flash() is True, "reboot: مودمی که پایین می‌رود موفق گزارش می‌شود")
+except Exception as _e19b:
+    check(False, "reboot: مسیر موفق شکست خورد — {}".format(_e19b))
+# firmware_restore gate: protected partition refused BEFORE any write
+_eng19g = _EngNoReboot19("192.168.100.1", {"base_model": "ZG1200-E1", "access": {}})
+_eng19g.reboot_confirm_s = 0.05
+_eng19g.reboot_poll_s = 0.01
+_eng19g.firmware_partitions = lambda: (
+    [{"dev": "mtd1", "name": "ubifs", "size": 1}, {"dev": "mtd11", "name": "rootfsA", "size": 1}],
+    'mtd1: "ubifs"', "a")
+try:
+    _eng19g.firmware_restore([{"dev": "mtd1", "name": "ubifs", "gz_path": _gz19}])
+    check(False, "fw restore: پارتیشن محافظت‌شده باید رد شود")
+except EngineError as _e19c:
+    check("protected" in str(_e19c), "fw restore: گارد پارتیشن محافظت‌شده فعال است")
+# and the active-bank gate:
+try:
+    _eng19g.firmware_restore([{"dev": "mtd11", "name": "rootfsA", "gz_path": _gz19}])
+    check(False, "fw restore: بانک فعال باید رد شود")
+except EngineError as _e19d:
+    check("bank A" in str(_e19d), "fw restore: گارد بانک فعال فعال است")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

@@ -318,3 +318,15 @@ Stage Summary:
 Stage Summary:
 - مدل دوم با «همهٔ قابلیت‌ها» (تشخیص/پروفایل/اعمال/بکاپ سریالی/فریمور/batch/سینک) پشتیبانی و روی مودم واقعی اثبات شد.
 - دو کشف میدانی جدید به دانش خانواده اضافه شد: unmount عمدی پارتیشن بعد از بوت + بازنویسی native هر دو فایل (خودترمیمی مسیر خواندن پس از اعمال موفق روی این فریمور رخ نمی‌دهد — verify باید native-tolerant باشد).
+
+---
+## v0.12.0 — 2026-10-08
+- درخواست: پوشش کامل تنظیمات پنل مودم در پروفایل‌ها (خصوصاً صوت) + ویرایش یارا + ریبوت ZG1200-E1 + بکاپ/بازگردانی فریمور؛ توکن‌های جدید cfgk_/cfgb_.
+- توکن‌ها: پل با کلیدهای جدید سبز؛ ریکان نشان داد کاربر credentials.json و agent.json را خودش به‌روز کرده.
+- اسکیمای v0.12: گروه‌های voice (۲۸ فیلد SIP)/lan/time/system در build_schema + static_groups()؛ مهاجرت migrate_v012_groups برای نصب‌های موجود؛ recipe_from_profile عمومی (map→recipe) در PHP و Python؛ XmlMod.set_voice/lan/time/system در هر دو زبان (نمونهٔ واقعی نه قالب؛ خالی = حفظ).
+- یارا: values_for_group.voice با پیش‌فرض‌های TCI (proxy 10.123.101.84/.79، 5060 UDP، IR، RFC2833، dscp 26/46، G.711ALaw)؛ ensure فقط کلیدهای غایب؛ REST profiles/reset-default + دکمهٔ «بازنشانی به یارا» در JS.
+- ریبوت (درس میدانی بحرانی): E2E میدانی با نردبان اولیه شکست خورد — مودم خاموش نشد (uptime ثابت)؛ /sbin/reboot اسکریپت شل است و با jffs2 unmount بی‌اثر می‌شود (حتی busybox reboot -f)؛ فرمان OEM «reset» (reset -- reset board) در SU_WAP> زنده تأیید شد (پورت -۶s، بوت ~۵۷s). نردبان نهایی reboot→reset→busybox reboot -f با پایش پایین‌آمدن پورت، در اپ و درایور PHP.
+- فلش UBI: sysfs type=ubi writesize=2048؛ dd بلاک ۵۱۲ = EINVAL (ریشهٔ خطای بازگردانی)؛ نوشتن هم‌صفحه تأیید شد (md5 پایدار). بکاپ: چک <۱KB حذف (system_param واقعاً ۴۷۲B gzip)؛ جایگزین: جادوی gzip + مقایسهٔ حجم ls -l سمت مودم؛ بازگردانی: page size از sysfs + md5-verify هر پارتیشن.
+- اثبات میدانی نهایی: prepare(یارا+صوت) → flash(نردبان) → برگشت ۵۵s → verify از درخت واقعی (TR-069+2WAN+صوت کامل) → fw backup ۱۲ پارتیشن → آرشیو سریالی. e2e-0120-result.json: ok:true.
+- تست‌ها: core 269/269 (+21 بخش ۱۹)، agent 73/73، e2e سندباکس 31/31، smoke GUI 0120 7/7، php -l/node سبز، harness 57/58 (تلنت زنده — محیطی).
+- انتشار: bump 0.12.0 (سه جزء)، دیپلوی engine/xmlmod/__init__ از طریق پل روی PC کاربر (compile+verify سبز).
