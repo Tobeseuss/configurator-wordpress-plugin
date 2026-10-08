@@ -128,6 +128,10 @@ class Configrator_Driver_Factory {
                 if ( false !== strpos( $model, 'NZT-8120' ) || false !== strpos( $model, 'NZT8120' ) ) {
                         return new Configrator_Driver_NZT8120C( $host, $ctx );
                 }
+                // v0.14.0 — HG8585L (ترمینال هوآوی GPON/EPON، بدون وایفای، با POTS).
+                if ( false !== strpos( $model, 'HG8585' ) ) {
+                        return new Configrator_Driver_HG8585L( $host, $ctx );
+                }
                 // HG8120C و بقیه خانواده WAP هوآوی (پایه خانواده).
                 return new Configrator_Driver_HG8120C( $host, $ctx );
         }

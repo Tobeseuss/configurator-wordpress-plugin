@@ -1,0 +1,41 @@
+{
+ "work": "C:\\Users\\Admin\\AppData\\Local\\Temp\\hg8585l_probe",
+ "login": "\r\nWelcome Visiting Huawei Home Gateway\r\nCopyright by Huawei Technologies Co., Ltd.\r\n\r\nLogin:root\u0007\r\nPassword:\u0007\r\nPassword is default value, please modify it!\r\nWAP>",
+ "qmark": "amp add policy-stats pon\r\namp add policy-stats port\r\namp add stats gemport\r\namp clear policy-stats pon\r\namp clear policy-stats port\r\namp clear stats gemport\r\namp del policy-stats pon\r\namp del policy-stats port\r\namp del stats gemport\r\nampcmd show car all\r\nampcmd show car index\r\nampcmd show emac stat\r\nampcmd show flow all\r\nampcmd show flow index\r\nampcmd show log\r\nampcmd show queue all\r\nampcmd show queue index\r\nampcmd trace all\r\nampcmd trace cli\r\nampcmd trace dpoe\r\nampcmd trace drv\r\nampcmd trace emac\r\nampcmd trace emap\r\nampcmd trace eth\r\nampcmd trace gmac\r\nampcmd trace gmap\r\nampcmd trace onu\r\nampcmd trace optic\r\nampcmd trace qos\r\nbbsp add policy-stats btv\r\nbbsp clear policy-stats btv all\r\nbbsp clear policy-stats wan\r\nbbsp del policy-stats btv\r\nbbspara\r\nbbspcmd\r\nBroadband debug\r\nBroadband display\r\nchipdebug\r\nchipdebug clearall\r\nchipdebug soc drop\r\nchipdebug soc rx\r\nchipdebug soc tx\r\nclear amp pq-stats\r\nclear file\r\nclear lastword\r\nclear pon statistics\r\nclear poncnt dnstatistic\r\nclear poncnt gemport upstatistic\r\nclear poncnt upstatistic\r\nclear port statistics\r\ncollect debug info\r\ncomponent delete all\r\ndebug dsp down msg\r\ndebug dsp msg\r\ndebug dsp up msg\r\ndebug ifm\r\ndebug qoscfg\r\ndebug rip\r\ndebug rtp stack\r\ndebug sample mediastar\r\ndebugging dsp t38diag\r\ndiagnose\r\ndisplay access mode\r\ndisplay amp policy-stats pon\r\ndisplay amp policy-stats port\r\ndisplay amp pq-stats\r\ndisplay amp stats gemport\r\ndisplay bbsp stats btv\r\ndisplay bbsp stats wan\r\ndisplay bmsxml crc\r\ndisplay boardItem\r\ndisplay cwmp debug\r\ndisplay debug info dhcp6c\r\ndisplay debug info dhcp6s\r\ndisplay debug info pppoev6\r\ndisplay debug info ra\r\ndisplay deviceInfo\r\ndisplay dhcp client\r\ndisplay dhcp client all\r\ndisplay dhcp client6\r\ndisplay dhcp client6 all\r\ndisplay dhcp_em result\r\ndisplay dns proxy info\r\ndisplay dsp channel para\r\ndisplay dsp channel running status\r\ndisplay dsp channel status\r\ndisplay dsp chip stat\r\ndisplay dsp codec status\r\ndisplay dsp interrupt stat\r\ndisplay dynamic route\r\ndisplay epon ont info\r\ndisplay ethoam ma info\r\ndisplay ethoam md info\r\ndisplay ethoam mep info\r\ndisplay file\r\ndisplay flashlock status\r\ndisplay flow\r\ndisplay ftp config status\r\ndisplay inner version\r\ndisplay ip6tables filter\r\ndisplay iptables filter\r\ndisplay iptables mangle\r\ndisplay iptables nat\r\ndisplay iptables raw\r\ndisplay jb grid status\r\ndisplay jb para\r\ndisplay lanmac\r\ndisplay lastword\r\ndisplay log info\r\ndisplay macaddress\r\ndisplay machineItem\r\ndisplay memory info\r\ndisplay msg-queue\r\ndisplay nff log\r\ndisplay oaml2shell ethvlan\r\ndisplay onu info\r\ndisplay optic\r\ndisplay optmode\r\ndisplay patch information\r\ndisplay pon statistics\r\ndisplay poncnt dnstatistic\r\ndisplay poncnt gemport upstatistic\r\ndisplay poncnt upstatistic\r\ndisplay port statistics\r\ndisplay portstatistics\r\ndisplay pppoe_em result\r\ndisplay productmac\r\ndisplay progress load\r\ndisplay rfpi\r\ndisplay rtp stack channel stat\r\ndisplay rtp stack chip stat\r\ndisplay rtp stack para\r\ndisplay rtp stack version\r\ndisplay sn\r\ndisplay startup info\r\ndisplay swm bootstate\r\ndisplay swm state\r\ndisplay sysinfo\r\ndisplay syslog\r\ndisplay timeout\r\ndisplay timer\r\ndisplay version\r\ndisplay wan layer all\r\ndisplay wanmac\r\ndisplay wlanmac\r\ndisplay zsp version\r\ndnsserver add static\r\ndnsserver delete static\r\nflush dnsserver cache\r\nget ip conntrack\r\nget mac agingtime\r\nget ont oamfrequency\r\nget opm switch\r\nget optic debug info\r\nget optic par info\r\nget optic phy type\r\nget optic txmode\r\nget poncnt upgemport\r\nget port config\r\nget port isolate\r\nget rogue status\r\nget testself\r\nifconfig\r\nigmp clear statistics\r\nigmp get debug switch\r\nigmp get flow info\r\nigmp get global cfg\r\nigmp get iptv\r\nigmp get multilmac\r\nigmp get port multicast config\r\nigmp get statistics\r\nigmp set debug switch\r\nip -6 neigh\r\nip -6 route\r\nip -6 rule\r\nip neigh\r\nip route\r\nip rule\r\nload pack\r\nlogout\r\nmid get\r\nmid off\r\nmid set\r\nnapt cli\r\nnetstat -na\r\noamcmd clear log\r\noamcmd debug\r\noamcmd error log\r\noamcmd pdt show log\r\noamcmd show flow\r\noamcmd show log\r\nomcicmd alarm show\r\nomcicmd clear log\r\nomcicmd debug\r\nomcicmd error log\r\nomcicmd mib show\r\nomcicmd pdt show log\r\nomcicmd pm show\r\nomcicmd show flow\r\nomcicmd show log\r\nomcicmd show qos\r\nping\r\nqoscfg get\r\nquit\r\nreset\r\nrestore manufactory\r\nroute get default\r\nsave data\r\nsave log\r\nsession cli\r\nset cwmp debug\r\nset ethportmirror\r\nset led\r\nset opticdata\r\nset port isolate\r\nset ringchk\r\nset timeout\r\nset userpasswd\r\nset voice announcement\r\nset voicedebug\r\nset voicedsploop\r\nset voicelinetest\r\nset voiceportloop\r\nset voicesignalingprint\r\nstats clear\r\nstats display\r\nsu\r\ntraceroute\r\nundo debug rip\r\nundo debugging dsp t38diag\r\nvoice remote diagnose server set\r\nvoice remote diagnose set\r\nvspa clear rtp statistics\r\nvspa debug\r\nvspa display conference info\r\nvspa display digitmap info\r\nvspa display dsp running info\r\nvspa display dsp state\r\nvspa display dsp template info\r\nvspa display mg if state\r\nvspa display mg info\r\nvspa display online user info\r\nvspa display port status\r\nvspa display profilebody info\r\nvspa display rtp statistics\r\nvspa display service log\r\nvspa display signal scene info\r\nvspa display signal scene list\r\nvspa display user call state\r\nvspa display user status\r\nvspa reset\r\nvspa shutdown mg\r\nwap list\r\nwap ps\r\nwap top",
+ "shell_ok": true,
+ "lan_ip": "192.168.100.56",
+ "ver_files": "5\r\n9F6.AV300R016C10SPC138B033\r\n\r\n1\u0000",
+ "wifi_file": "-rw-rw-rw-    1 root     0                1 Jan  1 00:02 \u001b[0;0m/mnt/jffs2/wifi\u001b[0m",
+ "wifi_tools": "/bin/iwpriv\r\n/bin/iwconfig",
+ "wifi_dmesg": "cfg80211: Calling CRDA to update world regulatory domain\r\nWIFI test self NoCheck",
+ "ctree_magic": "/bin/sh: od: not found\r\n/bin/sh: od: not found\r\n/bin/sh: od: not found",
+ "bak_readable": "",
+ "tree_counts": "/bin/sh: uniq: not found",
+ "wlan_in_tree": "",
+ "voice_head": "",
+ "pots": "",
+ "reboot_tool": "-rwxr-xr-x    1 root     0              171 Mar 19  2017 \u001b[1;32m/sbin/reboot\u001b[0m\r\n#! /bin/sh\r\n\r\numount -f /mnt/jffs2 > /dev/null\r\n\r\nrelease.sh 1> /dev/null 2> /dev/null\r\n\r\nsleep 2\r\n\r\nif [ $# -eq 0  ]; then\r\n    busybox reboot -f\r\nelse\r\n    busybox reboot $* -f\r\nfi",
+ "capabilities": "",
+ "spec": "",
+ "web_brand": "",
+ "hw_ctree.xml": {
+  "size": 21800,
+  "magic": "01000000c8904aa7145102e574340f76"
+ },
+ "hw_ctree_bak.xml": {
+  "size": 21784,
+  "magic": "01000000ebb079c9f0e0b35b973001bf"
+ },
+ "hw_default_ctree.xml": {
+  "size": 16968,
+  "magic": "01000000ebace217b6eb2f136b77df55"
+ },
+ "hw_boardinfo": {
+  "size": 2613,
+  "magic": "6f626a2e6964203d2022307830303030"
+ },
+ "hw_bootcfg.xml": {
+  "size": 89,
+  "magic": "3c726f6f743e0a3c7379735f626f6f74"
+ }
+}

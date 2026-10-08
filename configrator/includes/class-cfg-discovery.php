@@ -428,6 +428,11 @@ class Configrator_Discovery {
                                 self::upsert_nzt8120c_model();
                                 Configrator_Plugin::log( 'seed model NZT-8120C added (v0.13.0 migration)' );
                         }
+                        // مهاجرت v0.14.0 — مدل چهارم (HG8585L) به نصب‌های موجود هم اضافه می‌شود.
+                        if ( ! Configrator_DB::get_model_by_base( 'HG8585L' ) ) {
+                                self::upsert_hg8585l_model();
+                                Configrator_Plugin::log( 'seed model HG8585L added (v0.14.0 migration)' );
+                        }
                         // مهاجرت v0.12.0 — گروه‌های صوت/LAN/زمان/سرویس‌ها به اسکیمای همهٔ مدل‌های
                         // موجود (seed و شناسایی‌شده) اضافه می‌شود؛ گروه‌های موجود دست‌نخورده می‌مانند.
                         self::migrate_v012_groups();
@@ -437,6 +442,7 @@ class Configrator_Discovery {
                 self::upsert_seed_model();
                 self::upsert_zg1200e1_model();
                 self::upsert_nzt8120c_model();
+                self::upsert_hg8585l_model();
         }
 
         /**
@@ -588,6 +594,63 @@ class Configrator_Discovery {
                         Configrator_Yara::ensure_default_profile( (int) $id );
                 } catch ( Exception $e ) {
                         Configrator_Plugin::log( 'yara default profile failed for NZT-8120C: ' . $e->getMessage() );
+                }
+        }
+
+        /**
+         * ساخت/به‌روزرسانی مدل seed چهارم (HG8585L) — کالبدشکافی زنده از طریق پل
+         * میدانی ۲۰۲۶-۱۰-۰۸: ترمینال GPON/EPON هوآوی (Dopra/HULK2)،
+         * بدون وایفای، با پورت صوت (POTS).
+         */
+        private static function upsert_hg8585l_model() {
+                if ( Configrator_DB::get_model_by_base( 'HG8585L' ) ) {
+                        return; // همین حالا موجود است — دست‌نخورده.
+                }
+                $tr069 = array(
+                        'EnableCWMP'                => '0',
+                        'URL'                       => 'http://yaraacs.tci.ir:7547',
+                        'Username'                  => 'yaraacs',
+                        'ConnectionRequestUsername' => 'yaraacs',
+                        'PeriodicInformInterval'    => '30',
+                );
+                $wans  = array(
+                        array( 'instance' => '1', 'type' => 'PPPoE', 'service' => 'INTERNET', 'vlan' => '800', 'pri' => '0', 'enable' => '1', 'user' => '' ),
+                        array( 'instance' => '2', 'type' => 'IP', 'service' => 'VOIP', 'vlan' => '700', 'pri' => '5', 'enable' => '1', 'user' => '' ),
+                );
+                $schema = self::build_schema( $tr069, $wans, false );
+                $docs   = self::build_docs(
+                        array( 'model' => 'HG8585L', 'hw' => '1746.A', 'sw' => 'V3R017C10S120' ),
+                        $tr069,
+                        $wans,
+                        false
+                );
+                $docs .= "\n\n### ۷) نکته پلتفرم (کالبدشکافی زنده ۲۰۲۶-۱۰-۰۸)\n"
+                        . "- این مدل هوآوی خالص است (بنر تلنت Huawei Home Gateway، OUI 00259E، هسته EchoLife_WAP 3.10.53-HULK2، BusyBox 1.18.4) و وب آن با برند اپراتور **«Internet Box 1000»** عرضه می‌شود؛ سخت‌افزار 1746.A، فریمور V3R017C10S120.\n"
+                        . "- دسترسی: telnet root/admin → پرامپت WAP> → su (بدون رمز) → shell — دقیقاً هم‌ساخت HG8120C.\n"
+                        . "- کانفیگ: /mnt/jffs2/hw_ctree.xml و hw_ctree_bak.xml و hw_default_ctree.xml هر سه در فرمت بومی 01 00 00 00 + AES (مثل ZG1200-E1/NZT)؛ مسیر نوشتن gzip ساده همان خانواده است. کلید AES در /etc/wap/aes_string یافت شده ولی الگوریتم کامل بومی باز است (برای نوشتن لازم نیست).\n"
+                        . "- سریال نمونه آزمایشی: 48575443FF361763 (پیشوند HWTC) — display sn کار می‌کند.\n"
+                        . "- **این مدل وایفای ندارد** (وب بدون wlan؛ mtdهای wifi_param موجود ولی بلااستفاده) و در عوض پورت **صوت (POTS)** دارد — فرآیند voice_h248sip فعال است.\n"
+                        . "- /sbin/reboot اسکریپت شل است؛ نردبان ریبوت (shell reboot → CLI reset → busybox -f) پشتیبانی می‌شود.\n";
+
+                $id = Configrator_DB::save_model( array(
+                        'slug'          => 'hg8585l',
+                        'brand'         => 'Huawei',
+                        'base_model'    => 'HG8585L',
+                        'display_name'  => 'Huawei HG8585L (Internet Box)',
+                        'wifi'          => 0,
+                        'engine'        => 'huawei_igd_xml',
+                        'config_main'   => '/mnt/jffs2/hw_ctree.xml',
+                        'config_backup' => '/mnt/jffs2/hw_ctree_bak.xml',
+                        'sw_hint'       => 'V3R017C10S120',
+                        'schema_json'   => $schema,
+                        'docs'          => $docs,
+                ) );
+                // پروفایل پیش‌فرض یارا بلافاصله (مثل جریان ذخیرهٔ مدل در AJAX) —
+                // بدون انتظار برای نگهداری روزانه.
+                try {
+                        Configrator_Yara::ensure_default_profile( (int) $id );
+                } catch ( Exception $e ) {
+                        Configrator_Plugin::log( 'yara default profile failed for HG8585L: ' . $e->getMessage() );
                 }
         }
 

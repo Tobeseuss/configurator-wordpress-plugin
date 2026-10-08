@@ -352,3 +352,15 @@ Stage Summary:
 - انتشار: bump 0.13.1 (سه جزء) → کامیت 91ea085 پوش → Release v0.13.1 (id 406414798) با سه zip؛ اصلاح tools/release.sh (نشت _tmp_native13 به zip اپ بسته شد — 641→29 entry) و راستی‌آزمایی بدون نشتی هر سه zip.
 - فایل نمونهٔ واقعی از دیتابیس سندباکس (۳ مدل × ۱۱۰ فیلد + پروفایل یارا) ساخته شد: download/Configurator-Batch-Template-Sample.xlsx (scripts/dump_sync_0131.php + scripts/make_sample_template_0131.py).
 - دیپلوی پل به PC کاربر: ۳ تلاش (deploy_0131.py — jobهای #113/#115/#116) همگی pending ماندند — ایجنت روی PC کاربر آنلاین نیست؛ اپ 0.13.1 باید از Releases نصب شود یا بعد از آنلاین شدن ایجنت دیپلوی شود.
+
+## v0.14.0 — مدل چهارم Huawei HG8585L (۲۰۲۶-۱۰-۰۸)
+
+- درخواست کاربر: مدل مودم جدید چهارم از طریق پل (کلید پل جدید `cfgb_`) کالبدشکافی شود، مستندات ساخته شود و با پشتیبانی کامل (پلاگین + برنامه + پل + قالب batch + بکاپ‌ها) اضافه شود — بدون وایفای.
+- کالبدشکافی زنده (۵ پروب ریموت scripts/probe_0140_stage*.py): هویت → **HG8585L** (سریال 48575443FF361763، hw 1746.A / hard_version 9F6.A، fw V3R017C10S120 + standby S138، board_type=5)؛ هوآوی خالص (بنر Huawei، OUI 00259E، هسته 3.10.53-HULK2، BusyBox 1.18.4) با وب «Internet Box 1000»؛ هر سه فایل کانفیگ بومی 01000000+AES؛ بدون وایفای (وب بدون wlan)؛ voice_h248sip فعال؛ /sbin/reboot اسکریپت شل ۱۷۱بایتی؛ mtd15 UBI writesize=2048؛ cfgtool فقط Usage؛ RunArea:1؛ optic LinkStatus: nok (فیبر قطع).
+- **یافتهٔ پژوهشی**: `/etc/wap/aes_string` = `hex:13395537D2730554` — کلید رمز کانفیگ بومی؛ مشتق‌سازی ساده باز نکرد (الگوریتم کامل باز است؛ برای نوشتن لازم نیست). تلاش‌ها در scripts/aes_hunt*_0140.py.
+- اپ (0.14.0): baseline `cfglib/baselines/hg8585l_v3r017.xml.gz` (WlanEnable=0، بلوک صوت سالم) + `Engine.BASELINES["HG8585L"]` + نسخه؛ بخش ۲۲ تست هسته (۱۵ چک).
+- پلاگین (0.14.0): `Configrator_Driver_HG8585L` (زیرکلاس HG8120C؛ detect→driver=hg8585l/wifi=false) + Factory (HG8585) + `upsert_hg8585l_model` (slug hg8585l، brand Huawei، display «Huawei HG8585L (Internet Box)» + مهاجرت idempotent + پروفایل یارای فوری) + کتابچهٔ `telnet-books/hg8585l.html` + require + readme/changelog.
+- تست‌ها: core **336/336**، agent **73/73**، e2e سندباکس مدل چهارم **32/32** (scripts/e2e_hg8585l_0140.php)، رگرسیون NZT 29/29 + v0.12.0 47/47 + ZG1200 ALL GREEN، php -l سبز، smoke GUI Xvfb **9/9** (tests/smoke_gui_0140.py).
+- دیپلوی از طریق پل روی PC کاربر (scripts/deploy_0140.py: engine.py + نسخه + baseline b64) — تأیید ریموت: version=0.14.0، چهار baseline، درخت سالم.
+- **اثبات میدانی نهایی روی مودم واقعی** (scripts/field_e2e_0140*.py): detect → prepare(یارا+صوت) → بکاپ سریالی `bundle-48575443FF361763-*.zip` → flash(نردبان) → برگشت ~۵۵s → verify از درخت واقعی: TR-069=yaraacs ✓ ۲WAN ✓ voice{proxy=10.123.101.84, Enabled} ✓ → fw backup ۱۲/۱۲ (system_param=472B) → آرشیو سریالی → آپلود آنلاین `remote-48575443FF361763-*.zip`. نتیجه: e2e-0140-result.json (ok:true).
+- مستندات: research/HG8585L-RESEARCH.md + آرتیفکت‌های research/hg8585l/ + RELEASE-NOTES-0.14.0 + README + project.md + projecthistory فصل ۲۳ + راهنمای جامع + README اپ + این worklog.

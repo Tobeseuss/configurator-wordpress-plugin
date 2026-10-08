@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.13.1", "app version is 0.13.1 (shown in the window title)")
+check(APP_VERSION == "0.14.0", "app version is 0.14.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.13.1", "نسخهٔ برنامه 0.13.1 است")
+check(_ver21 == "0.14.0", "نسخهٔ برنامه 0.14.0 است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1605,6 +1605,45 @@ _bf21c = cfg_batch.BatchFile(_tpl21)
 _bf21c.rows[0]["status"] = cfg_batch.SAMPLE_STATUS
 check(_bf21c.next_pending() is None or _bf21c.next_pending()["__rowno"] != 2,
       "صف خودکار: ردیف sample هرگز armed نمی‌شود")
+
+# === 22) v0.14.0 — HG8585L fourth model (genuine Huawei GPON/EPON, no WiFi, has voice) ===
+print("=== 22) v0.14.0 — HG8585L baseline + family registration ===")
+_hg_gz = Path(__file__).resolve().parent.parent / "cfglib" / "baselines" / "hg8585l_v3r017.xml.gz"
+check(_hg_gz.exists(), "baseline باندل‌شدهٔ HG8585L داخل برنامه هست (hg8585l_v3r017.xml.gz)")
+_xml22 = gzip.decompress(_hg_gz.read_bytes()).decode("utf-8")
+check("<InternetGatewayDevice" in _xml22, "baseline HG8585L درخت TR-069 معتبر دارد")
+check('X_HW_WlanEnable="0"' in _xml22 and "WLANConfiguration" not in _xml22,
+      "baseline HG8585L بدون وایفای است (WlanEnable=0 و نبود WLANConfiguration)")
+check("VoiceProfileInstance" in _xml22 or "VoiceService" in _xml22,
+      "baseline HG8585L بلوک صوت خانواده را دارد (پورت POTS)")
+_eng22 = Engine("192.168.100.1", {"base_model": "HG8585L", "access": {}})
+ENG22_B22 = _eng22._load_baseline("HG8585L")
+check(ENG22_B22 is not None, "baseline HG8585L بارگذاری و اعتبارسنجی شد")
+check(ENG22_B22 and "<InternetGatewayDevice" in ENG22_B22,
+      "درخت baseline HG8585L سالم برمی‌گردد")
+# full baseline map now covers 4 models + family default intact
+for _m22, _f22 in (("HG8120C", "hg8120c_v3r018.xml.gz"),
+                   ("ZG1200-E1", "zg1200e1_v3r017.xml.gz"),
+                   ("NZT-8120C", "nzt8120c_v3r017.xml.gz"),
+                   ("HG8585L", "hg8585l_v3r017.xml.gz")):
+    check(Engine.BASELINES.get(_m22) == _f22, "BASELINES[{}] → {}".format(_m22, _f22))
+check(Engine.BASELINE_FAMILY_DEFAULT == "hg8120c_v3r018.xml.gz",
+      "پیش‌فرض خانواده برای مدل‌های ناشناخته حفظ شده")
+# the HG8585L tree must parse into XmlMod and report has_wifi() == False
+try:
+    _mod22 = XmlMod().load(ENG22_B22)
+    check(_mod22.has_wifi() is False, "XmlMod روی درخت HG8585L می‌گوید وایفای ندارد (فیلدهای WiFi خودکار حذف)")
+    _ch22 = _mod22.set_voice({"proxy": "10.123.101.84", "region": "IR", "enable": True,
+                              "proxy_port": 5060, "codec": "G.711ALaw", "dscp": 26})
+    check(len(_ch22) > 0, "set_voice روی درخت HG8585L attribute واقعی پیدا و اعمال کرد ({})".format(len(_ch22)))
+    _out22 = ET.tostring(_mod22.root, encoding="unicode")
+    check('ProxyServer="10.123.101.84"' in _out22, "voice: ProxyServer در درخت HG8585L ثبت شد")
+except Exception as _e22:  # noqa: BLE001
+    check(False, "XmlMod روی درخت HG8585L: {}".format(_e22))
+# unknown family model still falls back gracefully (regression guard)
+_eng22b = Engine("192.168.100.1", {"base_model": "SOME-NEW-ONT", "access": {}})
+check(_eng22b._load_baseline("SOME-NEW-ONT") is not None,
+      "مدل ناشناختهٔ خانواده هنوز baseline خانواده را می‌گیرد")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

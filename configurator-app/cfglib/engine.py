@@ -240,9 +240,14 @@ class Engine:
     # no WiFi, GPON CLASS B+) added: both config files native-AES like the
     # ZG1200-E1, same access ladder, same gzip write path — verified live
     # through the field bridge (research/NZT-8120C-RESEARCH.md).
+    # v0.14.0 — HG8585L (genuine Huawei GPON/EPON terminal, V3R017C10S120,
+    # hw 1746.A, no WiFi, POTS voice) added: all three config files native-AES,
+    # same ladder + write path, /sbin/reboot shell script (ladder applies) —
+    # verified live through the field bridge (research/HG8585L-RESEARCH.md).
     BASELINES = {"HG8120C": "hg8120c_v3r018.xml.gz",
                  "ZG1200-E1": "zg1200e1_v3r017.xml.gz",
-                 "NZT-8120C": "nzt8120c_v3r017.xml.gz"}
+                 "NZT-8120C": "nzt8120c_v3r017.xml.gz",
+                 "HG8585L": "hg8585l_v3r017.xml.gz"}
     # unknown-but-same-family models keep working off the family default
     # (all currently supported models share the Dopra/HULK2 IGD XML schema)
     BASELINE_FAMILY_DEFAULT = "hg8120c_v3r018.xml.gz"
