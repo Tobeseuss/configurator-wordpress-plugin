@@ -340,3 +340,15 @@ Stage Summary:
 - E2E میدانی روی مودم واقعی سبز: detect→prepare(یارا+صوت)→bundle سریالی→flash(نردبان)→برگشت ۵۵s→verify (TR-069+۲WAN+voice)→fw ۱۲/۱۲→آپلود آنلاین remote-48575443308EF8AD-*.zip — e2e-0130-result.json (ok:true)
 - تست‌ها: core 284/284 (+بخش ۲۰)، agent 73/73، e2e NZT 29/29، رگرسیون 0.12 (39/39) و ZG1200 سبز، php -l، py_compile، smoke GUI 7/7
 - انتشار: Release v0.13.0 با سه zip
+
+## v0.13.1 — قالب Batch: یک ردیف نمونهٔ یارای کامل برای هر مدل (۲۰۲۶-۱۰-۰۸)
+
+- درخواست کاربر: فایل نمونهٔ برنامه باید برای هر مدل مودم یک ردیف تکمیل‌شده (ترجیحاً تنظیمات یارا) داشته باشد.
+- cfglib/batch.py: DEFAULT_PROFILE_HINTS (yara + یارا) + default_profile_for (اولویت is_default) + _sample_row_for + SAMPLE_STATUS («sample — clear this cell to use the row») + BatchFile.is_sample + فیلتر pending() — ردیف‌های نمونه هرگز در صف خودکار مصرف نمی‌شوند.
+- write_template: برای هر مدل ردیف نمونه از data پروفایل پیش‌فرض (group.field) پر می‌شود؛ ستون‌های status/model/profile/tag پر؛ فیلدهای خالی پروفایل placeholder می‌مانند؛ مدل بدون پروفایل یارا → placeholder علامت‌خورده.
+- configurator.py: تولید قالب با _model_with_profiles (پروفایل‌های سینک‌شده) + لاگ «N Yara sample row(s) pre-filled» + برچسب Batch با pending واقعی (نمونه‌ها شمرده نمی‌شوند).
+- تست‌ها: core 321/321 (بازنویسی 17-b/c/d + بخش ۲۱ جدید — ۲۰+ چک)، agent 73/73، php -l سبز، smoke GUI Xvfb 9/9 (tests/smoke_gui_0131.py — نمونهٔ پرشده، صف خالی، پاک‌کردن status → ردیف زنده، رسیپی کامل یارا با صوت).
+- مستندات: RELEASE-NOTES-0.13.1.md + بلاک README اصلی + بخش README اپ + changelog readme.txt + هم‌ترازی Version/CONFIGRATOR_VERSION پلاگین (0.13.1).
+- انتشار: bump 0.13.1 (سه جزء) → کامیت 91ea085 پوش → Release v0.13.1 (id 406414798) با سه zip؛ اصلاح tools/release.sh (نشت _tmp_native13 به zip اپ بسته شد — 641→29 entry) و راستی‌آزمایی بدون نشتی هر سه zip.
+- فایل نمونهٔ واقعی از دیتابیس سندباکس (۳ مدل × ۱۱۰ فیلد + پروفایل یارا) ساخته شد: download/Configurator-Batch-Template-Sample.xlsx (scripts/dump_sync_0131.php + scripts/make_sample_template_0131.py).
+- دیپلوی پل به PC کاربر: ۳ تلاش (deploy_0131.py — jobهای #113/#115/#116) همگی pending ماندند — ایجنت روی PC کاربر آنلاین نیست؛ اپ 0.13.1 باید از Releases نصب شود یا بعد از آنلاین شدن ایجنت دیپلوی شود.
