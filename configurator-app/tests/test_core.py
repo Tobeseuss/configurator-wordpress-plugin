@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.12.0", "app version is 0.12.0 (shown in the window title)")
+check(APP_VERSION == "0.13.0", "app version is 0.13.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1432,6 +1432,44 @@ try:
     check(False, "fw restore: بانک فعال باید رد شود")
 except EngineError as _e19d:
     check("bank A" in str(_e19d), "fw restore: گارد بانک فعال فعال است")
+
+
+# === 20) v0.13.0 — NZT-8120C third model (NZT rebrand of HG8120C, no WiFi, has voice) ===
+print("=== 20) v0.13.0 — NZT-8120C baseline + family registration ===")
+_nzt_gz = APP / "cfglib" / "baselines" / "nzt8120c_v3r017.xml.gz"
+check(_nzt_gz.exists(), "baseline باندل‌شدهٔ NZT-8120C داخل برنامه هست (nzt8120c_v3r017.xml.gz)")
+import gzip as _gz20
+_xml20 = gzip.decompress(_nzt_gz.read_bytes()).decode("utf-8", "replace") if _nzt_gz.exists() else ""
+check("<InternetGatewayDevice" in _xml20, "baseline NZT-8120C درخت TR-069 معتبر دارد")
+check('X_HW_WlanEnable="0"' in _xml20 and "WLANConfiguration" not in _xml20,
+      "baseline NZT-8120C بدون وایفای است (WlanEnable=0 و نبود WLANConfiguration)")
+check(_xml20.count("<VoiceProfileInstance") >= 1 or "VoiceService" in _xml20,
+      "baseline NZT-8120C بلوک صوت خانواده را دارد (پورت POTS)")
+_eng20 = Engine("192.168.100.1", {"base_model": "NZT-8120C", "access": {}})
+ENG20_B20 = _eng20._load_baseline("NZT-8120C")
+check(ENG20_B20 is not None, "baseline NZT-8120C بارگذاری و اعتبارسنجی شد")
+check(isinstance(ENG20_B20, str) and "<InternetGatewayDevice" in ENG20_B20,
+      "درخت baseline NZT-8120C سالم برمی‌گردد")
+# family default still intact for unknown models; exact keys for known ones
+check(Engine.BASELINE_FAMILY_DEFAULT == "hg8120c_v3r018.xml.gz", "BASELINE_FAMILY_DEFAULT حفظ شده")
+for _k20, _f20 in (("HG8120C", "hg8120c_v3r018.xml.gz"), ("ZG1200-E1", "zg1200e1_v3r017.xml.gz"),
+                   ("NZT-8120C", "nzt8120c_v3r017.xml.gz")):
+    check(Engine.BASELINES.get(_k20) == _f20, "BASELINES[{}] -> {}".format(_k20, _f20))
+# case-insensitive model key matching of _load_baseline
+check(_eng20._load_baseline("nzt-8120c") is not None, "_load_baseline با نام مدل کوچک/بزرگ بی‌تفاوت کار می‌کند")
+# unknown family model falls back to family default
+check(_eng20._load_baseline("UNKNOWN-MODEL-X") is not None, "مدل ناشناختهٔ هم‌خانواده به baseline پیش‌فرض خانواده می‌رود")
+# the NZT tree must parse into XmlMod and report has_wifi() == False
+try:
+    _mod20 = XmlMod().load(ENG20_B20)
+    check(_mod20.has_wifi() is False, "XmlMod روی درخت NZT-8120C می‌گوید وایفای ندارد (فیلدهای WiFi خودکار حذف)")
+    # a voice write must be possible against this tree (real instances only)
+    _ch20 = _mod20.set_voice({"proxy": "10.123.101.84", "proxy_port": "5060", "region": "IR", "codec": "G.711ALaw"})
+    check(len(_ch20) > 0, "set_voice روی درخت NZT-8120C attribute واقعی پیدا و اعمال کرد ({})".format(len(_ch20)))
+    _out20 = _mod20.save()
+    check('ProxyServer="10.123.101.84"' in _out20, "voice: ProxyServer در درخت NZT-8120C ثبت شد")
+except Exception as _e20:
+    check(False, "XmlMod روی درخت NZT-8120C شکست خورد — {}".format(_e20))
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

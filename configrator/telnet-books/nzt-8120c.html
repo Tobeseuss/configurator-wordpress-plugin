@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>کتابچه جامع تلنت — NZT / Huawei NZT-8120C</title>
+<style>
+body{font-family:Tahoma,Vazirmatn,sans-serif;background:#f5f7fa;color:#1f2937;margin:0;padding:24px;line-height:2;font-size:15px}
+.wrap{max-width:980px;margin:0 auto}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 22px;margin:14px 0}
+h1{color:#1d4ed8;font-size:26px}h2{color:#111827;border-bottom:2px solid #eef1f4;padding-bottom:6px;font-size:20px}h3{font-size:16px}
+code,pre{font-family:Consolas,'Courier New',monospace;direction:ltr;text-align:left;unicode-bidi:embed}
+pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.7}
+code{background:#eef2ff;padding:2px 6px;border-radius:4px}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #e5e7eb;padding:8px}
+th{background:#f3f4f6}
+.warn{background:#fef2f2;border-color:#fecaca}
+.ok{background:#ecfdf5;border-color:#a7f3d0}
+.note{background:#eff6ff;border-color:#bfdbfe}
+.toc a{display:block;padding:3px 0;color:#1d4ed8;text-decoration:none}
+.toc a:hover{text-decoration:underline}
+.badge{display:inline-block;background:#dbeafe;color:#1e40af;border-radius:999px;padding:1px 10px;font-size:12px;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>کتابچه جامع آموزش تلنت مودم NZT / Huawei NZT-8120C</h1>
+<div class="card ok"><b>این کتابچه برای چه کسی است؟</b> برای کسی که می‌خواهد مودم فیبر نوری <b>NZT-8120C</b> (با برند NZT و رابط وب «Internet Box 1000») را از داخل بشناسد، با تلنت به آن وصل شود و همه کارهای ممکن — از دیدن وضعیت نوری تا بکاپ کانفیگ و فریمور — را انجام دهد. تمام دستورات این کتابچه <b>روی مودم واقعی از طریق پل میدانی راستی‌آزمایی شده‌اند</b> (۲۰۲۶-۱۰-۰۸).</div>
+
+<div class="card warn"><b>شناسنامه دستگاه (خروجی واقعی):</b><br>
+مدل <code>NZT-8120C</code> — توضیح کارخانه: <code>EchoLife NZT-8120C GPON/EPON Terminal (CLASS B+/PX20+/PRODUCT ID:2150085117LDP6016079/CHIP:00070020160709)</code> — OUI <code>00259E</code> — سخت‌افزار <code>1746.A</code> — فریمور <code>V3R017C10S120</code> (V300R017C10SPC120B075، ReleaseTime ۲۰۱۷-۰۳-۱۹) — پردازنده Hisilicon A9 (ARMv7) — سیستم‌عامل <code>EchoLife_WAP</code> با هسته <code>3.10.53-HULK2</code>.<br>
+<b>نکته مهم:</b> این مدل <b>بازبرند NZT از سخت‌افزار معروف هوآوی HG8120C</b> است — بنر ورود تلنت می‌گوید <code>Welcome Visiting Huawei Home Gateway</code> و فایل boardtype.cfg همین برد، product=<code>HG8120C</code> را ثبت کرده. یعنی همه دانش خانواده WAP هوآوی (از جمله HG8120C) روی آن صادق است.
+</div>
+
+<div class="card toc"><h2>فهرست</h2>
+<a href="#s1">۱) اتصال اولیه: ورود با تلنت</a>
+<a href="#s2">۲) سه سطح دسترسی: WAP، سوپرکاربر، شل لینوکس</a>
+<a href="#s3">۳) شناسایی مدل و سریال (برای برنامه Configrator)</a>
+<a href="#s4">۴) نقشه سیستم‌عامل: فایل‌ها و پارتیشن‌ها</a>
+<a href="#s5">۵) فایل کانفیگ (hw_ctree.xml) و نکته بسیار مهم فرمت بومی</a>
+<a href="#s6">۶) خواندن و بردن کانفیگ بیرون (TFTP)</a>
+<a href="#s7">۷) نوشتن تنظیمات و اعمال آن + نکته ریبوت</a>
+<a href="#s8">۸) بکاپ از فریمور (پارتیشن‌های فلش)</a>
+<a href="#s9">۹) صوت (VoIP/POTS) — این مدل دارد!</a>
+<a href="#s10">۱۰) وایفای — این مدل ندارد!</a>
+<a href="#s11">۱۱) رابط وب و انگشت‌نگاری مدل</a>
+<a href="#s12">۱۲) عیب‌یابی و نگاشت به پلاگین Configrator</a>
+</div>
+
+<div class="card" id="s1"><h2>۱) اتصال اولیه: ورود با تلنت</h2>
+<p>مودم در IP پیش‌فرض <code>192.168.100.1</code> نشسته و پورت تلنت (23) و وب (80) هر دو باز هستند. از ویندوز: <code>telnet 192.168.100.1</code> (اگر تلنت فعال نیست، از Control Panel → Programs → Turn Windows features on/off گزینه Telnet Client را تیک بزنید).</p>
+<pre>Login: root
+Password: admin</pre>
+<p>پس از ورود این هشدار را می‌بینید که کاملاً طبیعی است و مانع کار نمی‌شود:</p>
+<pre>Password is default value, please modify it!
+WAP&gt;</pre>
+<p>پرامپت <code>WAP&gt;</code> یعنی در سطح اول (CLI مدیریتی هوآوی) هستید. فهرست کامل دستورات را با <code>?</code> ببینید (این فریمور به <code>help</code> جواب «Command is not existed» می‌دهد؛ دستور درست <code>?</code> است). در صورت چندبار رمز اشتباه، مودم ممکن است موقتاً ورود را ببندد — چند دقیقه صبر کنید.</p>
+</div>
+
+<div class="card" id="s2"><h2>۲) سه سطح دسترسی: WAP، سوپرکاربر، شل لینوکس</h2>
+<table>
+<tr><th>سطح</th><th>چطور برسیم</th><th>پرامپت</th><th>چه کارهایی؟</th></tr>
+<tr><td>WAP CLI</td><td>همان بعد از ورود</td><td><code>WAP&gt;</code></td><td>دستورات display، مدیریت سرویس، reboot</td></tr>
+<tr><td>سوپرکاربر</td><td>در WAP&gt; تایپ کنید <code>su</code></td><td><code>SU_WAP&gt;</code></td><td>همه دستورات WAP + دستورات مدیریتی بیشتر</td></tr>
+<tr><td>شل لینوکس</td><td>در SU_WAP&gt; تایپ کنید <code>shell</code></td><td><code>WAP(Dopra Linux) #</code></td><td>BusyBox کامل: ls، cat، tftp، dd، cp، sync و...</td></tr>
+</table>
+<p>در این فریمور، <code>su</code> <b>رمز نمی‌خواهد</b> (برخلاف برخی مدل‌های دیگر). اگر روزی رمز پرسید، رمز همان root/admin است یا مقدار تعریف‌شده در کانفیگ.</p>
+<div class="card note">در شل لینوکس، خروجی دستورات ممکن است با اکو دوبل به‌هم بریزد. با <code>stty -echo</code> اکو را خاموش کنید تا خروجی تمیز شود (برنامه Configrator همین کار را خودکار انجام می‌دهد).</div>
+</div>
+
+<div class="card" id="s3"><h2>۳) شناسایی مدل و سریال (برای برنامه Configrator)</h2>
+<p>سه دستور زیر هویت کامل دستگاه را می‌دهد — در سطح <code>WAP&gt;</code> اجرا کنید:</p>
+<pre>WAP&gt; display deviceInfo
+  Manufacturer     = Technologies Co., Ltd
+  ManufacturerOUI  = 00259E
+  ModelName        = NZT-8120C
+  Description      = EchoLife NZT-8120C GPON/EPON Terminal (CLASS B+/PX20+/...)
+  ManufactureInfo  = 2150085117LDP6016079.C422
+  ProductClass     = NZT-8120C
+  UpTime           = ...
+  ReleaseTime      = 2017-03-19_08:09:29
+  UpPort mode      = 4
+
+WAP&gt; display version
+  hardware version          = 1746.A
+  main software version     = V3R017C10S120
+  standby software version  = V3R017C10S150
+  uboot version             = 2010.03
+
+WAP&gt; display sn
+  sn = 48575443308EF8AD</pre>
+<p>سریال GPON با پیشوند <code>48575443</code> شروع می‌شود که در واقع همان <code>HWTC</code> (کد سازنده هوآوی) به‌صورت هگز است. بقیه ۱۲ کاراکتر، شناسه یکتای دستگاه است — روی برچسب مودم هم همین سریال حک شده. برنامه Configrator با همین سه دستور مدل/فریمور/سریال را تشخیص می‌دهد.</p>
+<p>دستورات مفید دیگر: <code>display inner version</code> (نسخه دقیق بیلد: MainVersion <code>V300R017C10SPC120B075</code>)، <code>display optic</code> (وضعیت نوری)، <code>display access mode</code> (گپون)، <code>display boardItem</code>.</p>
+</div>
+
+<div class="card" id="s4"><h2>۴) نقشه سیستم‌عامل: فایل‌ها و پارتیشن‌ها</h2>
+<h3>فایل‌های مهم (در <code>/mnt/jffs2</code> — پارتیشن ubifs با 16.7MB):</h3>
+<table>
+<tr><th>فایل</th><th>نقش</th></tr>
+<tr><td><code>hw_ctree.xml</code></td><td><b>کانفیگ اصلی</b> — کل تنظیمات TR-069/WAN/LAN/DHCP/Voice (۲۰,۴۰۸ بایت در حالت بومی)</td></tr>
+<tr><td><code>hw_ctree_bak.xml</code></td><td>کپی/بکاپ کانفیگ بارگذاری‌شده در بوت فعلی</td></tr>
+<tr><td><code>hw_default_ctree.xml</code></td><td>کانفیگ کارخانه‌ای (۱۶,۹۶۸ بایت، بومی)</td></tr>
+<tr><td><code>hw_boardinfo</code></td><td>هویت سخت‌افزار (سریال، MACها، شماره برد) — متن ساده و قابل‌خواندن</td></tr>
+<tr><td><code>hw_bootcfg.xml</code></td><td>تنظیمات بوت (بانک فعال A/B)</td></tr>
+<tr><td><code>hard_version</code> / <code>main_version</code></td><td>نسخه سخت‌افزار (<code>9E6.A</code> در فایل / فریمور V300R017C10SPC150B236)</td></tr>
+<tr><td><code>board_type</code></td><td>شناسه برد: <code>5</code></td></tr>
+<tr><td><code>xmlcfgerrorcode</code></td><td>کد خطای پارس قبلی کانفیگ (برای عیب‌یابی)</td></tr>
+</table>
+<h3>جدول پارتیشن‌های فلش (<code>cat /proc/mtd</code> — خروجی واقعی این مدل):</h3>
+<pre>mtd0: 00100000 "startcode"        mtd7: 0003e000 "slave_paramA"
+mtd1: 07f00000 "ubifs"            mtd8: 0003e000 "slave_paramB"
+mtd2: "reserved"                  mtd9:  00307000 "kernelA"
+mtd3: 0009b000 "ubootA"           mtd10: 00307000 "kernelB"
+mtd4: 0009b000 "ubootB"           mtd11: 01c18000 "rootfsA"
+mtd5: 0003e000 "flash_configA"    mtd12: 01c18000 "rootfsB"
+mtd6: 0003e000 "flash_configB"    mtd13/14: "wifi_paramA/B" (بی‌استفاده)
+                                  mtd15: "system_param"  mtd16: "file_system"</pre>
+<p>سیستم بوت دو بانکی A/B دارد: فریمور فعال در یکی از جفت‌های kernelA/rootfsA یا kernelB/rootfsB است (standby این نمونه SPC150B236 بود یعنی بانک B فریمور جدیدتری دارد). دستور <code>display swm bootstate</code> در WAP&gt; می‌گوید کدام بانک فعال است. <b>هرگز از بانک فعال dd نگیرید/نکنید</b> — ممکن است مودم هنگ کند.</p>
+</div>
+
+<div class="card warn" id="s5"><h2>۵) فایل کانفیگ (hw_ctree.xml) و نکته بسیار مهم فرمت بومی</h2>
+<p>در <b>این فریمور</b>، بعد از بوت معمولی <b>هر سه</b> فایل کانفیگ (<code>hw_ctree.xml</code>، <code>hw_ctree_bak.xml</code> و حتی <code>hw_default_ctree.xml</code>) در قالب بومی رمزشده خود دستگاه هستند — هدر <code>01 00 00 00</code> + بدنه AES (در درخت XML صفت <code>DBEncrypt="1"</code>). این رفتار دقیقاً مثل ZG1200-E1 است (در HG8120C کلاسیک، فایل bak خوانا می‌ماند — اینجا نه!).</p>
+<p>یعنی چه از نظر عملی؟</p>
+<ul>
+<li>نمی‌توان فایل کانفیگ را مستقیم خواند/ویرایش کرد — خواندن درخت واقعی فقط از داخل دستگاه (بعد از پارس بوت) ممکن است.</li>
+<li>اما <b>نوشتن ساده است</b>: دستگاه پارسر خودش فایل gzip خوانا را می‌پذیرد، درخت را می‌خواند و بعد از ذخیره دوباره به فرمت بومی خودش کد می‌زند (در آزمایش میدانی، فایل ۲۱,۸۶۰ بایتی بعد از ریبوت به فرمت بومی برگشت و همه تنظیمات اعمال شده بود).</li>
+<li>پلاگین/برنامه Configrator از یک «درخت مبنا» (baseline) خوانا برای همین خانواده استفاده می‌کند، تنظیمات پروفایل را روی آن اعمال می‌کند و gzipشده را جای hw_ctree.xml می‌نویسد.</li>
+</ul>
+</div>
+
+<div class="card" id="s6"><h2>۶) خواندن و بردن کانفیگ بیرون (TFTP)</h2>
+<p>در شل لینوکس، کلاینت TFTP باگی‌باکس موجود است. روی کامپیوتر خودتان یک سرور TFTP باز کنید (IP مثلاً <code>192.168.100.56</code>) و سپس:</p>
+<pre>tftp -p -l /mnt/jffs2/hw_ctree.xml -r ctree.bin 192.168.100.56 69
+tftp -p -l /mnt/jffs2/hw_boardinfo -r boardinfo.bin 192.168.100.56 69</pre>
+<p><code>-p</code> یعنی push از مودم به سرور. فایل دریافتی در فرمت بومی است (بکاپ خام معتبر برای بازگردانی با dd) اما با ادیتور متن قابل خواندن نیست — برای خواندن باید از درخت baseline خانواده استفاده کنید.</p>
+<p>نکته مهم: در چند دقیقه اول بعد از بوت، دیمون provision ممکن است پارتیشن <code>/mnt/jffs2</code> را unmount کرده باشد و دستورات «can't open» بدهند؛ با <code>mount -t ubifs ubi0_13 /mnt/jffs2</code> (یا باز/بسته کردن) دوباره سوارش کنید — برنامه Configrator این گارد را خودکار اجرا می‌کند.</p>
+</div>
+
+<div class="card" id="s7"><h2>۷) نوشتن تنظیمات و اعمال آن + نکته ریبوت</h2>
+<p>مسیر استاندارد (که برنامه Configrator خودکار انجام می‌دهد):</p>
+<pre>cp /mnt/jffs2/hw_ctree.xml /mnt/jffs2/hw_ctree_cfg_bak.gz   # بکاپ داخلی
+tftp -g -l /mnt/jffs2/hw_ctree.xml -r new.xml.gz 192.168.100.56 69
+sync</pre>
+<p>سپس ریبوت. <b>نکته ریبوت در این خانواده:</b> اگر <code>reboot</code> از شل اثر نکرد (در برخی حالت‌ها اسکریپت <code>/sbin/reboot</code> وقتی پارتیشن unmount است بی‌اثر است)، نردبان زیر کار را تضمین می‌کند — برنامه Configrator همین ترتیب را با پایش واقعی پایین‌آمدن پورت اجرا می‌کند:</p>
+<pre>reboot              # از شل
+reset               # از SU_WAP&gt; (دستور OEM این خانواده — «reset board»)
+busybox reboot -f   # آخرین راهکار</pre>
+</div>
+
+<div class="card" id="s8"><h2>۸) بکاپ از فریمور (پارتیشن‌های فلش)</h2>
+<p>هر پارتیشن <code>/dev/mtdX</code> با dd خواندنی است؛ برای برداشتن به‌صورت هم‌صفحه (page-aligned) از block size داخل <code>/sys/class/mtd/mtdX/writesize</code> استفاده کنید (این مودم UBI با writesize=2048 است — dd با بلاک ۵۱۲ خطای EINVAL می‌دهد):</p>
+<pre>BS=$(cat /sys/class/mtd/mtd15/writesize)
+dd if=/dev/mtd15 bs=$BS count=$(( $(cat /sys/class/mtd/mtd15/size) / BS )) 2>/dev/null | gzip &gt; /tmp/sp.gz</pre>
+<p>و برای بردن بیرون: <code>tftp -p -l /tmp/sp.gz -r sp.gz IP-سرور 69</code>. برنامه Configrator بکاپ همه پارتیشن‌ها (به‌جز بانک‌های فعال بوت) را با md5-وریفای انجام می‌دهد و بازگردانی هم‌صفحه با تأیید md5 انجام می‌شود.</p>
+<div class="card warn">پارتیشن‌های کوچک پارامتری بعد از gzip ممکن است زیر ۱ کیلوبایت شوند — این «خطا» نیست! نسخه‌های قبلی برنامه به اشتباه چنین خروجی را رد می‌کردند؛ از v0.12.0 جادوی gzip مقایسه می‌شود.</div>
+</div>
+
+<div class="card ok" id="s9"><h2>۹) صوت (VoIP/POTS) — این مدل دارد!</h2>
+<p>برخلاف ظاهر ساده‌اش، این مودم پورت تلفن (POTS) دارد و فرآیند <code>voice_h248sip</code> روی آن فعال است (پشتیبانی هم‌زمان H.248 و SIP). تنظیمات صوت در همان درخت کانفیگ است: مسیر <code>Services.VoiceService.1.VoiceProfile.1</code> شامل SIP (ProxyServer، ProxyPort، RegistrarServer...)، Line (DirectoryNumber، AuthUserName...)، CallingFeatures و RTP (LNCpuDscp و...).</p>
+<p>پروفایل یارا در برنامه Configrator پیش‌فرض‌های TCI را دارد (پروکسی 10.123.101.84/.79، پورت 5060 UDP، ناحیه IR، DSCP 26/46، کدک G.711ALaw، RFC2833) و با هر اعمال پروفایل روی این مدل هم نوشته می‌شود.</p>
+</div>
+
+<div class="card note" id="s10"><h2>۱۰) وایفای — این مدل ندارد!</h2>
+<p>این مدل رادیو وایفای ندارد: زیردرخت <code>WLANConfiguration</code> در درخت کانفیگ وجود ندارد و رابط وب هم هیچ تنظیم wlan ندارد (برخلاف برخی برادرانش). فایل‌های wifi_paramA/B در جدول پارتیشن‌ها فقط میراث پلتفرم‌اند و بلااستفاده‌اند. در برنامه Configrator و پلاگین، این مدل با <code>wifi=false</code> ثبت شده است: فیلدهای وایفای در فرم پروفایل، قالب اکسل و اعمال‌ها نشان داده/اجرا نمی‌شوند.</p>
+</div>
+
+<div class="card" id="s11"><h2>۱۱) رابط وب و انگشت‌نگاری مدل</h2>
+<p>صفحه <code>http://192.168.100.1/</code> یک اسکریپت جاوااسکریپت برمی‌گرداند که هویت محصول را این‌طور اعلام می‌کند:</p>
+<pre>var ProductName = 'NZT-8120C';
+ProductName = "Internet Box 1000";
+document.title = ProductName;</pre>
+<p>یعنی برند خانواده «Internet Box 1000» است (مشترک با ZG1200-E1) و مدل دقیق NZT-8120C. زبان فارسی هم در رابط وب پشتیبانی می‌شود. برای انگشت‌نگاری خودکار: وجود <code>NZT-8120C</code> در ProductName + هدر <code>01 00 00 00</code> کانفیگ + پرامپت <code>WAP&gt;</code>.</p>
+</div>
+
+<div class="card" id="s12"><h2>۱۲) عیب‌یابی و نگاشت به پلاگین Configrator</h2>
+<table>
+<tr><th>حالت</th><th>علت/راه‌حل</th></tr>
+<tr><td>«Command is not existed» در WAP&gt;</td><td>دستور در درخت CLI این فریمور نیست؛ فهرست را با <code>?</code> ببینید (نه help).</td></tr>
+<tr><td>«can't open» روی فایل‌های jffs2</td><td>پارتیشن کانفیگ بعد از بوت unmount شده — remount دستی یا چند ثانیه صبر (گارد خودکار برنامه).</td></tr>
+<tr><td>کانفیگ باز نمی‌شود (Not a gzipped file)</td><td>طبیعی است — فرمت بومی 01 00 00 00 + AES است؛ برای خواندن از baseline خانواده استفاده کنید.</td></tr>
+<tr><td>reboot بی‌اثر</td><td>نردبان سه‌مرحله‌ای بخش ۷ (شل → reset در SU_WAP → busybox reboot -f) با پایش پورت.</td></tr>
+<tr><td>dd خطای EINVAL</td><td>بلاک ۵۱۲ روی فلش UBI مجاز نیست — writesize=2048 را رعایت کنید (بخش ۸).</td></tr>
+<tr><td>وایفای پیدا نمی‌کنم</td><td>این اصلاً ندارد (بخش ۱۰).</td></tr>
+</table>
+<p>نگاشت پلاگین: مدل با <code>base_model = NZT-8120C</code> و درایور <code>nzt8120c</code> (زیرکلاس HG8120C) ثبت شده است؛ شناسایی از ModelName انجام می‌شود و همه قابلیت‌ها (پروفایل کامل شامل صوت، بکاپ سریالی، بکاپ/بازگردانی فریمور، batch اکسل، سینک) روی این مدل فعال است.</p>
+</div>
+
+<div class="card ok"><b>خلاصه یک‌نگاهی:</b> root/admin → WAP&gt; → su بی‌رمز → shell | کانفیگ: هر سه فایل بومی (01 00 00 00 + AES) | نوشتن gzip پذیرفته می‌شود | بدون وایفای، با صوت | سریال 48575443… از display sn | ریبوت: نردبان شل→reset→force.</div>
+</div>
+</body>
+</html>

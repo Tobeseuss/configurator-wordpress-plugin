@@ -236,8 +236,13 @@ class Engine:
     # v0.11.0 — ZG1200-E1 (Huawei Dopra family, V3R017C10S125, no WiFi) added:
     # same /mnt/jffs2/hw_ctree.xml architecture, same write path — verified live
     # through the field bridge (research/ZG1200-E1-RESEARCH.md).
+    # v0.13.0 — NZT-8120C (NZT rebrand of the HG8120C hardware, V3R017C10S120,
+    # no WiFi, GPON CLASS B+) added: both config files native-AES like the
+    # ZG1200-E1, same access ladder, same gzip write path — verified live
+    # through the field bridge (research/NZT-8120C-RESEARCH.md).
     BASELINES = {"HG8120C": "hg8120c_v3r018.xml.gz",
-                 "ZG1200-E1": "zg1200e1_v3r017.xml.gz"}
+                 "ZG1200-E1": "zg1200e1_v3r017.xml.gz",
+                 "NZT-8120C": "nzt8120c_v3r017.xml.gz"}
     # unknown-but-same-family models keep working off the family default
     # (all currently supported models share the Dopra/HULK2 IGD XML schema)
     BASELINE_FAMILY_DEFAULT = "hg8120c_v3r018.xml.gz"

@@ -124,6 +124,10 @@ class Configrator_Driver_Factory {
                 if ( false !== strpos( $model, 'ZG1200' ) ) {
                         return new Configrator_Driver_ZG1200E1( $host, $ctx );
                 }
+                // v0.13.0 — NZT-8120C (بازبرند NZT از HG8120C، بدون وایفای).
+                if ( false !== strpos( $model, 'NZT-8120' ) || false !== strpos( $model, 'NZT8120' ) ) {
+                        return new Configrator_Driver_NZT8120C( $host, $ctx );
+                }
                 // HG8120C و بقیه خانواده WAP هوآوی (پایه خانواده).
                 return new Configrator_Driver_HG8120C( $host, $ctx );
         }

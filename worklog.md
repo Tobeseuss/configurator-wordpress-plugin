@@ -330,3 +330,13 @@ Stage Summary:
 - اثبات میدانی نهایی: prepare(یارا+صوت) → flash(نردبان) → برگشت ۵۵s → verify از درخت واقعی (TR-069+2WAN+صوت کامل) → fw backup ۱۲ پارتیشن → آرشیو سریالی. e2e-0120-result.json: ok:true.
 - تست‌ها: core 269/269 (+21 بخش ۱۹)، agent 73/73، e2e سندباکس 31/31، smoke GUI 0120 7/7، php -l/node سبز، harness 57/58 (تلنت زنده — محیطی).
 - انتشار: bump 0.12.0 (سه جزء)، دیپلوی engine/xmlmod/__init__ از طریق پل روی PC کاربر (compile+verify سبز).
+
+## v0.13.0 — مدل سوم NZT-8120C (۲۰۲۶-۱۰-۰۸)
+
+- کالبدشکافی زندهٔ مدل سوم از طریق پل: NZT-8120C (بازبرند NZT از HG8120C، وب «Internet Box 1000»)، سریال 48575443308EF8AD، hw 1746.A، fw V3R017C10S120 — بدون وایفای، با POTS؛ هر سه فایل کانفیگ بومی 01000000+AES. آرتیفکت‌ها: research/nzt8120c/ · تحقیق: research/NZT-8120C-RESEARCH.md
+- پلاگین: درایور Configrator_Driver_NZT8120C + Factory routing + upsert_nzt8120c_model (seed + مهاجرت + یارای فوری) + telnet-books/nzt-8120c.html + readme 0.13.0
+- برنامه: baseline nzt8120c_v3r017.xml.gz (WlanEnable=0) + Engine.BASELINES["NZT-8120C"] + نسخه 0.13.0؛ ایجنت bump-only
+- استقرار از طریق پل روی PC کاربر (engine.py/__init__/baseline-b64) — compile+verify سبز
+- E2E میدانی روی مودم واقعی سبز: detect→prepare(یارا+صوت)→bundle سریالی→flash(نردبان)→برگشت ۵۵s→verify (TR-069+۲WAN+voice)→fw ۱۲/۱۲→آپلود آنلاین remote-48575443308EF8AD-*.zip — e2e-0130-result.json (ok:true)
+- تست‌ها: core 284/284 (+بخش ۲۰)، agent 73/73، e2e NZT 29/29، رگرسیون 0.12 (39/39) و ZG1200 سبز، php -l، py_compile، smoke GUI 7/7
+- انتشار: Release v0.13.0 با سه zip
