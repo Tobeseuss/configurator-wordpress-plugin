@@ -1,12 +1,17 @@
-"""Batch configuration via Excel (v0.10.0).
+"""Batch configuration via Excel (v0.10.0 / v0.13.1).
 
 Workflow (field request):
   1. The operator generates a TEMPLATE from the app (menu) — one workbook that
      carries the settings fields of EVERY synced modem model (the template must
      be regenerated after new models are defined — the generator always reads
      the current synced DB, so it can never go stale).
-  2. The operator fills one row per modem (fields left EMPTY keep the modem's
-     own defaults), optionally with a `profile` name or an install `address`.
+  2. v0.13.1 (field request): the template ships ONE FILLED SAMPLE ROW PER
+     MODEL, pre-filled with that model's default (Yara) profile values, at the
+     top of the sheet. Sample rows are marked in the status column (`sample —
+     …`) so the auto-queue NEVER consumes them; the operator copies/duplicates
+     a sample, or just CLEARS THE STATUS CELL to turn it into a live row, or
+     deletes it. Fields left EMPTY keep the modem's own defaults; a `profile`
+     name or an install `address` may also be given.
   3. "Load batch" points the app at the file. Modems are connected ONE BY ONE;
      on every modem match the app takes the NEXT PENDING row (a row is pending
      while its `serial` column is empty), matches it to the detected model and
@@ -33,10 +38,19 @@ FIXED_COLS = ("status", "serial", "model", "tag", "profile", "address")
 STATUS_DONE_PREFIX = "done"
 STATUS_SKIPPED_PREFIX = "skipped"
 
-# template example-row placeholders — a cell still holding one of these is
-# treated as EMPTY (the operator forgot to clear the example row; applying the
+# template sample-row placeholders — a cell still holding one of these is
+# treated as EMPTY (the operator forgot to fill the cell; applying the
 # literal placeholder text would have written garbage into the modem config)
 PLACEHOLDERS = ("<fill-or-leave-empty>", "(not used by this model)")
+
+# v0.13.1 — filled sample rows -------------------------------------------------
+# Sample rows carry this status so the AUTO QUEUE skips them (pending() filters
+# on it); clearing the status cell turns the row into a normal pending row.
+STATUS_SAMPLE_PREFIX = "sample"
+SAMPLE_STATUS = "sample — clear this cell to use the row"
+# the default profile is found by name hints ('yara' / its Persian spelling —
+# same hints the GUI auto-apply uses), preferring the is_default flag
+DEFAULT_PROFILE_HINTS = ("yara", "\u06cc\u0627\u0631\u0627")
 
 
 def cell_value(row, key):
@@ -77,6 +91,23 @@ def model_field_keys(model):
     return keys
 
 
+def default_profile_for(model):
+    """The model's DEFAULT (Yara) profile from the synced DB: the first profile
+    whose name contains a hint ('yara' / Persian spelling), preferring the one
+    flagged is_default. Returns the profile dict or None."""
+    cands = []
+    for p in (model or {}).get("_profiles") or []:
+        name = (p.get("name") or "").strip().lower()
+        if any(h in name for h in DEFAULT_PROFILE_HINTS):
+            cands.append(p)
+    if not cands:
+        return None
+    for p in cands:
+        if p.get("is_default"):
+            return p
+    return cands[0]
+
+
 def field_headers(models):
     """UNION of the field columns of all models (stable, de-duplicated)."""
     seen = set()
@@ -103,24 +134,43 @@ def field_docs(models):
     return rows
 
 
+def _sample_row_for(m, headers):
+    """ONE FILLED sample row for ONE model (v0.13.1 field request):
+    the model's default (Yara) profile values go into the model's own field
+    columns, so the operator sees a complete real-world example and can use it
+    directly (clear the status cell) or duplicate it. Cells the profile does
+    not define stay as the classic placeholder."""
+    name = m.get("display_name") or m.get("base_model") or "?"
+    prof = default_profile_for(m)
+    pdata = (prof or {}).get("data") or {}
+    keys = set(model_field_keys(m))
+    row = [SAMPLE_STATUS, "", name,
+           "sample: {} — edit or delete freely".format(name),
+           (prof or {}).get("name") or "", ""]
+    for h in headers[len(FIXED_COLS):]:
+        if h not in keys:
+            row.append("(not used by this model)")
+            continue
+        val = str(pdata.get(h, "") or "").strip()
+        row.append(val if val else "<fill-or-leave-empty>")
+    return row
+
+
 def write_template(path, models):
     """Write the batch TEMPLATE workbook (always regenerated from the CURRENT
     synced models — call again whenever models change).
 
-    Sheet 'Batch'  : fixed columns + every field column of every model.
+    Sheet 'Batch'  : fixed columns + every field column of every model + ONE
+                     FILLED sample row per model (Yara values when the model
+                     has a default profile — marked `sample` in the status
+                     column so the auto queue never consumes them).
     Sheet 'Fields' : what each dynamic column means and which model uses it.
     Returns the path."""
     headers = list(FIXED_COLS) + field_headers(models)
     rows = [headers]
-    # one example row per model (values left empty on purpose — the example
-    # shows the expected shape without inventing customer data)
+    # one FILLED sample row per model (v0.13.1) — Yara settings when available
     for m in models or []:
-        example = ["", "", "", "example: {} — delete this row".format(
-            m.get("display_name") or m.get("base_model") or "?"), "", ""]
-        keys = set(model_field_keys(m))
-        for h in headers[len(FIXED_COLS):]:
-            example.append("<fill-or-leave-empty>" if h in keys else "(not used by this model)")
-        rows.append(example)
+        rows.append(_sample_row_for(m, headers))
     write_xlsx(path, rows, sheet="Batch")
 
     docs = [["column key", "used by model", "group", "field", "type"]]
@@ -211,10 +261,18 @@ class BatchFile:
         st = (row.get("status") or "").strip().lower()
         return st.startswith(STATUS_DONE_PREFIX) or st.startswith(STATUS_SKIPPED_PREFIX)
 
+    def is_sample(self, row):
+        """v0.13.1: template sample rows (status `sample — …`) — reference rows
+        pre-filled with the Yara profile; never auto-consumed by the queue."""
+        st = (row.get("status") or "").strip().lower()
+        return st.startswith(STATUS_SAMPLE_PREFIX)
+
     def pending(self):
-        """Rows not yet consumed (serial column still empty / status not done)."""
+        """Rows not yet consumed (serial column still empty / status not done
+        / NOT a template sample row — clear the sample's status cell to use it)."""
         return [r for r in self.rows
-                if not self.is_done(r) and not (r.get("serial") or "").strip()]
+                if not self.is_done(r) and not self.is_sample(r)
+                and not (r.get("serial") or "").strip()]
 
     def next_pending(self):
         p = self.pending()

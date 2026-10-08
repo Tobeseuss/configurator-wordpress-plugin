@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.13.0", "app version is 0.13.0 (shown in the window title)")
+check(APP_VERSION == "0.13.1", "app version is 0.13.1 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1096,7 +1096,15 @@ check(_rows17[0] == ["h1", "h2"] and _rows17[1] == ["v1", "v2"], "xlsx reader: �
 check(_rows17[2][0] == "x<y&z" and _rows17[2][1] == "", "xlsx reader: escape و خانه‌های خالی درست")
 
 # 17-b: template generation — union of fields across models + Fields sheet
-_m1 = {"display_name": "HG8120C", "schema": {"groups": [
+# v0.13.1: models may carry `_profiles` — the generator then pre-fills ONE
+# sample row per model with the default (Yara) profile values
+_m1 = {"display_name": "HG8120C", "_profiles": [
+    {"id": 11, "model_id": 1, "name": "Yara", "is_default": 1, "scope": "global",
+     "data": {"tr069.url": "http://yaraacs.tci.ir:7547", "tr069.enable": "1",
+              "wan_internet.ppp_user": "yaraacs@acs", "wan_internet.ppp_pass": "yaraacs"}},
+    {"id": 12, "model_id": 1, "name": "custom-acs", "is_default": 0, "scope": "user",
+     "data": {"tr069.url": "http://other:7547"}},
+], "schema": {"groups": [
     {"id": "tr069", "map": {"url": "acs_url", "enable": "acs_enable"}, "field_types": {"enable": "bool"},
      "fields": [{"id": "url", "type": "text"}, {"id": "enable", "type": "bool"}]},
     {"id": "wan_internet", "service": "INTERNET", "fields": [{"id": "ppp_user", "type": "text"}]},
@@ -1114,31 +1122,48 @@ check(_hdr[:6] == list(cfg_batch.FIXED_COLS), "batch template: ستون‌های
 for need_key in ("tr069.url", "tr069.enable", "tr069.pass", "wan_internet.ppp_user", "wifi.ssid_prefix"):
     check(need_key in _hdr, "batch template: ستون {} برای همهٔ مدل‌ها هست".format(need_key))
 _ex = _rows_t[1]
-check("(not used by this model)" in _ex, "batch template: ردیف مثال ستون‌های خارج از مدل را نشان می‌دهد")
+check("(not used by this model)" in _ex, "batch template: ردیف نمونه ستون‌های خارج از مدل را نشان می‌دهد")
+# v0.13.1 — the HG8120C sample row is FILLED from the Yara profile
+_idx = {h: i for i, h in enumerate(_hdr)}
+check(_rows_t[1][_idx["status"]].startswith("sample"),
+      "batch template: ردیف نمونه با status=sample علامت خورده")
+check(_rows_t[1][_idx["model"]] == "HG8120C", "batch template: ستون model ردیف نمونه پر شده")
+check(_rows_t[1][_idx["profile"]] == "Yara", "batch template: نام پروفایل پیش‌فرض در ستون profile هست")
+check(_rows_t[1][_idx["tr069.url"]] == "http://yaraacs.tci.ir:7547",
+      "batch template: ردیف نمونه با مقادیر یارا پر شده (tr069.url)")
+check(_rows_t[1][_idx["wan_internet.ppp_user"]] == "yaraacs@acs",
+      "batch template: ردیف نمونه با مقادیر یارا پر شده (wan_internet.ppp_user)")
+# the second model has NO profiles → placeholder row (old behavior) but still sample-marked
+check(_rows_t[2][_idx["tr069.url"]] == "<fill-or-leave-empty>",
+      "batch template: مدلی بدون پروفایل یارا → سلول‌های placeholder مثل قبل")
+check(_rows_t[2][_idx["status"]].startswith("sample"), "batch template: ردیف نمونهٔ مدل دوم هم علامت خورده")
 
 # 17-c: BatchFile load + pending + search + mark_done write-back
 _loaded = cfg_batch.BatchFile(_tpl)
-check(len(_loaded.rows) == 2, "batch: دو ردیف مثال خوانده شد")
+check(len(_loaded.rows) == 2, "batch: دو ردیف نمونه خوانده شد")
+check(all(_loaded.is_sample(r) for r in _loaded.rows), "batch: هر دو ردیف sample شناخته شدند")
+check(_loaded.pending() == [], "batch: ردیف‌های نمونه هرگز در صف خودکار نیستند")
 _row1 = _loaded.rows[0]
+# the operator takes the sample row: clears the status cell (then it is live)
+_row1["status"] = ""
 _row1["tag"] = "Tehran-01"
-_row1["tr069.url"] = "http://acs1.example:7547"
-_row1["wan_internet.ppp_user"] = "user1@acs"
 _loaded.save()
 _reload = cfg_batch.BatchFile(_tpl)
 check(any(r.get("tag") == "Tehran-01" for r in _reload.rows), "batch: ذخیره و بارگذاری مجدد درست")
-check(_reload.search("tehran") and _reload.search("acs1"), "batch: جستجو در هر ستونی کار می‌کند")
+check(_reload.search("tehran") and _reload.search("acs"), "batch: جستجو در هر ستونی کار می‌کند")
 _pending0 = _reload.pending()
-check(len(_pending0) == 2, "batch: ردیف‌های بدون سریال در صف هستند")
+check(len(_pending0) == 1 and _pending0[0]["__rowno"] == 2,
+      "batch: فقط ردیف نمونهٔ status-پاک‌شده در صف است")
 _first = _pending0[0]
 _reload.mark_done(_first, "48575443A38D364D", "HG8120C")
 _re2 = cfg_batch.BatchFile(_tpl)
 check(_re2.rows[0]["serial"] == "48575443A38D364D", "batch: سریال داخل فایل اکسل نوشته شد")
 check(_re2.is_done(_re2.rows[0]), "batch: ردیف مصرف‌شده done شد")
-check(len(_re2.pending()) == 1 and _re2.pending()[0]["__rowno"] != _first["__rowno"],
-      "batch: مودم بعدی ردیف بعدی را می‌گیرد — نه ردیف مصرف‌شده")
+check(len(_re2.pending()) == 0,
+      "batch: ردیف بعدی نمونهٔ دست‌نخورده است — در صف نیست")
 
 # 17-d: recipe_for — empty cell = keep modem default; per-model column choice
-_rec_m2, _notes2 = _re2.recipe_for(_m2, _re2.pending()[0])
+_rec_m2, _notes2 = _re2.recipe_for(_m2, _re2.rows[1])
 check("tr069.pass" in _rec_m2 or _rec_m2 == {}, "batch: ردیف خالی → رسیپی خالی (پیش‌فرض مودم)")
 _rowm1 = {"tag": "x", "profile": "", "status": "", "serial": "", "model": "", "address": "",
           "tr069.url": "http://new-acs:7547", "wan_internet.ppp_user": "u@x", "__rowno": 5}
@@ -1470,6 +1495,116 @@ try:
     check('ProxyServer="10.123.101.84"' in _out20, "voice: ProxyServer در درخت NZT-8120C ثبت شد")
 except Exception as _e20:
     check(False, "XmlMod روی درخت NZT-8120C شکست خورد — {}".format(_e20))
+
+
+# === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
+print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
+from cfglib import __version__ as _ver21  # noqa: E402
+check(_ver21 == "0.13.1", "نسخهٔ برنامه 0.13.1 است")
+
+# 21-a: default_profile_for — hints, is_default preference, no-profile → None
+_vmodel21 = {"display_name": "HG8120C", "_profiles": [
+    {"id": 1, "name": "یارا", "is_default": 0, "data": {"tr069.url": "http://persian-name:7547"}},
+    {"id": 2, "name": "Yara-TCI", "is_default": 1, "data": {"tr069.url": "http://default-flag:7547"}},
+    {"id": 3, "name": "Other ISP", "is_default": 1, "data": {"tr069.url": "http://other:7547"}},
+], "schema": {"groups": [
+    {"id": "tr069", "map": {}, "fields": [{"id": "url", "type": "text"}]},
+]}}
+_p21 = cfg_batch.default_profile_for(_vmodel21)
+check(_p21 is not None and _p21.get("name") == "Yara-TCI",
+      "default_profile_for: among the yara-hinted profiles, the is_default one wins")
+check(cfg_batch.default_profile_for({"display_name": "X", "_profiles": [
+    {"id": 1, "name": "Other ISP", "is_default": 1, "data": {}}]}) is None,
+      "default_profile_for: a model without a yara-hinted profile → None")
+check(cfg_batch.default_profile_for({"display_name": "X"}) is None,
+      "default_profile_for: a model without _profiles → None (crash-proof)")
+# Persian spelling hint alone also matches
+check(cfg_batch.default_profile_for({"display_name": "X", "_profiles": [
+    {"id": 1, "name": "\u06cc\u0627\u0631\u0627", "is_default": 1, "data": {}}]}) is not None,
+      "default_profile_for: the Persian spelling of yara is also recognized")
+
+# 21-b: the template sample row carries the FULL Yara panel (wan+tr069+voice)
+_vmodel21b = {"id": 7, "display_name": "ZG1200-E1", "_profiles": [
+    {"id": 9, "model_id": 7, "name": "Yara", "is_default": 1, "scope": "global",
+     "data": {"tr069.url": "http://yaraacs.tci.ir:7547", "tr069.enable": "1",
+              "tr069.user": "yaraacs", "tr069.pass": "yaraacs@Acs",
+              "wan_1.ppp_user": "yaraacs@acs", "wan_1.ppp_pass": "yaraacs", "wan_1.vlan": "800",
+              "wan_2.addressing": "DHCP", "wan_2.vlan": "700", "wan_2.dot1p": "5",
+              "voice.enable": "1", "voice.proxy": "10.123.101.84", "voice.proxy_port": "5060",
+              "voice.region": "IR", "voice.codec": "G.711ALaw", "voice.dscp": "26",
+              "voice.phone_number": "", "voice.auth_user": ""}},
+], "schema": {"groups": [
+    {"id": "tr069", "map": {"enable": "acs_enable", "url": "acs_url", "user": "acs_user", "pass": "acs_pass"},
+     "field_types": {"enable": "bool"},
+     "fields": [{"id": "url", "type": "text"}, {"id": "enable", "type": "bool"}]},
+    {"id": "wan_1", "service": "INTERNET", "fields": [{"id": "ppp_user", "type": "text"},
+                                                       {"id": "ppp_pass", "type": "secret"},
+                                                       {"id": "vlan", "type": "text"}]},
+    {"id": "wan_2", "service": "VOIP", "fields": [{"id": "addressing", "type": "text"},
+                                                    {"id": "vlan", "type": "text"},
+                                                    {"id": "dot1p", "type": "text"}]},
+    {"id": "voice", "map": {"enable": "enable", "proxy": "proxy", "proxy_port": "proxy_port",
+                              "region": "region", "codec": "codec"},
+     "field_types": {"enable": "bool", "proxy_port": "number"},
+     "fields": [{"id": "enable", "type": "bool"}, {"id": "proxy", "type": "text"},
+                  {"id": "proxy_port", "type": "number"}, {"id": "region", "type": "text"},
+                  {"id": "codec", "type": "text"}, {"id": "dscp", "type": "text"},
+                  {"id": "phone_number", "type": "text"},
+                  {"id": "auth_user", "type": "text"}]},
+]}}
+_vother21 = {"id": 8, "display_name": "NZT-8120C", "schema": {"groups": [
+    {"id": "wifi", "map": {}, "fields": [{"id": "ssid_prefix", "type": "text"}]},
+]}}
+_xd21 = Path(__import__("tempfile").mkdtemp(prefix="cfg-test21-"))
+_tpl21 = _xd21 / "tpl21.xlsx"
+cfg_batch.write_template(_tpl21, [_vmodel21b, _vother21])
+_name21, _rows21 = read_xlsx(_tpl21)
+_h21 = {h: i for i, h in enumerate(_rows21[0])}
+_sr = _rows21[1]  # ZG1200-E1 sample row
+for _k21, _v21 in (("tr069.url", "http://yaraacs.tci.ir:7547"), ("tr069.enable", "1"),
+                   ("wan_1.ppp_user", "yaraacs@acs"), ("wan_1.vlan", "800"),
+                   ("wan_2.vlan", "700"), ("wan_2.dot1p", "5"),
+                   ("voice.enable", "1"), ("voice.proxy", "10.123.101.84"),
+                   ("voice.proxy_port", "5060"), ("voice.region", "IR"),
+                   ("voice.codec", "G.711ALaw"), ("voice.dscp", "26")):
+    check(_sr[_h21[_k21]] == _v21, "نمونهٔ یارا: {} = {}".format(_k21, _v21))
+# empty profile values stay placeholders (the operator may fill them per customer)
+check(_sr[_h21["voice.phone_number"]] == "<fill-or-leave-empty>",
+      "نمونهٔ یارا: مقدار خالی پروفایل → placeholder (شمارهٔ تلفن مخصوص مشتری است)")
+check(_sr[_h21["wifi.ssid_prefix"]] == "(not used by this model)",
+      "نمونهٔ یارا: ستون‌های خارج از مدل همان نشان قدیمی را دارند (مدل بدون وایفای)")
+check(_sr[_h21["status"]].startswith("sample") and _sr[_h21["profile"]] == "Yara"
+      and _sr[_h21["model"]] == "ZG1200-E1",
+      "نمونهٔ یارا: status/model/profile ستون‌های شناسه پر شده‌اند")
+# the model without profiles → still one sample-marked placeholder row
+check(_rows21[2][_h21["status"]].startswith("sample")
+      and _rows21[2][_h21["wifi.ssid_prefix"]] == "<fill-or-leave-empty>",
+      "مدل بدون پروفایل: ردیف نمونهٔ placeholder با علامت sample")
+
+# 21-c: load → samples out of the queue → clear-to-use → recipe resolves the profile
+_bf21 = cfg_batch.BatchFile(_tpl21)
+check(len(_bf21.rows) == 2 and _bf21.pending() == [], "بارگذاری: دو نمونه، صف خالی")
+_srrow = _bf21.rows[0]
+_srrow["status"] = ""          # operator clears the status cell → live row
+_srrow["address"] = "Tehran, st 5"
+_bf21.save()
+_bf21b = cfg_batch.BatchFile(_tpl21)
+check(len(_bf21b.pending()) == 1, "پس از پاک‌کردن status، ردیف نمونه در صف است")
+_rec21, _notes21 = _bf21b.recipe_for(_vmodel21b, _bf21b.pending()[0])
+check(_rec21.get("acs_url") == "http://yaraacs.tci.ir:7547",
+      "recipe: پروفایل یارا از ستون profile حل شد (acs_url)")
+_wan21 = (_rec21.get("wans") or [{}])[0]
+check(_wan21.get("ppp_user") == "yaraacs@acs" and _wan21.get("partial") is True,
+      "recipe: WAN یارا با partial=True (فیلدهای خالی دست‌نخورده)")
+check("profile 'Yara': loaded" in "; ".join(_notes21), "recipe: نُت پروفایل در گزارش هست")
+_v21grp = _rec21.get("voice") or {}
+check(_v21grp.get("proxy") == "10.123.101.84" and _v21grp.get("proxy_port") == 5060,
+      "recipe: گروه voice از نمونهٔ یارا به XmlMod.set_voice می‌رسد (proxy/port)")
+# a sample row with the status INTACT must never be armed by next_pending()
+_bf21c = cfg_batch.BatchFile(_tpl21)
+_bf21c.rows[0]["status"] = cfg_batch.SAMPLE_STATUS
+check(_bf21c.next_pending() is None or _bf21c.next_pending()["__rowno"] != 2,
+      "صف خودکار: ردیف sample هرگز armed نمی‌شود")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

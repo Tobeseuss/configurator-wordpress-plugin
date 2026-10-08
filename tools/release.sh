@@ -21,7 +21,7 @@ rm -f "configurator-app-v${VERSION}.zip"
 python - "$VERSION" "configurator-app-v${VERSION}.zip" "configurator-app" <<'PYEOF'
 import os, sys, zipfile
 version, out, src = sys.argv[1], sys.argv[2], sys.argv[3]
-skip_dirs = {"__pycache__", "_tmp_storage", "_tmp_storage_migrate", "_tmp_license", ".pytest_cache", "work"}
+skip_dirs = {"__pycache__", "_tmp_storage", "_tmp_storage_migrate", "_tmp_license", "_tmp_native13", ".pytest_cache", "work"}
 skip_ext = (".pyc", ".pyo")
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     for root, dirs, files in os.walk(src):

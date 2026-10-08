@@ -893,10 +893,11 @@ class App:
             return
         t = cfg_i18n.I18n.t
         total = len(self._batch.rows)
-        done = sum(1 for r in self._batch.rows if self._batch.is_done(r))
+        pending = len(self._batch.pending())
+        done = total - pending - sum(1 for r in self._batch.rows if self._batch.is_sample(r))
         self.batch_lbl.config(text="{}  ·  {}".format(
             os.path.basename(self._batch.path),
-            t("batch_loaded_fmt").format(file="", total=total, pending=total - done, done=done)
+            t("batch_loaded_fmt").format(file="", total=total, pending=pending, done=done)
         ).replace("  —   —", " —"))
 
     def _make_batch_template(self):
@@ -910,14 +911,21 @@ class App:
             return
         db = self.storage.load_db() or {}
         from cfglib.batch import field_headers
+        # v0.13.1: attach each model's profiles so the generator can pre-fill
+        # ONE sample row per model with the default (Yara) profile values
+        models = [self._model_with_profiles(m) for m in (db.get("models") or [])]
         try:
-            write_template(path, db.get("models") or [])
+            write_template(path, models)
         except Exception as e:  # noqa: BLE001 — surfaced in the log
             self.log("✗ template: {}".format(e))
             return
-        n = len(field_headers(db.get("models") or []))
+        n = len(field_headers(models))
+        from cfglib.batch import default_profile_for
+        n_yara = sum(1 for m in models if default_profile_for(m))
         self.log("✓ " + cfg_i18n.I18n.t("batch_template_done_fmt").format(path=path))
-        self.log("  {} model(s) → {} setting column(s) + Fields sheet".format(len(db.get("models") or []), n))
+        self.log("  {} model(s) → {} setting column(s) + Fields sheet".format(len(models), n))
+        if n_yara:
+            self.log("  {} Yara sample row(s) pre-filled at the top — clear the status cell to use one".format(n_yara))
 
     def _load_batch(self):
         from tkinter import filedialog
