@@ -244,10 +244,17 @@ class Engine:
     # hw 1746.A, no WiFi, POTS voice) added: all three config files native-AES,
     # same ladder + write path, /sbin/reboot shell script (ladder applies) —
     # verified live through the field bridge (research/HG8585L-RESEARCH.md).
+    # v0.15.0 — HG8245H (EchoLife HG8245H GPON CLASS B+, V3R016C10S138) added:
+    # FIRST WiFi-capable model of the family (ath0 Atheros 11ng, 2.4GHz only).
+    # The shell is WHITELISTED on this firmware (no cat/tftp/cp) — the config
+    # write path is the web `set.cgi` object API (cfglib/webcfg.py) instead of
+    # the family's gzip+shell push. Verified live through the field bridge
+    # (research/HG8245H-RESEARCH.md).
     BASELINES = {"HG8120C": "hg8120c_v3r018.xml.gz",
                  "ZG1200-E1": "zg1200e1_v3r017.xml.gz",
                  "NZT-8120C": "nzt8120c_v3r017.xml.gz",
-                 "HG8585L": "hg8585l_v3r017.xml.gz"}
+                 "HG8585L": "hg8585l_v3r017.xml.gz",
+                 "HG8245H": "hg8245h_v3r016.xml.gz"}
     # unknown-but-same-family models keep working off the family default
     # (all currently supported models share the Dopra/HULK2 IGD XML schema)
     BASELINE_FAMILY_DEFAULT = "hg8120c_v3r018.xml.gz"
@@ -342,6 +349,237 @@ class Engine:
             return True  # never make things worse because of the guard itself
 
     # ---------- prepare ----------
+    # ---------- web-set models (v0.15.0 — HG8245H family) ----------
+    WEB_SET_MODELS = ("HG8245H", "HG8245")
+    """Firmware builds whose shell is whitelisted (no file tools): settings
+    are applied through the modem's own web `set.cgi` object API instead of
+    pushing a config file. Detected by model name, tolerating rebrands."""
+
+    def _is_web_set_model(self, model_name=""):
+        n = (model_name or "").upper()
+        return any(k in n for k in self.WEB_SET_MODELS)
+
+    def _web_creds(self, recipe):
+        acc = self.creds if isinstance(self.creds, dict) else {}
+        return (recipe.get("web_user") or acc.get("web_user") or "telecomadmin",
+                recipe.get("web_pass") or acc.get("web_pass") or "admintelecom")
+
+    def _cli_backup_tftp69(self, wp_ip, work_dir):
+        """HG8245H backup: `backup cfg by tftp ...` at the SU_WAP> prompt.
+
+        This firmware's TFTP client only talks to the WELL-KNOWN port 69
+        (a custom port answers RetCode=0xf7204042 — field-verified), so the
+        receive socket must bind UDP 69 (admin on Windows)."""
+        dest = "{}/native-backup-{}.bin".format(work_dir, int(time.time()))
+        srv = TftpServer(69)
+        srv.bind()  # OSError surfaces as-is (bind failure = firewall/admin hint)
+        t = self._open(shell=False)
+        try:
+            if not t.enter_su(self.creds.get("su_pass", "")):
+                raise EngineError("su ladder failed (challenge-response?)")
+            remote = "cfg{}.bin".format(int(time.time() * 1000) % 10000000)
+            t.send_line("backup cfg by tftp svrip {} remotefile {}".format(wp_ip, remote))
+            ok = srv.transfer(self.tftp_timeout, "recv", dest, remote)
+            t.read(2.0, 0.5)
+            if not ok:
+                raise EngineError("backup cfg transfer did not complete (no data from modem)")
+        finally:
+            t.close()
+            srv.stop()
+        return dest
+
+    def _prepare_web_set(self, recipe, info, wp_ip, work_dir):
+        """prepare() for the whitelisted-shell models (HG8245H family).
+
+        Backup = native snapshot via `backup cfg` (TFTP/69). The settings
+        plan is applied object-by-object through the web set.cgi API at
+        flash() time (engine.web_plan) — nothing is pushed as a file."""
+        steps = []
+        steps.append("Model detected: {} / {}".format(info["model"], info["sw"]))
+        base = self._load_baseline("HG8245H")
+        if not base:
+            raise EngineError("bundled baseline for HG8245H missing")
+        steps.append("Config tree base: bundled baseline (hg8245h_v3r016) — "
+                     "this firmware keeps the config in its native encrypted "
+                     "format and the shell is whitelisted, so the baseline "
+                     "tree is the working copy")
+
+        # native backup (proven live path)
+        backup_path = ""
+        try:
+            backup_path = self._cli_backup_tftp69(wp_ip, work_dir)
+            steps.append("Native config backup via `backup cfg` (TFTP/69): OK")
+        except OSError as e:
+            steps.append("⚠ Native backup skipped: cannot bind UDP/69 ({}) — "
+                         "run the app as administrator once for the firewall prompt".format(e))
+        except EngineError as e:
+            steps.append("⚠ Native backup failed (non-critical): {}".format(e))
+
+        mod = XmlMod().load(base)
+        changes = mod.set_management_server(recipe)
+        steps.extend(changes)
+        wans = recipe.get("wans") or []
+        if wans:
+            steps.extend(mod.apply_wan_recipe(wans))
+        for grp in ("voice", "lan", "time", "system"):
+            if isinstance(recipe.get(grp), dict) and recipe[grp]:
+                ch = getattr(mod, "set_" + grp)(recipe[grp])
+                steps.extend(ch or ["{}: nothing to change".format(grp.title())])
+
+        wifi_info = None
+        if recipe.get("wifi_apply"):
+            import random
+            alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            plen = int(recipe.get("wifi_pass_len", 8) or 8)
+            ssid = "{}-{}".format(recipe.get("wifi_ssid_prefix", "WiFi"),
+                                  "".join(random.choice(alphabet) for _ in range(4)))
+            pwd = str(random.randint(1, 9)) + "".join(str(random.randint(0, 9)) for _ in range(plen - 1))
+            n, applied = mod.apply_wifi([{"ssid": ssid, "pass": pwd}])
+            if n:
+                wifi_info = applied
+                steps.append("WiFi: band ath0 planned (SSID {} — WPA2/11i)".format(ssid))
+            else:
+                steps.append("⚠ WiFi: the baseline tree has no WLAN block — skipped")
+
+        plan = self._web_plan_from_recipe(recipe, mod)
+        self.web_plan = plan
+        self.last_recipe = recipe
+        steps.append("Apply plan: {} web set.cgi object-write(s) (executed at the "
+                     "flash step), then reboot via the telnet ladder".format(len(plan)))
+
+        return {
+            "steps": steps, "info": info, "config_xml": mod.save(),
+            "config_gz_path": "", "boardinfo_path": "", "wifi": wifi_info,
+            "base_source": "bundled-baseline", "apply_mode": "web-set",
+            "raw_backups": [(backup_path, backup_path)] if backup_path else [],
+            "pre_wans": mod.list_wans(), "pre_tr069": mod.get_management_server(),
+        }
+
+    def _web_plan_from_recipe(self, recipe, mod):
+        """Translate the canonical recipe into set.cgi object writes.
+
+        Object paths follow the live device (wlan.asp/voipinterface.asp/
+        e8c_tr069.asp render exactly these domains). Empty values keep the
+        modem's current setting — same rule as everywhere else."""
+        plan = []
+
+        def num(v):
+            return v if v not in (None, "") else None
+
+        # TR-069
+        tr = {}
+        for key, attr in (("acs_enable", "EnableCWMP"), ("acs_url", "URL"),
+                          ("acs_user", "Username"), ("acs_pass", "Password"),
+                          ("cr_user", "ConnectionRequestUsername"),
+                          ("cr_pass", "ConnectionRequestPassword"),
+                          ("inform_interval", "PeriodicInformInterval")):
+            v = recipe.get(key)
+            if v not in (None, ""):
+                tr[attr] = str(v)
+        if tr:
+            if "EnableCWMP" in tr:
+                tr["PeriodicInformEnable"] = "1" if tr["EnableCWMP"] == "1" else "0"
+                tr["EnableCWMP"] = tr["EnableCWMP"]
+            plan.append(("InternetGatewayDevice.ManagementServer", tr))
+
+        # Voice (SIP profile 1)
+        voice = recipe.get("voice") or {}
+        sip = {}
+        for key, attr in (("proxy", "ProxyServer"), ("proxy_port", "ProxyServerPort"),
+                          ("registrar", "RegistrarServer"),
+                          ("registrar_port", "RegistrarServerPort"),
+                          ("proxy2", "X_HW_SecondaryProxyServer"),
+                          ("proxy2_port", "X_HW_SecondaryProxyServerPort"),
+                          ("outbound_proxy", "OutboundProxy"),
+                          ("outbound_proxy_port", "OutboundProxyPort"),
+                          ("ua_domain", "UserAgentDomain"),
+                          ("reg_period", "RegistrationPeriod"),
+                          ("dscp", "DSCPMark")):
+            v = voice.get(key)
+            if v not in (None, ""):
+                sip[attr] = str(v)
+        if sip:
+            plan.append(("InternetGatewayDevice.Services.VoiceService.1.VoiceProfile.1.SIP", sip))
+        line_sip = {}
+        for key, attr in (("auth_user", "AuthUserName"), ("auth_pass", "AuthPassword"),
+                          ("uri", "URI")):
+            v = voice.get(key)
+            if v not in (None, ""):
+                line_sip[attr] = str(v)
+        if line_sip:
+            plan.append(("InternetGatewayDevice.Services.VoiceService.1.Line.1.SIP", line_sip))
+        if voice.get("phone_number"):
+            plan.append(("InternetGatewayDevice.Services.VoiceService.1.Line.1",
+                         {"DirectoryNumber": str(voice["phone_number"])}))
+
+        # WiFi (single radio ath0)
+        if recipe.get("wifi_apply") and self._is_wifi_planned(mod):
+            basic = {"Enable": "1"}
+            # SSID/pass were generated inside prepare and written into the
+            # baseline tree copy (mod) — read them back so the plan matches.
+            ssid = self._wifi_attr(mod, "SSID")
+            psk = self._wifi_psk(mod)
+            if ssid:
+                basic["SSID"] = ssid
+                basic["BeaconType"] = "11i"
+                basic["WPAEncryptionModes"] = "AESEncryption"
+                basic["WPAAuthenticationMode"] = "PSKAuthentication"
+                basic["IEEE11iEncryptionModes"] = "AESEncryption"
+                basic["IEEE11iAuthenticationMode"] = "PSKAuthentication"
+                plan.append(("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1", basic))
+                if psk:
+                    plan.append(("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1",
+                                 {"PreSharedKey": psk}))
+
+        # WANs — credentials/enable on EXISTING connection objects (best-effort:
+        # instance numbering from the recipe; topology changes still need the
+        # family tree apply and are not offered for this model).
+        for i, w in enumerate(recipe.get("wans") or [], start=1):
+            inst = str(w.get("instance") or i)
+            svc = str(w.get("service") or "").upper()
+            if svc not in ("INTERNET", "VOIP", "TR069", "OTHER"):
+                continue
+            ctype = "WANPPPConnection" if str(w.get("type", "")).lower() in ("ppp", "pppoe") else "WANIPConnection"
+            attrs = {}
+            if str(w.get("enable", "1")) in ("1", "true", "True"):
+                attrs["Enable"] = "1"
+            if str(w.get("type", "")).lower() in ("ppp", "pppoe"):
+                if w.get("user"):
+                    attrs["Username"] = str(w["user"])
+                if w.get("pass"):
+                    attrs["Password"] = str(w["pass"])
+            if attrs:
+                plan.append(("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.{}"
+                             ".1".format(inst, ctype), attrs))
+        return plan
+
+    @staticmethod
+    def _is_wifi_planned(mod):
+        try:
+            return mod.has_wifi()
+        except Exception:
+            return False
+
+    @staticmethod
+    def _wifi_attr(mod, attr):
+        try:
+            for inst in mod.root.iter("WLANConfigurationInstance"):
+                if attr in inst.attrib:
+                    return inst.get(attr)
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _wifi_psk(mod):
+        try:
+            for psk in mod.root.iter("PreSharedKeyInstance"):
+                if "PreSharedKey" in psk.attrib:
+                    return psk.get("PreSharedKey")
+        except Exception:
+            pass
+        return None
+
     def prepare(self, recipe, wp_ip=None, work_dir=None):
         if work_dir is None:
             import tempfile
@@ -350,6 +588,10 @@ class Engine:
         steps = []
         info = self.detect()
         steps.append("Model detected: {} / {}".format(info["model"], info["sw"]))
+
+        if self._is_web_set_model(info.get("model", "")) or self._is_web_set_model(
+                (self.model or {}).get("base_model", "")):
+            return self._prepare_web_set(recipe, info, wp_ip, work_dir)
 
         t = self._open(shell=True)
         self.ensure_config_partition(t)
@@ -459,6 +701,32 @@ class Engine:
             "pre_wans": mod.list_wans(), "pre_tr069": mod.get_management_server(),
         }
 
+    # ---------- web-set apply (v0.15.0) ----------
+    def _apply_web_plan(self, plan):
+        """Execute the set.cgi object writes prepared in prepare().
+
+        Raises EngineError with the failed object on the first rejection —
+        a partial apply is worse than a visible failure (the operator can
+        retry with the same profile; empty fields keep current values)."""
+        from .webcfg import HuaweiWebClient, WebCfgError
+        web = HuaweiWebClient(self.host, logger=self.log)
+        web_user, web_pass = self._web_creds(getattr(self, "last_recipe", {}) or {})
+        try:
+            web.login(web_user, web_pass)
+        except WebCfgError as e:
+            raise EngineError("web login failed — the write path for this model "
+                              "needs the modem's web UI: {}".format(e))
+        done = 0
+        for obj, attrs in plan:
+            try:
+                web.set_object(obj, attrs)
+                done += 1
+                self.log("set {} ({} field(s))".format(obj, len(attrs)))
+            except WebCfgError as e:
+                raise EngineError("apply failed at {} after {} object(s): {}".format(
+                    obj, done, e))
+        self.log("web apply complete: {}/{} object(s)".format(done, len(plan)))
+
     # ---------- flash ----------
     def _port_open(self, port=23, timeout=2.0):
         try:
@@ -480,6 +748,11 @@ class Engine:
         board") at the SU_WAP> prompt — port drops in ~6s, boot ~57s.
         Ladder: shell `reboot` → CLI `reset` → `busybox reboot -f`.
         Raises a clear error only after the modem refused to go down thrice."""
+        # v0.15.0 — whitelisted-shell models: apply the planned settings
+        # object-by-object through the web set.cgi API, THEN reboot.
+        if getattr(self, "web_plan", None):
+            self._apply_web_plan(self.web_plan)
+
         ladder = (
             ("reboot (shell script)", self._reboot_shell),
             ("reset (SU_WAP CLI — OEM board restart)", self._reboot_cli),
@@ -584,8 +857,64 @@ class Engine:
             return "denied"
 
     # ---------- verify ----------
+    def _verify_web_set(self, recipe=None):
+        """v0.15.0 — HG8245H verification WITHOUT a readable config file.
+
+        CLI reads (WAP> level): WLAN basic + PSK (masked), vspa voice state.
+        Web reads (when the dynamic layer is alive): TR-069 page values."""
+        report = {"ok": True, "mode": "web-set", "tr069": {}, "wans": [],
+                  "wifi": None, "voice": {}, "native_read": True}
+        t = self._open(shell=False)
+        try:
+            wlan = t.run("get wlan basic laninst 1 wlaninst 1")
+            m = re.search(r"SSID\s*:\s*(\S+)", wlan)
+            ch = re.search(r"Channel\s*:\s*(\S+)", wlan)
+            std = re.search(r"Standard\s*:\s*(\S+)", wlan)
+            en = re.search(r"Enable\s*:\s*(\S+)", wlan)
+            if m:
+                report["wifi"] = {"ssid": m.group(1), "channel": ch.group(1) if ch else "",
+                                  "standard": std.group(1) if std else "",
+                                  "enable": en.group(1) if en else ""}
+            psk = t.run("get wlan psk laninst 1 wlaninst 1 pskinst 1")
+            pm = re.search(r"PSK\s*:\s*(\S+)", psk)
+            if pm and report.get("wifi"):
+                report["wifi"]["psk_masked"] = pm.group(1)
+            try:
+                mg = t.run("vspa display mg info")
+                pm2 = re.search(r"MediaGatewayAddress|MGCAddress[^\n]*?([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg)
+                if pm2:
+                    report["voice"]["proxy"] = pm2.group(1)
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            t.close()
+        # web-level TR-069 read (best-effort)
+        try:
+            from .webcfg import HuaweiWebClient, WebCfgError
+            web = HuaweiWebClient(self.host, logger=self.log)
+            web_user, web_pass = self._web_creds(getattr(self, "last_recipe", {}) or {})
+            web.login(web_user, web_pass)
+            tr = web.page("/html/network/e8c_tr069.asp")
+            mu = re.search(r"URL\s*[^\w]*([a-z]+://[^\s\"'<>]+)", tr)
+            mi = re.search(r"PeriodicInformInterval[^,;\n]{0,60}?(\d{2,5})", tr)
+            if mu:
+                report["tr069"]["URL"] = mu.group(1)
+            if mi:
+                report["tr069"]["PeriodicInformInterval"] = mi.group(1)
+        except Exception as e:  # noqa: BLE001 — web may be down; CLI proof stands
+            report["tr069"]["note"] = "web read unavailable: {}".format(str(e)[:80])
+        if recipe and recipe.get("acs_url") and report["tr069"].get("URL"):
+            report["url_ok"] = report["tr069"]["URL"] == recipe.get("acs_url")
+        else:
+            report["url_ok"] = None
+        return report
+
     def verify(self, wp_ip=None, work_dir=None, recipe=None):
         wp_ip = self.resolve_wp_ip(wp_ip, announce=False)
+        # v0.15.0 — whitelisted-shell models have no readable config file:
+        # verify via CLI + web reads instead of the tree comparison.
+        if self._is_web_set_model((self.model or {}).get("base_model", "")):
+            return self._verify_web_set(recipe)
         try:
             xml, raw, path = self._read_config_xml(wp_ip, work_dir)
         except NativeConfigError:

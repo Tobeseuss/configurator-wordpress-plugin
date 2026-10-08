@@ -266,6 +266,16 @@ class Configrator_Yara {
                 if ( empty( $data ) ) {
                         return 0;
                 }
+                // v0.15.0 — مدل‌های WiFiدار (مثل HG8245H): پروفایل یارا «اعمال وایفای» را
+                // روشن تحویل می‌دهد (SSID/رمز در زمان اعمال رندوم ساخته می‌شوند). مدل‌های
+                // بدون وایفای unchanged می‌مانند (گروه wifi در آن‌ها applies_if=wifi دارد).
+                if ( (int) ( $model['wifi'] ?? 0 ) === 1 ) {
+                        $data += array(
+                                'wifi.apply'       => '1',
+                                'wifi.ssid_prefix' => 'WiFi',
+                                'wifi.pass_len'    => '8',
+                        );
+                }
 
                 $name     = 'یارا (پیش‌فرض)';
                 $existing = null;

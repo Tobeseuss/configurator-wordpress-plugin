@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>کتابچه جامع تلنت — Huawei HG8245H</title>
+<style>
+body{font-family:Tahoma,Vazirmatn,sans-serif;background:#f5f7fa;color:#1f2937;margin:0;padding:24px;line-height:2;font-size:15px}
+.wrap{max-width:980px;margin:0 auto}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 22px;margin:14px 0}
+h1{color:#1d4ed8;font-size:26px}h2{color:#111827;border-bottom:2px solid #eef1f4;padding-bottom:6px;font-size:20px}h3{font-size:16px}
+code,pre{font-family:Consolas,'Courier New',monospace;direction:ltr;text-align:left;unicode-bidi:embed}
+pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.7}
+code{background:#eef2ff;padding:2px 6px;border-radius:4px}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #e5e7eb;padding:8px}
+th{background:#f3f4f6}
+.warn{background:#fef2f2;border-color:#fecaca}
+.ok{background:#ecfdf5;border-color:#a7f3d0}
+.note{background:#eff6ff;border-color:#bfdbfe}
+.toc a{display:block;padding:3px 0;color:#1d4ed8;text-decoration:none}
+.toc a:hover{text-decoration:underline}
+.badge{display:inline-block;background:#dbeafe;color:#1e40af;border-radius:999px;padding:1px 10px;font-size:12px;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>کتابچه جامع آموزش تلنت مودم Huawei HG8245H</h1>
+<div class="card ok"><b>این کتابچه برای چه کسی است؟</b> برای کسی که می‌خواهد مودم فیبر نوری <b>Huawei HG8245H</b> (ترمینال GPON CLASS B+ با رابط وب «Internet Box 1000» و <b>وایفای 2.4GHz</b>) را از داخل بشناسد، با تلنت به آن وصل شود و همه کارهای ممکن — از وضعیت نوری و وایفای تا بکاپ کانفیگ — را انجام دهد. تمام دستورات این کتابچه <b>روی مودم واقعی از طریق پل میدانی راستی‌آزمایی شده‌اند</b> (۲۰۲۶-۱۰-۰۹).</div>
+
+<div class="card warn"><b>شناسنامه دستگاه (خروجی واقعی):</b><br>
+مدل <code>HG8245</code> / ProductClass <code>HG8245H</code> — توضیح کارخانه: <code>EchoLife HG8245H GPON Terminal (CLASS B+/PRODUCT ID:21500818353GD3005785)</code> — OUI <code>00259E</code> — سخت‌افزار <code>130DC472</code> — فریمور <code>V3R016C10S138</code> (mini هم‌نسخه) — uboot <code>1.1.4-2</code> — هسته <code>EchoLife_WAP 3.10.53-HULK2</code> — BusyBox <code>1.18.4</code> — رادیو وایفای <code>ath0</code> (Atheros، فقط <b>2.4GHz</b> — 802.11b/g/n).<br>
+<b>مهم‌ترین تفاوت با بقیه خانواده:</b> (۱) وایفای دارد، (۲) فرمان <code>su</code> «چالش-پاسخ» است، (۳) شل whitelist است و ابزار فایل (cat/tftp/cp) ندارد.
+</div>
+
+<div class="card toc"><h2>فهرست</h2>
+<a href="#s1">۱) اتصال اولیه: ورود با تلنت</a>
+<a href="#s2">۲) نردبان دسترسی و رمز «su» چالش-پاسخ</a>
+<a href="#s3">۳) شناسایی مدل و سریال</a>
+<a href="#s4">۴) وایفای: خواندن و تغییر تنظیمات</a>
+<a href="#s5">۵) بکاپ کانفیگ با backup cfg (پورت ۶۹!)</a>
+<a href="#s6">۶) صوت (POTS) و وضعیت نوری</a>
+<a href="#s7">۷) ریبوت و بازیابی</a>
+<a href="#s8">۸) هشدار: چرا آپلود فایل کانفیگ ممنوع است</a>
+</div>
+
+<div class="card" id="s1"><h2>۱) اتصال اولیه: ورود با تلنت</h2>
+<pre>telnet 192.168.100.1
+Login: root
+Password: admin</pre>
+پس از ورود، پرامپت <code>WAP&gt;</code> می‌بینید. بنر ورود: <code>Welcome Visiting Huawei Home Gateway</code>. وب مودم (<code>http://192.168.100.1</code>) با کاربر <code>telecomadmin</code> و رمز <code>admintelecom</code> باز می‌شود (در unitهای یارا تأیید شده؛ اگر تغییر کرده باشد از صفحه فعلی اپراتور بپرسید).</div>
+
+<div class="card" id="s2"><h2>۲) نردبان دسترسی و رمز «su» چالش-پاسخ (تفاوت بزرگ با V3R017+)</h2>
+<p>در این فریمور، فرمان <code>su</code> یک چالش ۸کاراکتری می‌دهد:</p>
+<pre>WAP&gt;su
+Challenge:15JB51EI
+Please input password:********
+success!
+SU_WAP&gt;</pre>
+<p>رمز از خود چالش محاسبه می‌شود (الگوریتم community — پیاده‌سازی در <code>cfglib/telnet.py</code> اپ و <code>agentlib/telnet.py</code> ایجنت؛ اپ و ایجنت v0.15.0 به‌صورت خودکار پاسخ را می‌سازند و کاربر چیزی وارد نمی‌کند). پس از <code>SU_WAP&gt;</code> فرمان <code>shell</code> شل محدود می‌دهد:</p>
+<pre>SU_WAP&gt;shell
+BusyBox v1.18.4 ... WAP(Dopra Linux) #</pre>
+<div class="card warn"><b>شل این فریمور whitelist است:</b> فقط این‌ها کار می‌کنند — <code>ls، ll، ifconfig، ps، netstat، top، free， ping، dmesg، traceroute， iwconfig، brctl، reboot</code> و چند اسکریپت دیباگ. فرمان‌های <code>cat، cp، rm، tftp، echo</code> «Command is not existed» می‌دهند. برای خواندن/نوشتن فایل از راه‌های بخش ۵ و ۸ استفاده کنید.</div></div>
+
+<div class="card" id="s3"><h2>۳) شناسایی مدل و سریال</h2>
+<pre>display deviceInfo    ← Manufacturer / ManufacturerOUI / ModelName / ProductClass
+display version       ← hardware version / main software version / uboot
+display sn            ← sn = 485754435E05255F (پیشوند HWTC)
+display optic         ← وضعیت فیبر (LinkStatus: ok/nok، توان ارسال/دریافت)</pre></div>
+
+<div class="card" id="s4"><h2>۴) وایفای: خواندن و تغییر تنظیمات (فقط 2.4GHz)</h2>
+<p>این مدل رادیو Atheros دارد که به‌صورت <code>ath0</code> دیده می‌شود (تأیید زنده: <code>iwconfig ath0 → IEEE 802.11ng Mode:Master</code>). در سطح WAP&gt; و SU_WAP&gt;:</p>
+<pre>get wlan basic laninst 1 wlaninst 1     ← کل وضعیت: SSID، کانال، استاندارد، نوع رمز، BSSID
+get wlan psk  laninst 1 wlaninst 1 pskinst 1    ← رمز (خروجی ****** ماسک می‌شود)
+get wlan advance laninst 1 wlaninst 1   ← DTIM، Beacon، RTS/Fragment
+set wlan enable laninst 1 wlaninst 1 off   ← خاموش‌کردن رادیو</pre>
+<p>نکته‌ها: تا <b>۴ نمونه wlaninst</b> در CLI پذیرفته می‌شود ولی پنل وب این build فقط ۱ SSID نشان می‌دهد (<code>SsidNum = 1</code>). اگر پارامترها را ندهید خطای <code>ErrCode = 0xf760300b</code> می‌گیرید. مسیر TR-069 تنظیمات وایفای: <code>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1</code> (+ <code>PreSharedKey.1</code> برای رمز).</p></div>
+
+<div class="card" id="s5"><h2>۵) بکاپ کانفیگ با backup cfg (دقت: پورت ۶۹!)</h2>
+<p>چون شل tftp ندارد، بکاپ با فرمان OEM در سطح SU_WAP&gt; انجام می‌شود و فایل روی سرور TFTP شما ذخیره می‌گردد:</p>
+<pre>backup cfg by tftp svrip 192.168.100.56 remotefile cfg.bin</pre>
+<div class="card warn"><b>دو نکتهٔ حیاتی (تست زنده):</b> (۱) اگر <code>port</code> بدهید (مثلاً 1069) خطای <code>RetCode=0xf7204042</code> می‌گیرید — کلاینت TFTP این فریمور فقط با <b>پورت استاندارد ۶۹</b> کار می‌کند؛ پس سرور TFTP شما باید روی ۶۹ بایند شود (در ویندوز نیازمند دسترسی Administrator است). (۲) حتماً <code>by tftp</code> را بنویسید؛ بدون آن خطای <code>[SWM]WRONG CHANNEL NAME!</code> می‌گیرید. خروجی، فایل کانفیگ در «فرمت بومی» (اعداد جادویی <code>01 00 00 00</code> + AES) است و برای بازگردانی روی خود دستگاه معتبر است.</div>
+<p>مسیر دوم خواندن: وب — صفحه System Tools → Configuration File دکمه Download دارد (<code>cfgfiledownload.cgi?RequestToken=…</code>).</p></div>
+
+<div class="card" id="s6"><h2>۶) صوت (POTS) و وضعیت نوری</h2>
+<p>این مدل پورت تلفن دارد (پروسه vspa_sip فعال است). دستورات مفید در SU_WAP&gt;:</p>
+<pre>vspa display mg info        ← آدرس MGC/پروکسی SIP و وضعیت ثبت
+vspa display port status    ← وضعیت پورت تلفن
+vspa display user status    ← وضعیت خط (Off-hook/Idle)
+display optic               ← فیبر: LinkStatus، دما، ولتاژ، توان‌ها</pre></div>
+
+<div class="card" id="s7"><h2>۷) ریبوت و بازیابی</h2>
+<pre>reboot                     ← در شل (#) — زنده تأیید شد (پورت ۲۳ در چند ثانیه پایین می‌آید)
+reset                      ← در SU_WAP&gt; (ریست برد؛ مسیر OEM)
+system rollback            ← بازگشت به تصویر mini/استندبای (خروجی: rollback to mini area!)</pre>
+<p>وب هم ریبوت دارد: System Tools → Reboot. برای بازگردانی کانفیگ ناتو: همان فایل بکاپ بخش ۵ از وب (Load Configuration File) بارگذاری می‌شود — <b>فقط</b> وقتی لایهٔ وب سالم است (بخش ۸).</p></div>
+
+<div class="card warn" id="s8"><h2>۸) هشدار: چرا «آپلود فایل کانفیگ» روی این مدل ممنوع است</h2>
+<p>در تست میدانی، بارگذاری مجدد همان فایلی که وب دانلود کرده بود (<code>cfgfileupload.cgi?FileType=config</code>) باعث شد پس از ریبوت، <b>کل لایهٔ داینامیک وب</b> (همهٔ صفحات .asp و بیشتر CGI) با خطای 404 از کار بیفتد — فایل <code>hw_ctree.xml</code> بخش‌هایی از تنظیمات «DB» را ندارد و بارگذاری آن‌ها را از دست می‌دهد. چند ریبوت گرم و <code>system rollback</code> هم آن را برنگرداند. بازیابی: قطع/وصل برق، دکمهٔ ریست فیزیکی (۱۰ ثانیه)، یا وصل فیبر تا ACS بازپروویژن کند. <b>بنابراین برنامه Configrator روی این مدل تنظیمات را با API وب خود مودم (<code>set.cgi</code> شیء-به-شیء) اعمال می‌کند و هرگز فایل کانفیگ کامل آپلود نمی‌کند.</b></p></div>
+
+<div class="card"><h2>جدول سریع فرمان‌ها</h2>
+<table>
+<tr><th>کار</th><th>فرمان</th><th>سطح</th></tr>
+<tr><td>شناسایی</td><td><code>display deviceInfo / display version / display sn</code></td><td>WAP&gt;</td></tr>
+<tr><td>وضعیت فیبر</td><td><code>display optic</code></td><td>WAP&gt;</td></tr>
+<tr><td>وضعیت وایفای</td><td><code>get wlan basic laninst 1 wlaninst 1</code></td><td>WAP&gt;</td></tr>
+<tr><td>رمز وایفای</td><td><code>get wlan psk laninst 1 wlaninst 1 pskinst 1</code></td><td>WAP&gt;</td></tr>
+<tr><td>صوت</td><td><code>vspa display mg info</code></td><td>SU_WAP&gt;</td></tr>
+<tr><td>بکاپ</td><td><code>backup cfg by tftp svrip &lt;ip&gt; remotefile &lt;file&gt;</code></td><td>SU_WAP&gt;</td></tr>
+<tr><td>ریبوت</td><td><code>reboot</code> (یا <code>reset</code>)</td><td># / SU_WAP&gt;</td></tr>
+</table>
+</div>
+
+<div class="card note"><b>پشتیبانی رسمی:</b> این مدل در برنامه Configrator و پلاگین از نسخه <b>0.15.0</b> ثبت شده است (درایور <code>hg8245h</code>). تشخیص خودکار: ModelName <code>HG8245</code> / ProductClass <code>HG8245H</code>. پروفایل‌ها شامل گروه وایفای (SSID/رمز/استاندارد) هستند.</div>
+</div>
+</body>
+</html>

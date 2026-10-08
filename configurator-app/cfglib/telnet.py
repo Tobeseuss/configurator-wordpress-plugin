@@ -1,5 +1,6 @@
 """Minimal telnet client for Huawei WAP CLI (port of research/wapcli.py)."""
 import socket
+import re
 import time
 
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
@@ -8,6 +9,31 @@ PROMPTS = [
     "WAP(Dopra Linux) #", "WAP(DOPRA Linux) #", "SU_WAP>", "WAP>", "WAP(DOPRA)>",
     "Login:", "login:", "Password:", "password:",
 ]
+
+
+
+def _huawei_su_response(chall):
+    """v0.15.0 — su challenge-response password for V3R016-era Huawei ONTs
+    (HG8245H and friends). Algorithm: adiaz_32 / z3rg, verified live in the
+    field (research/HG8245H-RESEARCH.md). Challenge = 8 chars of 0-9A-Z;
+    the reply is an 8-char printable password."""
+    import hashlib as _hl
+    if len(chall) != 8:
+        return ""
+    pre = bytearray(8)
+    for i in range(8):
+        c = ord(chall[i])
+        pre[i] = (c << 1) if c <= 0x47 else (c >> 1)
+    h = _hl.md5(bytes(pre)).digest()
+    out = bytearray(8)
+    for i in range(8):
+        b = h[i]
+        t2 = ((b >> 1) * 0xB60B60B7) >> 37
+        t1 = (t2 << 3) - (t2 << 1)
+        t3 = (t1 << 4) - t1
+        t0 = (b - t3 + 0x21) & 0xFF
+        out[i] = 0x3E if t0 == 0x3F else t0
+    return bytes(out).decode("ascii")
 
 
 class TelnetError(Exception):
@@ -146,13 +172,30 @@ class TelnetClient:
             out = out.replace(p, "")
         return out.strip("\r\n").strip()
 
-    def enter_shell(self, su_password=""):
+    def enter_su(self, su_password=""):
+        """v0.15.0 — reach the SU_WAP> prompt (su ladder only, no `shell`).
+
+        V3R016-era ONTs (HG8245H, ...) answer `su` with a Challenge:XXXXXXXX
+        prompt; the password is derived from the challenge (verified live,
+        research/HG8245H-RESEARCH.md). Older firmware keeps the static
+        su_password path. Returns True when SU_WAP> is reached."""
         self.send_line("su")
         out, _ = self.read_until(["SU_WAP>", "assword:", "WAP>"], 8.0)
-        if "assword:" in out:
+        if "Challenge:" in out and "assword:" in out:
+            m = re.search(r"Challenge:([0-9A-Z]{8})", out)
+            if m:
+                self.send_line(_huawei_su_response(m.group(1)))
+                out, _ = self.read_until(["SU_WAP>", "WAP>", "rror"], 8.0)
+            else:
+                self.send_line(su_password)
+                out, _ = self.read_until(["SU_WAP>", "WAP>", "rror"], 8.0)
+        elif "assword:" in out:
             self.send_line(su_password)
             out, _ = self.read_until(["SU_WAP>", "WAP>", "rror"], 8.0)
-        if "SU_WAP>" not in out:
+        return "SU_WAP>" in out
+
+    def enter_shell(self, su_password=""):
+        if not self.enter_su(su_password):
             return False
         self.send_line("shell")
         out2, _ = self.read_until(["WAP(Dopra Linux) #", "WAP(DOPRA Linux) #", "#"], 8.0)

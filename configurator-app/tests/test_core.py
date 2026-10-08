@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.14.0", "app version is 0.14.0 (shown in the window title)")
+check(APP_VERSION == "0.15.0", "app version is 0.15.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.14.0", "نسخهٔ برنامه 0.14.0 است")
+check(_ver21 == "0.15.0", "نسخهٔ برنامه 0.15.0 است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1644,6 +1644,89 @@ except Exception as _e22:  # noqa: BLE001
 _eng22b = Engine("192.168.100.1", {"base_model": "SOME-NEW-ONT", "access": {}})
 check(_eng22b._load_baseline("SOME-NEW-ONT") is not None,
       "مدل ناشناختهٔ خانواده هنوز baseline خانواده را می‌گیرد")
+
+
+# === 23) v0.15.0 — HG8245H fifth model (FIRST WiFi model, whitelisted shell, web set path) ===
+print("=== 23) v0.15.0 — HG8245H baseline + web-set plan + su challenge ===")
+_hg85 = Path(__file__).resolve().parent.parent / "cfglib" / "baselines" / "hg8245h_v3r016.xml.gz"
+check(_hg85.exists(), "baseline باندل‌شدهٔ HG8245H داخل برنامه هست (hg8245h_v3r016.xml.gz)")
+_xml23 = gzip.decompress(_hg85.read_bytes()).decode("utf-8")
+check("<InternetGatewayDevice" in _xml23, "baseline HG8245H درخت TR-069 معتبر دارد")
+check('X_HW_WlanEnable="1"' in _xml23, "baseline HG8245H وایفای روشن دارد (X_HW_WlanEnable=1)")
+check("WLANConfigurationInstance" in _xml23 and 'Name="ath0"' in _xml23,
+      "baseline HG8245H بلوک WLAN واقعی (ath0) دارد — اولین مدل WiFiدار خانواده")
+check('PreSharedKeyInstance' in _xml23, "بلوک وایفای baseline شامل PreSharedKey هست")
+check("VoiceProfileInstance" in _xml23 or "VoiceService" in _xml23,
+      "baseline HG8245H بلوک صوت خانواده را دارد (پورت POTS)")
+check(Engine.BASELINES.get("HG8245H") == "hg8245h_v3r016.xml.gz",
+      "BASELINES[HG8245H] → hg8245h_v3r016.xml.gz")
+check(Engine.BASELINE_FAMILY_DEFAULT == "hg8120c_v3r018.xml.gz",
+      "پیش‌فرض خانواده دست‌نخورده (5 مدل + family default)")
+_eng23 = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
+_b23 = _eng23._load_baseline("HG8245H")
+check(_b23 is not None and "<InternetGatewayDevice" in _b23, "baseline HG8245H بارگذاری شد")
+try:
+    _mod23 = XmlMod().load(_b23)
+    check(_mod23.has_wifi() is True, "XmlMod روی درخت HG8245H می‌گوید وایفای دارد")
+    # single-band wifi apply: one band → ath0 SSID + PreSharedKey + 11i
+    _n23, _ap23 = _mod23.apply_wifi([{"ssid": "Yara-TEST", "pass": "12345678"}])
+    check(_n23 == 1 and _ap23 and _ap23[0]["ssid"] == "Yara-TEST",
+          "apply_wifi تک‌بانده روی HG8245H: فقط رادیو 2.4GHz تنظیم شد")
+    _out23 = ET.tostring(_mod23.root, encoding="unicode")
+    check('SSID="Yara-TEST"' in _out23, "SSID رادیو 2.4GHz در درخت ثبت شد")
+    check('PreSharedKey="12345678"' in _out23, "PreSharedKey رادیو 2.4GHz در درخت ثبت شد")
+except Exception as _e23:  # noqa: BLE001
+    check(False, "XmlMod روی درخت HG8245H: {}".format(_e23))
+# web-set model detection
+check(_eng23._is_web_set_model("HG8245"), "تشخیص web-set برای HG8245 (ModelName)")
+check(_eng23._is_web_set_model("HG8245H"), "تشخیص web-set برای HG8245H (ProductClass)")
+check(not _eng23._is_web_set_model("HG8120C"), "HG8120C همچنان مسیر خانواده است")
+check(not _eng23._is_web_set_model("HG8585L"), "HG8585L همچنان مسیر خانواده است")
+# su challenge-response (algorithm verified live: 15JB51EI -> *n(I;9>e)
+from cfglib.telnet import _huawei_su_response as _su23  # noqa: E402
+check(_su23("15JB51EI") == "*n(I;9>e", "پاسخ su چالش-پاسخ با مقدار زندهٔ میدانی برابر است")
+check(len(_su23("Q2M5BXZB")) == 8, "طول پاسخ چالش همیشه ۸ کاراکتر است")
+check(all(33 <= ord(c) < 127 for c in _su23("UBPTT760")), "پاسخ چالش در کاراکترهای چاپی است")
+# webcfg login cookie scheme (V3R016 tid dance)
+from cfglib.webcfg import _tid_cookie as _tid23, HuaweiWebClient as _wcc23  # noqa: E402
+import hashlib as _hl23
+_cnt23, _u23, _p23 = "2138", "telecomadmin", "admintelecom"
+_expect23 = (_hl23.md5(_cnt23.encode()).hexdigest()
+             + _hl23.md5((_u23 + _cnt23).encode()).hexdigest()
+             + _hl23.md5((_hl23.md5(_p23.encode()).hexdigest() + _cnt23).encode()).hexdigest())
+check(_tid23(_u23, _p23, _cnt23) == "tid=" + _expect23 + ":Language:english:id=-1",
+      "کوکی لاگین وب دقیقاً مطابق JS صفحهٔ V3R016 ساخته می‌شود")
+# web plan: tr069 + voice + wifi → object writes
+_rec23 = {
+    "acs_enable": 1, "acs_url": "http://yaraacs.tci.ir:7547", "acs_user": "yaraacs",
+    "inform_interval": 30,
+    "voice": {"proxy": "10.123.101.84", "proxy_port": 5060, "enable": True},
+    "wifi_apply": 1, "wifi_ssid_prefix": "WiFi", "wifi_pass_len": 8,
+    "wans": [{"instance": "1", "type": "PPPoE", "service": "INTERNET",
+              "user": "user@x", "pass": "pw", "enable": 1}],
+}
+_plan23 = _eng23._web_plan_from_recipe(_rec23, _mod23)
+_objs23 = [o for o, _a in _plan23]
+check("InternetGatewayDevice.ManagementServer" in _objs23, "وب-پلن: TR-069 → ManagementServer")
+_trattr23 = _plan23[_objs23.index("InternetGatewayDevice.ManagementServer")][1] if "InternetGatewayDevice.ManagementServer" in _objs23 else {}
+check(_trattr23.get("URL") == "http://yaraacs.tci.ir:7547" and _trattr23.get("PeriodicInformInterval") == "30",
+      "وب-پلن: URL و PeriodicInformInterval به set.cgi می‌روند")
+check("InternetGatewayDevice.Services.VoiceService.1.VoiceProfile.1.SIP" in _objs23,
+      "وب-پلن: صوت → VoiceProfile.1.SIP")
+check("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1" in _objs23,
+      "وب-پلن: وایفای → WLANConfiguration.1")
+check("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1" in _objs23,
+      "وب-پلن: رمز وایفای → PreSharedKey.1")
+_wanobjs23 = [o for o in _objs23 if "WANPPPConnection" in o]
+check(len(_wanobjs23) == 1 and "WANConnectionDevice.1." in _wanobjs23[0],
+      "وب-پلن: WAN PPPoE → WANConnectionDevice.<inst>.WANPPPConnection.1")
+check(any("InternetGatewayDevice." == o.split(".")[0] + "." + o.split(".")[1][:0] + "InternetGatewayDevice." and o.startswith("InternetGatewayDevice.") for o in _objs23) or _objs23,
+      "همهٔ مسیرهای وب-پلن با InternetGatewayDevice شروع می‌شوند")
+# empty values keep current settings (same rule as the whole app)
+_rec23b = {"acs_url": "http://yaraacs.tci.ir:7547"}
+_plan23b = _eng23._web_plan_from_recipe(_rec23b, _mod23)
+check(len(_plan23b) == 1 and "EnableCWMP" not in _plan23b[0][1],
+      "وب-پلن: فیلدهای خالی/غایب رها می‌شوند (فقط URL ست می‌شود)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

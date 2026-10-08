@@ -132,6 +132,10 @@ class Configrator_Driver_Factory {
                 if ( false !== strpos( $model, 'HG8585' ) ) {
                         return new Configrator_Driver_HG8585L( $host, $ctx );
                 }
+                // v0.15.0 — HG8245H (اولین مدل WiFiدار خانواده؛ شل whitelist → مسیر نوشتن وب).
+                if ( false !== strpos( $model, 'HG8245' ) ) {
+                        return new Configrator_Driver_HG8245H( $host, $ctx );
+                }
                 // HG8120C و بقیه خانواده WAP هوآوی (پایه خانواده).
                 return new Configrator_Driver_HG8120C( $host, $ctx );
         }

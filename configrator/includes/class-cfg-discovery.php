@@ -433,6 +433,11 @@ class Configrator_Discovery {
                                 self::upsert_hg8585l_model();
                                 Configrator_Plugin::log( 'seed model HG8585L added (v0.14.0 migration)' );
                         }
+                        // مهاجرت v0.15.0 — مدل پنجم (HG8245H؛ اولین مدل WiFiدار) به نصب‌های موجود.
+                        if ( ! Configrator_DB::get_model_by_base( 'HG8245H' ) ) {
+                                self::upsert_hg8245h_model();
+                                Configrator_Plugin::log( 'seed model HG8245H added (v0.15.0 migration)' );
+                        }
                         // مهاجرت v0.12.0 — گروه‌های صوت/LAN/زمان/سرویس‌ها به اسکیمای همهٔ مدل‌های
                         // موجود (seed و شناسایی‌شده) اضافه می‌شود؛ گروه‌های موجود دست‌نخورده می‌مانند.
                         self::migrate_v012_groups();
@@ -443,6 +448,7 @@ class Configrator_Discovery {
                 self::upsert_zg1200e1_model();
                 self::upsert_nzt8120c_model();
                 self::upsert_hg8585l_model();
+                self::upsert_hg8245h_model();
         }
 
         /**
@@ -651,6 +657,60 @@ class Configrator_Discovery {
                         Configrator_Yara::ensure_default_profile( (int) $id );
                 } catch ( Exception $e ) {
                         Configrator_Plugin::log( 'yara default profile failed for HG8585L: ' . $e->getMessage() );
+                }
+        }
+
+        /**
+         * ساخت/به‌روزرسانی مدل seed پنجم (HG8245H) — کالبدشکافی زنده از طریق پل
+         * میدانی ۲۰۲۶-۱۰-۰۹: اولین مدل WiFiدار خانواده (ath0، فقط 2.4GHz)،
+         * شل whitelist → مسیر نوشتن وب (set.cgi)، بکاپ با `backup cfg` TFTP/69.
+         */
+        private static function upsert_hg8245h_model() {
+                if ( Configrator_DB::get_model_by_base( 'HG8245H' ) ) {
+                        return; // همین حالا موجود است — دست‌نخورده.
+                }
+                $tr069 = array(
+                        'EnableCWMP'                => '1',
+                        'URL'                       => 'http://yaraacs.tci.ir:7547',
+                        'Username'                  => 'yaraacs',
+                        'ConnectionRequestUsername' => 'yaraacs',
+                        'PeriodicInformInterval'    => '30',
+                );
+                $wans  = array(
+                        array( 'instance' => '1', 'type' => 'PPPoE', 'service' => 'INTERNET', 'vlan' => '800', 'pri' => '0', 'enable' => '1', 'user' => '' ),
+                        array( 'instance' => '2', 'type' => 'IP', 'service' => 'VOIP', 'vlan' => '700', 'pri' => '5', 'enable' => '1', 'user' => '' ),
+                );
+                $schema = self::build_schema( $tr069, $wans, true );
+                $docs   = self::build_docs(
+                        array( 'model' => 'HG8245H', 'hw' => '130DC472', 'sw' => 'V3R016C10S138' ),
+                        $tr069,
+                        $wans,
+                        true
+                );
+                $docs .= "\n\n### ۷) نکته پلتفرم (کالبدشکافی زنده ۲۰۲۶-۱۰-۰۹)\n"
+                        . "- **اولین مدل WiFiدار خانواده**: رادیو ath0 (Atheros) فقط باند 2.4GHz با 802.11b/g/n؛ تا ۴ نمونه WLAN در CLI ولی پنل پیش‌فرض ۱ SSID. فریمور V3R016C10S138، سخت‌افزار 130DC472، سریال نمونه 485754435E05255F (پیشوند HWTC).\n"
+                        . "- دسترسی: telnet root/admin → WAP> → su (**چالش-پاسخ**؛ کتابخانهٔ تلنت اپ/ایجنت v0.15.0 پاسخ را خودکار محاسبه می‌کند) → shell.\n"
+                        . "- شل این فریمور whitelist است (بدون cat/tftp/cp)؛ بکاپ با `backup cfg by tftp svrip <ip> remotefile <name>` (فقط پورت ۶۹) و نوشتن از طریق وب set.cgi انجام می‌شود — آپلود فایل کامل ممنوع (لایهٔ وب را از کار می‌اندازد؛ بخش ۸ سند پژوهش).\n"
+                        . "- وب: لاگین tid-cookie؛ کاربر پیش‌فرض unitهای یارا telecomadmin/admintelecom؛ ریبوت از منوی System Tools یا فرمان reboot در شل.\n";
+
+                $id = Configrator_DB::save_model( array(
+                        'slug'          => 'hg8245h',
+                        'brand'         => 'Huawei',
+                        'base_model'    => 'HG8245H',
+                        'display_name'  => 'Huawei HG8245H (Internet Box)',
+                        'wifi'          => 1,
+                        'engine'        => 'huawei_igd_xml',
+                        'config_main'   => '/mnt/jffs2/hw_ctree.xml',
+                        'config_backup' => '/mnt/jffs2/hw_ctree_bak.xml',
+                        'sw_hint'       => 'V3R016C10S138',
+                        'schema_json'   => $schema,
+                        'docs'          => $docs,
+                ) );
+                // پروفایل پیش‌فرض یارا بلافاصله (مثل جریان ذخیرهٔ مدل در AJAX).
+                try {
+                        Configrator_Yara::ensure_default_profile( (int) $id );
+                } catch ( Exception $e ) {
+                        Configrator_Plugin::log( 'yara default profile failed for HG8245H: ' . $e->getMessage() );
                 }
         }
 
