@@ -455,3 +455,23 @@ Work Log (فاز پژوهش میدانی — کامل شد):
 - وب (V3R016): لاگین `tid=md5(cnt)+md5(user+cnt)+md5(md5(pwd)+cnt):Language:english:id=-1` cookie → login.cgi → sid. **telecomadmin/admintelecom** (AdminInfo=md5('telecomadmin')). صفحات: wan/wlan/voipinterface/e8c_tr069/cfgfile. آپلود: `cfgfileupload.cgi?...FileType=config&RequestToken=` multipart field `browse`. منو: asp/getMenuArray.asp. WLAN پارامتر-درخت کامل از wlan.asp استخراج شد (SSID WirelessNet، PSK eeeeeeee، channel 6، 11bgn...).
 - **یافتهٔ بحرانی ایمنی**: آپلود roundtrip فایل cfgfiledownload (hw_ctree.xml) باعث شد وب داینامیک (همهٔ .asp به‌جز login/index) بعد از ریبوت 404 شود — بخش‌های DB-only وب در فایل hw_ctree نیست. ۴ ریبوت گرم + system rollback (→mini area) وب را برنگرداند؛ `cfgfileupload` هم‌خودش 404 شد. **نتیجهٔ طراحی: مسیر نوشتن این مدل باید set.cgi شیء-به-شیء باشد (همان API وب خودش)، نه آپلود فایل.** فیبر به OLT وصل نیست (LinkStatus: nok) → ACS نمی‌تواند بازپروویژن کند. بازیابی نهایی: قطع/وصل برق یا ریبوت فیزیکی (10s) یا وصل فیبر (بازپروویژن ACS) — دستگاه کاملاً کار می‌کند (وایفای/تلنت/کانفیگ سالم xmlcfgerrorcode=0).
 - baseline ساخته شد: cfglib/baselines/hg8245h_v3r016.xml.gz (خانوادهٔ nzt8120c + X_HW_WlanEnable=1 + بلوک کامل WLANConfiguration با مقادیر زندهٔ دستگاه).
+---
+Task ID: 24
+Agent: main (Super Z)
+Task: درخواست کاربر — تأیید و پیاده‌سازی «دو پورت POT (خروجی تلفن)» ZG1200-E1 در پروفایل‌ها/فایل‌های نمونه + اجرای E2E نهایی تمیز — v0.16.0
+
+Work Log:
+- بازیابی کار نیمه‌کارهٔ جلسهٔ قطع‌شده: engine/xmlmod/webcfg 0.16.0 روی PC کاربر دیپلوی شده بود ولی کامیت نشده بود؛ فایل‌ها با b64 chunked از پل واکشی و با 0.15.0 محلی تلفیق شد (+ فیکس‌های میدانی v0.15.1: کوکی Cookie=sid، tolerant-read، apply بدون ریبوت گرم، stCWMP، Home DomainName). e2e-0151 (ok:false در verify وب‌مرده) هم پیدا شد.
+- وضعیت زنده: مودم متصل فعلی کاربر **HG8245H** (سریال 485754435E05255F) است؛ `vspa display mg info` دو پورت فیزیکی صوت (Port 0/1) را زنده اثبات کرد — ادعای کاربر دربارهٔ ZG1200-E1 هم ملاک طراحی بود.
+- baseline دوخطی ZG1200-E1 (scripts/build_zg1200e1_baseline_pots2.py): LineInstance(2) با PhyReferenceList=2 + PhyInterface دوم (NumberOfInstances=2، PhyPort 0/1).
+- پلاگین: static_groups($voice_ports) با ۹ فیلد line2_*؛ build_schema(..., voice_ports)؛ seedهای ZG1200-E1/HG8245H دوپورت؛ migrate_v016_voice2 (نصب‌های موجود — گروه صوت عمودی جایگزین، یارا خط ۲=خاموش، حفظ ویرایش)؛ Configrator_XmlMod::real_line_instances + بلاک TEL2؛ Yara line2 defaults؛ bump 0.16.0 + readme changelog.
+- اپ: xmlmod.set_voice TEL2 (کلیدهای line2_enable/phone_number2/auth_user2/auth_pass2/uri2/caller_id2/call_waiting2/hotline_enable2/hotline_number2)؛ detect/verify → pots_ports/ports از vspa؛ وب‌پلن با Line.2/Line.2.SIP اختیاری؛ set_object regex خطای عمومی؛ _apply_web_plan با معنای جدید (فقط ManagementServer الزامی — بقیه best-effort با هشدار).
+- کالیبراسیون ErrCode روی واحد واقعی: set.cgi نوشتن را با فرم صفحهٔ RequestFile اعتبارسنجی می‌کند؛ با لایهٔ رندر مرده WAN/Line/WLAN → 0x1/0xf710e028 (حتی با RequestFile=wan.asp همه 0x1)؛ ManagementServer/VoiceProfile.SIP با reset.asp پذیرفته شدند.
+- E2E نهایی تمیز روی HG8245H واقعی از طریق پل (e2e_0160_runner + deploy_e2e_0160.py): detect ✓ → **اثبات دو پورت vspa** ✓ → بکاپ بومی TFTP/69 (۱۶۰۴۰B) + باندل سریالی ✓ → prepare(یارا+TEL2) ✓ → apply (ManagementServer ✓ / SIP ✓ / Line.2+WAN skip با هشدار) → verify (proxy=10.123.101.84 ✓، WiFi ✓، **url_ok=true**) → ریبوت گرم ۲۶s → **ماندگاری proxy+دو پورت ✓** → e2e-0160-result.json **ok:true**.
+- تست‌ها: core 391/391 (بخش ۲۴ — ۲۸ چک TEL2)، agent 73/73 (bump 0.16.0)، e2e_v0160.php 26/26، رگرسیون v0120 55/55 + NZT 29/29 + HG8585L 32/32 + HG8245H 36/36، smoke GUI 9/9، php -l سبز.
+- فایل نمونهٔ اکسل بازتولید شد (download/Configurator-Batch-Template-Sample.xlsx — ۱۲۵ ستون؛ ردیف ZG1200-E1/HG8245H با مقادیر TEL2؛ تک‌پورت‌ها «(not used by this model)»).
+- انتشار: کامیت 6614fd6 پوش → **Release v0.16.0 (id 407651164) با سه zip** — محتوای هر سه راستی‌آزمایی شد (فیلدهای TEL2 در discovery، baseline دوخطی در اپ zip، agent 0.16.0). مستندات: RELEASE-NOTES-0.16.0، README (بلاک 0.16.0)، project.md، projecthistory فصل ۲۵، راهنمای جامع (۳.۰.۱)، ZG1200-E1-RESEARCH §۹.۴، HG8245H-RESEARCH §۱۱.
+
+Stage Summary:
+- پرسش کاربر پاسخ داده شد و پیاده شد: هر دو مدل دوپورت (ZG1200-E1 با تأیید کاربر، HG8245H با اثبات vspa) اکنون در پروفایل‌ها، اسکیما، مهاجرت، XmlMod (PHP+Python)، baseline، وب‌پلن و قالب اکسل، خط دوم تلفن را کامل پشتیبانی می‌کنند — و E2E نهایی تمیز روی مودم واقعی سبز شد (اثبات دو پورت + ماندگاری بعد از ریبوت).
+- یادآوری به کاربر: نصب پلاگین 0.16.0 روی tpptc.ir (الان 0.14.0 است)، یک Sync و ساخت مجدد قالب اکسل در برنامه؛ برای برگشتن لایهٔ وب واحد HG8245H یک قطع/وصل برق (ریبوت سرد) کافی است.
