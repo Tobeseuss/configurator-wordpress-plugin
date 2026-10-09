@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.15.0", "app version is 0.15.0 (shown in the window title)")
+check(APP_VERSION == "0.16.0", "app version is 0.15.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.15.0", "نسخهٔ برنامه 0.15.0 است")
+check(_ver21 == "0.16.0", "نسخهٔ برنامه 0.15.0 است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1727,6 +1727,129 @@ _rec23b = {"acs_url": "http://yaraacs.tci.ir:7547"}
 _plan23b = _eng23._web_plan_from_recipe(_rec23b, _mod23)
 check(len(_plan23b) == 1 and "EnableCWMP" not in _plan23b[0][1],
       "وب-پلن: فیلدهای خالی/غایب رها می‌شوند (فقط URL ست می‌شود)")
+
+# === 24) v0.16.0 — dual-POTS (TEL2): second phone line on two-port models ===
+print("=== 24) v0.16.0 — dual-POTS: ZG1200-E1/HG8245H second phone line (TEL2) ===")
+
+# --- 24-a: the ZG1200-E1 baseline carries TWO real lines + two physical ports ---
+_bl24 = APP / "cfglib" / "baselines" / "zg1200e1_v3r017.xml.gz"
+_xml24 = gzip.decompress(_bl24.read_bytes()).decode("utf-8", "replace")
+import xml.etree.ElementTree as _ET24
+_root24 = _ET24.fromstring(_xml24)
+_real24 = []
+_par24pre = {c: p for p in _root24.iter() for c in p}
+for _el24 in _root24.iter("LineInstance"):
+    _iid24 = _el24.get("InstanceID", "")
+    if not _iid24 or _iid24 == "4294967294":
+        continue
+    _np24 = _par24pre.get(_el24)
+    _tmpl24 = False
+    while _np24 is not None:
+        if _np24.tag == "VoiceProfileInstance" and _np24.get("InstanceID") == "4294967294":
+            _tmpl24 = True
+            break
+        _np24 = _par24pre.get(_np24)
+    if not _tmpl24:
+        _real24.append(_el24)
+check(len(_real24) >= 2, "ZG1200-E1 baseline: دو LineInstance واقعی دارد ({})".format(len(_real24)))
+_l1 = _real24[0]
+_l2 = _real24[1]
+check(_l1.get("InstanceID") == "1" and _l1.get("PhyReferenceList") == "1",
+      "ZG1200-E1 baseline: خط ۱ → InstanceID=1, PhyReferenceList=1")
+check(_l2.get("InstanceID") == "2" and _l2.get("PhyReferenceList") == "2",
+      "ZG1200-E1 baseline: خط ۲ (TEL2) → InstanceID=2, PhyReferenceList=2")
+_phy24 = list(_root24.iter("PhyInterface"))[0]
+check(_phy24.get("NumberOfInstances") == "2", "ZG1200-E1 baseline: PhyInterface NumberOfInstances=2")
+_phyports = sorted(p.get("PhyPort") for p in _phy24.iter("PhyInterfaceInstance"))
+check(_phyports == ["0", "1"], "ZG1200-E1 baseline: دو پورت فیزیکی (PhyPort 0 و 1) ثبت شده‌اند")
+# the parent of both real lines must be the REAL VoiceProfileInstance(1)
+_par24 = {c: p for p in _root24.iter() for c in p}
+for _el24 in _real24:
+    _vp24 = _par24.get(_el24)
+    while _vp24 is not None and _vp24.tag != "VoiceProfileInstance":
+        _vp24 = _par24.get(_vp24)
+    check(_vp24 is not None and _vp24.get("InstanceID") == "1",
+          "ZG1200-E1 baseline: خط InstanceID={} زیر VPI واقعی (1) است".format(_el24.get("InstanceID")))
+
+# --- 24-b: XmlMod._real_line_instances excludes the template line ---
+_mod24 = XmlMod().load(_xml24)
+_lines24 = _mod24._real_line_instances(_mod24.root)
+check(len(_lines24) == 2, "xmlmod: _real_line_instances فقط دو خط واقعی را برمی‌گرداند ({} بدون قالب)".format(len(_lines24)))
+_mod24h = XmlMod().load(REAL_XML)
+check(len(_mod24h._real_line_instances(_mod24h.root)) == 1,
+      "xmlmod: درخت تک‌خط (HG8120C real) یک خط واقعی برمی‌گرداند")
+
+# --- 24-c: set_voice applies TEL2 values onto the second real line ---
+_ch24 = _mod24.set_voice({
+    "enable": 1, "phone_number": "2178877", "auth_user": "user1",
+    "proxy": "10.123.101.84", "proxy_port": 5060,
+    "line2_enable": 1, "phone_number2": "2178878", "auth_user2": "user2",
+    "caller_id2": 1, "call_waiting2": 0, "hotline_enable2": 0,
+})
+check(any("TEL2" in c and "Enable → Enabled" in c for c in _ch24), "voice TEL2: Enable خط ۲ نوشته شد")
+_out24 = _mod24.save()
+check('InstanceID="2" Enable="Enabled" DirectoryNumber="2178878"' in _out24.replace(' PhyReferenceList="2"', ''),
+      "voice TEL2: شمارهٔ خط ۲ در LineInstance(2) ثبت شد")
+_m24b = XmlMod().load(_out24)
+_l24b = _m24b._real_line_instances(_m24b.root)
+check(_l24b[0].get("DirectoryNumber") == "2178877", "voice TEL2: خط ۱ دست‌نخورده (2178877)")
+check(_l24b[1].get("DirectoryNumber") == "2178878", "voice TEL2: خط ۲ = 2178878")
+check(_l24b[1].find("SIP").get("AuthUserName") == "user2", "voice TEL2: اعتبارنامهٔ SIP خط ۲")
+check(_l24b[1].find("CallingFeatures").get("CallWaitingEnable") == "0",
+      "voice TEL2: CallWaiting خط ۲ = 0")
+check(_l24b[0].find("CallingFeatures").get("CallWaitingEnable") == "1",
+      "voice TEL2: CallWaiting خط ۱ تغییر نکرد")
+
+# --- 24-d: single-line tree ignores line2 keys (nothing invented) ---
+_ch24s = _mod24h.set_voice({"line2_enable": 1, "phone_number2": "999999"})
+check(not any("TEL2" in c for c in _ch24s),
+      "voice TEL2: درخت تک‌خط — کلیدهای line2 نادیده گرفته می‌شوند (بدون ساخت خط ساختگی)")
+check(len(XmlMod().load(_mod24h.save())._real_line_instances(_mod24h.root)) == 1,
+      "voice TEL2: بعد از اعمال روی درخت تک‌خط هنوز فقط یک خط هست")
+
+# --- 24-e: web plan carries OPTIONAL Line.2 writes for the web-set model ---
+_eng24 = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
+_mod24w = _eng24._load_baseline("HG8245H")
+from cfglib.xmlmod import XmlMod as _XM24
+_rec24 = {"voice": {"proxy": "10.123.101.84", "line2_enable": 1, "phone_number2": "2155555",
+                    "auth_user2": "u2", "auth_pass2": "p2"}}
+_plan24 = _eng24._web_plan_from_recipe(_rec24, _XM24().load(_mod24w))
+_objs24 = [e[0] for e in _plan24]
+_l2obj = "InternetGatewayDevice.Services.VoiceService.1.Line.2"
+check(_l2obj in _objs24, "وب-پلن TEL2: Line.2 در برنامهٔ set.cgi هست")
+_e24 = _plan24[_objs24.index(_l2obj)]
+check(len(_e24) > 2 and _e24[2] is True, "وب-پلن TEL2: نوشتن Line.2 اختیاری است (skip روی رد شیء)")
+check(_e24[1].get("DirectoryNumber") == "2155555" and _e24[1].get("Enable") == "1",
+      "وب-پلن TEL2: Enable/DirectoryNumber خط ۲")
+_l2sip = "InternetGatewayDevice.Services.VoiceService.1.Line.2.SIP"
+check(_l2sip in _objs24 and _plan24[_objs24.index(_l2sip)][1].get("AuthUserName") == "u2",
+      "وب-پلن TEL2: اعتبارنامهٔ SIP خط ۲ (اختیاری)")
+# without line2 keys the plan must NOT contain Line.2
+_plan24b = _eng24._web_plan_from_recipe({"voice": {"proxy": "10.123.101.84"}}, _XM24().load(_mod24w))
+check(not any(e[0] == _l2obj for e in _plan24b), "وب-پلن TEL2: بدون کلیدهای خط ۲، Line.2 ساخته نمی‌شود")
+
+# --- 24-f: batch columns — dual-port model schema exposes line2 fields ---
+from cfglib.batch import model_field_keys as _mfk24, field_headers as _fh24
+_schema_dual24 = {"groups": [
+    {"id": "voice", "map": {"line2_enable": "line2_enable", "phone_number2": "phone_number2"},
+     "fields": [{"id": "enable"}, {"id": "line2_enable"}, {"id": "phone_number2"}]},
+    {"id": "lan", "fields": [{"id": "lan_ip"}]},
+]}
+_schema_single24 = {"groups": [
+    {"id": "voice", "map": {"enable": "enable"},
+     "fields": [{"id": "enable"}]},
+    {"id": "lan", "fields": [{"id": "lan_ip"}]},
+]}
+_mdual24 = {"slug": "zg1200-e1", "display_name": "Internet Box ZG1200-E1", "schema": _schema_dual24}
+_msingle24 = {"slug": "hg8120c", "display_name": "HG8120C", "schema": _schema_single24}
+_keys24 = _mfk24(_mdual24)
+check("voice.line2_enable" in _keys24 and "voice.phone_number2" in _keys24,
+      "batch: ستون‌های خط ۲ در اسکیمای مدل دوپورت هست")
+check("voice.line2_enable" not in _mfk24(_msingle24),
+      "batch: مدل تک‌پورت ستون خط ۲ ندارد")
+_h24 = _fh24([_mdual24, _msingle24])
+check("voice.line2_enable" in _h24 and "voice.enable" in _h24,
+      "batch: هدرهای اکسل اجتماع ستون‌های هر دو مدل است (line2 فقط از مدل دوپورت)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

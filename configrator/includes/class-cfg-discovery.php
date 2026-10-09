@@ -91,7 +91,7 @@ class Configrator_Discovery {
          * @param bool  $has_wifi وایفای‌دار بودن.
          * @return array
          */
-        public static function build_schema( $tr069, $wans, $has_wifi ) {
+        public static function build_schema( $tr069, $wans, $has_wifi, $voice_ports = 1 ) {
                 $groups = array();
 
                 // TR-069.
@@ -186,7 +186,8 @@ class Configrator_Discovery {
                 );
 
                 // v0.12.0 — همهٔ بخش‌های پنل مدیریتی مودم (صوت، LAN، زمان، سرویس‌ها).
-                $groups = array_merge( $groups, self::static_groups() );
+                // v0.16.0 — مدل‌های دوپورت تلفن (voice_ports>=2) فیلدهای TEL2 را هم می‌گیرند.
+                $groups = array_merge( $groups, self::static_groups( $voice_ports ) );
 
                 return array(
                         'engine' => 'huawei_igd_xml',
@@ -199,22 +200,34 @@ class Configrator_Discovery {
          * نام attributeها مستقیماً از درخت کانفیگ واقعی استخراج شده است؛ کلیدهای «map»
          * مستقیم به کلیدهای رِسیپی (set_voice/set_lan/set_time/set_system) می‌روند.
          *
+         * v0.16.0 — پارامتر $voice_ports: مدل‌های «دو پورت تلفن» (POTS) مثل ZG1200-E1
+         * و HG8245H فیلدهای خط دوم (TEL2) را هم در همین گروه می‌گیرند؛ سرورهای SIP
+         * بین دو خط مشترک‌اند (سطح VoiceProfile) و هر خط فقط اعتبارنامه/شمارهٔ خودش
+         * را دارد (سطح LineInstance — اولین درخت واقعی = TEL1، دومین = TEL2).
+         *
+         * @param int $voice_ports تعداد پورت‌های تلفن فیزیکی مدل (پیش‌فرض ۱).
          * @return array
          */
-        public static function static_groups() {
+        public static function static_groups( $voice_ports = 1 ) {
                 $groups = array();
 
                 // ---- صوت (SIP / تلفن) ----
+                $voice_desc = 'سرورهای SIP، اعتبارنامهٔ خط تلفن، کُدک و امکانات تماس. فیلدهای خالی حفظ می‌شوند.';
+                if ( $voice_ports >= 2 ) {
+                        $voice_desc .= ' این مدل «دو خروجی تلفن» دارد — تنظیمات خط دوم (TEL2) هم در ادامهٔ همین گروه آمده است؛ سرورهای SIP بین دو خط مشترک است.';
+                }
                 $groups[] = array(
                         'id'          => 'voice',
                         'title'       => 'تنظیمات صوت (SIP / تلفن)',
-                        'description' => 'سرورهای SIP، اعتبارنامهٔ خط تلفن، کُدک و امکانات تماس. فیلدهای خالی حفظ می‌شوند.',
+                        'description' => $voice_desc,
                         'field_types' => array(
                                 'enable' => 'bool', 'proxy_port' => 'number', 'proxy2_port' => 'number',
                                 'registrar_port' => 'number', 'outbound_proxy_port' => 'number',
                                 'reg_period' => 'number', 'reg_retry' => 'number',
                                 'dscp' => 'number', 'rtp_dscp' => 'number', 'digitmap_enable' => 'bool',
                                 'caller_id' => 'bool', 'call_waiting' => 'bool', 'hotline_enable' => 'bool',
+                                'line2_enable' => 'bool', 'caller_id2' => 'bool',
+                                'call_waiting2' => 'bool', 'hotline_enable2' => 'bool',
                         ),
                         'map'         => array(
                                 'enable' => 'enable', 'phone_number' => 'phone_number',
@@ -230,6 +243,11 @@ class Configrator_Discovery {
                                 'dscp' => 'dscp', 'rtp_dscp' => 'rtp_dscp', 'codec' => 'codec',
                                 'caller_id' => 'caller_id', 'call_waiting' => 'call_waiting',
                                 'hotline_enable' => 'hotline_enable', 'hotline_number' => 'hotline_number',
+                                // v0.16.0 — خط دوم (TEL2) روی مدل‌های دوپورت.
+                                'line2_enable' => 'line2_enable', 'phone_number2' => 'phone_number2',
+                                'auth_user2' => 'auth_user2', 'auth_pass2' => 'auth_pass2', 'uri2' => 'uri2',
+                                'caller_id2' => 'caller_id2', 'call_waiting2' => 'call_waiting2',
+                                'hotline_enable2' => 'hotline_enable2', 'hotline_number2' => 'hotline_number2',
                         ),
                         'fields'      => array(
                                 array( 'id' => 'enable', 'label' => 'خط تلفن فعال باشد', 'type' => 'bool', 'value' => '1' ),
@@ -262,6 +280,23 @@ class Configrator_Discovery {
                                 array( 'id' => 'hotline_number', 'label' => 'شماره هات‌لاین', 'type' => 'text', 'value' => '' ),
                         ),
                 );
+
+                // v0.16.0 — خط تلفن دوم (TEL2) فقط برای مدل‌های دوپورت (ZG1200-E1، HG8245H).
+                if ( $voice_ports >= 2 ) {
+                        $voice = &$groups[0];
+                        $voice['fields'] = array_merge( $voice['fields'], array(
+                                array( 'id' => 'line2_enable', 'label' => 'خط تلفن ۲ (TEL2) فعال باشد', 'type' => 'bool', 'value' => '0', 'hint' => 'خط دوم مودم‌های دوپورت؛ برای مشترک دوم فعال کنید' ),
+                                array( 'id' => 'phone_number2', 'label' => 'شماره تلفن خط ۲ (Directory Number)', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'auth_user2', 'label' => 'نام کاربری احراز هویت SIP خط ۲', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'auth_pass2', 'label' => 'رمز احراز هویت SIP خط ۲', 'type' => 'secret', 'value' => '', 'hint' => 'خالی = حفظ مقدار فعلی مودم' ),
+                                array( 'id' => 'uri2', 'label' => 'URI خط SIP ۲', 'type' => 'text', 'value' => '' ),
+                                array( 'id' => 'caller_id2', 'label' => 'نمایش شماره تماس‌گیرنده (خط ۲)', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'call_waiting2', 'label' => 'انتظار مکالمه (خط ۲)', 'type' => 'bool', 'value' => '1' ),
+                                array( 'id' => 'hotline_enable2', 'label' => 'هات‌لاین فعال باشد (خط ۲)', 'type' => 'bool', 'value' => '0' ),
+                                array( 'id' => 'hotline_number2', 'label' => 'شماره هات‌لاین (خط ۲)', 'type' => 'text', 'value' => '' ),
+                        ) );
+                        unset( $voice );
+                }
 
                 // ---- LAN (IP محلی + DHCP) ----
                 $groups[] = array(
@@ -441,6 +476,8 @@ class Configrator_Discovery {
                         // مهاجرت v0.12.0 — گروه‌های صوت/LAN/زمان/سرویس‌ها به اسکیمای همهٔ مدل‌های
                         // موجود (seed و شناسایی‌شده) اضافه می‌شود؛ گروه‌های موجود دست‌نخورده می‌مانند.
                         self::migrate_v012_groups();
+                        // مهاجرت v0.16.0 — فیلدهای خط تلفن دوم (TEL2) برای مدل‌های دوپورت.
+                        self::migrate_v016_voice2();
                         return;
                 }
 
@@ -449,6 +486,69 @@ class Configrator_Discovery {
                 self::upsert_nzt8120c_model();
                 self::upsert_hg8585l_model();
                 self::upsert_hg8245h_model();
+        }
+
+        /**
+         * مهاجرت v0.16.0: فیلدهای خط تلفن دوم (TEL2) برای مدل‌های «دو پورت تلفن».
+         *
+         * مدل‌های دوپورت (ZG1200-E1 طبق تأیید میدانی کاربر، HG8245H طبق vspa زنده)
+         * اگر اسکیمای ذخیره‌شده‌شان گروه voice بدون فیلدهای line2_* دارد، همان گروه
+         * با نسخهٔ تازهٔ static_groups(2) جایگزین می‌شود (گروه صوت عمودی و ثابت است؛
+         * هیچ دادهٔ اختصاصی مدل داخل آن نیست) و پروفایل یارا کلیدهای غایب را پر
+         * می‌کند (ویرایش مدیر حفظ می‌ماند — فقط کلیدهای غایب اضافه می‌شوند).
+         */
+        public static function migrate_v016_voice2() {
+                $dual = array( 'ZG1200-E1', 'HG8245H' );
+                $changed = 0;
+                foreach ( $dual as $base ) {
+                        $m = Configrator_DB::get_model_by_base( $base );
+                        if ( ! $m ) {
+                                continue;
+                        }
+                        $schema = json_decode( (string) ( $m['schema_json'] ?? '' ), true );
+                        if ( ! is_array( $schema ) ) {
+                                continue;
+                        }
+                        $found = false;
+                        foreach ( ( $schema['groups'] ?? array() ) as $i => $g ) {
+                                if ( ( $g['id'] ?? '' ) !== 'voice' ) {
+                                        continue;
+                                }
+                                $found = true;
+                                if ( isset( $g['map']['line2_enable'] ) ) {
+                                        break; // اسکیما از قبل دوپورت است.
+                                }
+                                foreach ( self::static_groups( 2 ) as $ng ) {
+                                        if ( ( $ng['id'] ?? '' ) === 'voice' ) {
+                                                $schema['groups'][ $i ] = $ng;
+                                                break;
+                                        }
+                                }
+                                break;
+                        }
+                        if ( ! $found ) {
+                                continue;
+                        }
+                        Configrator_DB::save_model( array(
+                                'id'            => (int) $m['id'],
+                                'slug'          => $m['slug'],
+                                'brand'         => $m['brand'],
+                                'base_model'    => $m['base_model'],
+                                'display_name'  => $m['display_name'],
+                                'wifi'          => $m['wifi'],
+                                'engine'        => $m['engine'],
+                                'config_main'   => $m['config_main'],
+                                'config_backup' => $m['config_backup'],
+                                'sw_hint'       => $m['sw_hint'],
+                                'schema_json'   => $schema,
+                                'docs'          => $m['docs'],
+                        ) );
+                        Configrator_Yara::ensure_default_profile( (int) $m['id'] );
+                        $changed++;
+                }
+                if ( $changed ) {
+                        Configrator_Plugin::log( "v0.16.0 schema migration: TEL2 (second POTS line) fields added to {$changed} dual-port model(s)" );
+                }
         }
 
         /**
@@ -517,7 +617,7 @@ class Configrator_Discovery {
                         array( 'instance' => '1', 'type' => 'PPPoE', 'service' => 'INTERNET', 'vlan' => '800', 'pri' => '0', 'enable' => '1', 'user' => '' ),
                         array( 'instance' => '2', 'type' => 'IP', 'service' => 'VOIP', 'vlan' => '700', 'pri' => '5', 'enable' => '1', 'user' => '' ),
                 );
-                $schema = self::build_schema( $tr069, $wans, false );
+                $schema = self::build_schema( $tr069, $wans, false, 2 );
                 $docs   = self::build_docs(
                         array( 'model' => 'ZG1200-E1', 'hw' => '8B7.A', 'sw' => 'V3R017C10S125' ),
                         $tr069,
@@ -530,6 +630,7 @@ class Configrator_Discovery {
                         . "- کانفیگ: /mnt/jffs2/hw_ctree.xml و hw_ctree_bak.xml (فرمت بومی 01 00 00 00 + AES)؛ مسیر نوشتن gzip ساده همان خانواده است.\n"
                         . "- سریال نمونه آزمایشی: 48575443C15FFC65 (پیشوند HWTC) — display sn کار می‌کند.\n"
                         . "- **این مدل وایفای ندارد** (نبود WLANConfiguration در درخت؛ mtdهای wifi_param موجود ولی بلااستفاده).\n"
+                        . "- **این مدل دو خروجی تلفن (POTS) دارد** — TEL1 و TEL2؛ در baseline باندلی هر دو خط real LineInstance (PhyReferenceList 1 و 2) پیش‌تدارک شده و پروفایل‌ها فیلدهای خط ۲ (line2_*) را دارند (v0.16.0).\n"
                         . "- ابزار cfgtool روی این فریمور فقط Usage چاپ می‌کند و عملاً غیرفعال است (همه شکل‌های دستور تست شد).\n";
 
                 Configrator_DB::save_model( array(
@@ -680,7 +781,7 @@ class Configrator_Discovery {
                         array( 'instance' => '1', 'type' => 'PPPoE', 'service' => 'INTERNET', 'vlan' => '800', 'pri' => '0', 'enable' => '1', 'user' => '' ),
                         array( 'instance' => '2', 'type' => 'IP', 'service' => 'VOIP', 'vlan' => '700', 'pri' => '5', 'enable' => '1', 'user' => '' ),
                 );
-                $schema = self::build_schema( $tr069, $wans, true );
+                $schema = self::build_schema( $tr069, $wans, true, 2 );
                 $docs   = self::build_docs(
                         array( 'model' => 'HG8245H', 'hw' => '130DC472', 'sw' => 'V3R016C10S138' ),
                         $tr069,
@@ -691,7 +792,8 @@ class Configrator_Discovery {
                         . "- **اولین مدل WiFiدار خانواده**: رادیو ath0 (Atheros) فقط باند 2.4GHz با 802.11b/g/n؛ تا ۴ نمونه WLAN در CLI ولی پنل پیش‌فرض ۱ SSID. فریمور V3R016C10S138، سخت‌افزار 130DC472، سریال نمونه 485754435E05255F (پیشوند HWTC).\n"
                         . "- دسترسی: telnet root/admin → WAP> → su (**چالش-پاسخ**؛ کتابخانهٔ تلنت اپ/ایجنت v0.15.0 پاسخ را خودکار محاسبه می‌کند) → shell.\n"
                         . "- شل این فریمور whitelist است (بدون cat/tftp/cp)؛ بکاپ با `backup cfg by tftp svrip <ip> remotefile <name>` (فقط پورت ۶۹) و نوشتن از طریق وب set.cgi انجام می‌شود — آپلود فایل کامل ممنوع (لایهٔ وب را از کار می‌اندازد؛ بخش ۸ سند پژوهش).\n"
-                        . "- وب: لاگین tid-cookie؛ کاربر پیش‌فرض unitهای یارا telecomadmin/admintelecom؛ ریبوت از منوی System Tools یا فرمان reboot در شل.\n";
+                        . "- وب: لاگین tid-cookie؛ کاربر پیش‌فرض unitهای یارا telecomadmin/admintelecom؛ ریبوت از منوی System Tools یا فرمان reboot در شل.\n"
+                        . "- **دو خروجی تلفن (POTS)**: «vspa display mg info» دو پورت فیزیکی (Port 0 و Port 1) را نشان می‌دهد (اثبات زنده ۲۰۲۶-۱۰-۰۹)؛ فیلدهای خط ۲ (line2_*) در پروفایل‌ها موجوده و نوشتن Line.2 روی مسیر وب «اختیاری» است (اگر فریمور شیء را نپذیرد، با هشدار رد می‌شود نه خطا).\n";
 
                 $id = Configrator_DB::save_model( array(
                         'slug'          => 'hg8245h',

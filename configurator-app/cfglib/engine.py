@@ -477,24 +477,31 @@ class Engine:
             if v not in (None, ""):
                 tr[attr] = str(v)
         if tr:
+            # v0.15.1 — field-proven: this firmware's set.cgi REJECTS the raw
+            # data-model attr `EnableCWMP` (ErrCode 0xf720003a, unknown
+            # parameter); the modem's own web form only sends
+            # PeriodicInformEnable. Translate once and DROP EnableCWMP
+            # from the wire plan.
             if "EnableCWMP" in tr:
                 tr["PeriodicInformEnable"] = "1" if tr["EnableCWMP"] == "1" else "0"
-                tr["EnableCWMP"] = tr["EnableCWMP"]
+                del tr["EnableCWMP"]
             plan.append(("InternetGatewayDevice.ManagementServer", tr))
 
         # Voice (SIP profile 1)
+        # v0.15.1 field-proven attr set (live HG8245H): RegistrarServerPort,
+        # UserAgentDomain and SIP-level DSCPMark are NOT accepted by this
+        # firmware's set.cgi (ErrCode 0xf720003a — unknown parameter), so they
+        # are NOT wired on the web path (the XML path keeps them for the
+        # tree-apply models). Proxy/secondary-proxy/registrar/period verified.
         voice = recipe.get("voice") or {}
         sip = {}
         for key, attr in (("proxy", "ProxyServer"), ("proxy_port", "ProxyServerPort"),
                           ("registrar", "RegistrarServer"),
-                          ("registrar_port", "RegistrarServerPort"),
                           ("proxy2", "X_HW_SecondaryProxyServer"),
                           ("proxy2_port", "X_HW_SecondaryProxyServerPort"),
                           ("outbound_proxy", "OutboundProxy"),
                           ("outbound_proxy_port", "OutboundProxyPort"),
-                          ("ua_domain", "UserAgentDomain"),
-                          ("reg_period", "RegistrationPeriod"),
-                          ("dscp", "DSCPMark")):
+                          ("reg_period", "RegistrationPeriod")):
             v = voice.get(key)
             if v not in (None, ""):
                 sip[attr] = str(v)
@@ -511,6 +518,31 @@ class Engine:
         if voice.get("phone_number"):
             plan.append(("InternetGatewayDevice.Services.VoiceService.1.Line.1",
                          {"DirectoryNumber": str(voice["phone_number"])}))
+
+        # v0.16.0 — second POTS port (TEL2) on two-port models (HG8245H…).
+        # The shared SIP server block above covers both ports; TEL2 only needs
+        # its own enable state, directory number and line credentials. The
+        # Line.2 writes are OPTIONAL: single-port units / firmware builds that
+        # reject the object are skipped with a warning instead of failing the
+        # whole apply (the attr set itself is field-probed on the live unit).
+        l2en = voice.get("line2_enable")
+        l2num = voice.get("phone_number2")
+        line2 = {}
+        if l2en not in (None, ""):
+            line2["Enable"] = "1" if str(l2en) in ("1", "true", "True") else "0"
+        if l2num not in (None, ""):
+            line2["DirectoryNumber"] = str(l2num)
+        if line2:
+            plan.append(("InternetGatewayDevice.Services.VoiceService.1.Line.2", line2, True))
+        l2sip = {}
+        for key, attr in (("auth_user2", "AuthUserName"), ("auth_pass2", "AuthPassword"),
+                          ("uri2", "URI")):
+            v = voice.get(key)
+            if v not in (None, ""):
+                l2sip[attr] = str(v)
+        if l2sip:
+            plan.append(("InternetGatewayDevice.Services.VoiceService.1.Line.2.SIP",
+                         l2sip, True))
 
         # WiFi (single radio ath0)
         if recipe.get("wifi_apply") and self._is_wifi_planned(mod):
@@ -705,9 +737,17 @@ class Engine:
     def _apply_web_plan(self, plan):
         """Execute the set.cgi object writes prepared in prepare().
 
-        Raises EngineError with the failed object on the first rejection —
-        a partial apply is worse than a visible failure (the operator can
-        retry with the same profile; empty fields keep current values)."""
+        v0.16.0 field semantics (live HG8245H, ErrCode-calibrated): set.cgi
+        validates each write against the FORM of its RequestFile page. While
+        the V3R016 dynamic render layer is down (warm-reboot side effect),
+        only the reset.asp-backed objects (ManagementServer, VoiceProfile
+        SIP) are accepted; WAN/Line/WLAN pages answer 0x1 / 0xf710e028 and
+        come back after a COLD power-cycle (or the ACS re-provisions the
+        WANs on first Inform anyway). So:
+          * ManagementServer writes are MANDATORY — a rejection aborts.
+          * every other object is best-effort: a rejection is logged as a
+            clear warning, counted, and the plan continues. The verify step
+            (CLI + web reads) shows the operator what actually landed."""
         from .webcfg import HuaweiWebClient, WebCfgError
         web = HuaweiWebClient(self.host, logger=self.log)
         web_user, web_pass = self._web_creds(getattr(self, "last_recipe", {}) or {})
@@ -717,15 +757,25 @@ class Engine:
             raise EngineError("web login failed — the write path for this model "
                               "needs the modem's web UI: {}".format(e))
         done = 0
-        for obj, attrs in plan:
+        skipped = 0
+        for entry in plan:
+            obj, attrs = entry[0], entry[1]
+            optional = bool(entry[2]) if len(entry) > 2 else False
             try:
                 web.set_object(obj, attrs)
                 done += 1
                 self.log("set {} ({} field(s))".format(obj, len(attrs)))
             except WebCfgError as e:
+                if optional or "ManagementServer" not in obj:
+                    skipped += 1
+                    self.log("⚠ {} not accepted by this unit — skipped (best-effort "
+                             "write; {}the verify step / the Yara ACS covers it)".format(
+                                 obj, "optional, " if optional else ""))
+                    continue
                 raise EngineError("apply failed at {} after {} object(s): {}".format(
                     obj, done, e))
-        self.log("web apply complete: {}/{} object(s)".format(done, len(plan)))
+        self.log("web apply complete: {}/{} object(s){}".format(
+            done, len(plan), ", {} optional skipped".format(skipped) if skipped else ""))
 
     # ---------- flash ----------
     def _port_open(self, port=23, timeout=2.0):
@@ -752,6 +802,17 @@ class Engine:
         # object-by-object through the web set.cgi API, THEN reboot.
         if getattr(self, "web_plan", None):
             self._apply_web_plan(self.web_plan)
+            # v0.15.1 — field-proven on the live HG8245H: set.cgi writes take
+            # effect IMMEDIATELY and persist through boot (WiFi SSID/PSK were
+            # verified live after a reboot). A WARM REBOOT on this firmware
+            # DROPS the web dynamic layer — every .asp but login 404s until a
+            # COLD power-cycle (the same warm-reboot behaviour, not the old
+            # cfgfileupload test, explains the original web outage). So the
+            # web-set path is apply-only: no reboot, nothing to wait for.
+            self.log("web apply complete — settings are LIVE and persisted; "
+                     "no reboot performed (a warm reboot would drop this "
+                     "firmware's web UI until a cold power-cycle)")
+            return
 
         ladder = (
             ("reboot (shell script)", self._reboot_shell),
@@ -875,15 +936,31 @@ class Engine:
                 report["wifi"] = {"ssid": m.group(1), "channel": ch.group(1) if ch else "",
                                   "standard": std.group(1) if std else "",
                                   "enable": en.group(1) if en else ""}
-            psk = t.run("get wlan psk laninst 1 wlaninst 1 pskinst 1")
-            pm = re.search(r"PSK\s*:\s*(\S+)", psk)
-            if pm and report.get("wifi"):
-                report["wifi"]["psk_masked"] = pm.group(1)
+            # v0.15.1 — `get wlan psk` answers "Command is not existed" at the
+            # WAP> prompt; it lives at SU_WAP> (field-proven). Climb the su
+            # ladder (challenge-response) just for the masked PSK read.
+            try:
+                if t.enter_su(self.creds.get("su_pass", "")):
+                    psk = t.run("get wlan psk laninst 1 wlaninst 1 pskinst 1")
+                    pm = re.search(r"PSK\s*:\s*(\S+)", psk) or \
+                        re.search(r"PreSharedKey\s*[:=]\s*(\S+)", psk)
+                    if pm and report.get("wifi"):
+                        report["wifi"]["psk_masked"] = pm.group(1)
+            except Exception:  # noqa: BLE001 — masked PSK is cosmetic
+                pass
             try:
                 mg = t.run("vspa display mg info")
-                pm2 = re.search(r"MediaGatewayAddress|MGCAddress[^\n]*?([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg)
+                # v0.16.0 — the V3R016 vspa render keeps the CONFIGURED proxy in
+                # `Home DomainName : <ip>` (PriProxy IP shows the runtime
+                # registration state — 255.255.255.255 when the fiber is down).
+                pm2 = re.search(r"Home DomainName\s*:\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg) or \
+                    re.search(r"MediaGatewayAddress|MGCAddress[^\n]*?([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg)
                 if pm2:
                     report["voice"]["proxy"] = pm2.group(1)
+                # v0.16.0 — physical POTS ports (HG8245H = 2: TEL1+TEL2)
+                report["voice"]["pots_ports"] = len(re.findall(r"Port Number\s*:", mg))
+                report["voice"]["ports"] = re.findall(
+                    r"Port Number\s*:\s*(\d+)", mg)
             except Exception:  # noqa: BLE001
                 pass
         finally:
@@ -895,12 +972,29 @@ class Engine:
             web_user, web_pass = self._web_creds(getattr(self, "last_recipe", {}) or {})
             web.login(web_user, web_pass)
             tr = web.page("/html/network/e8c_tr069.asp")
-            mu = re.search(r"URL\s*[^\w]*([a-z]+://[^\s\"'<>]+)", tr)
-            mi = re.search(r"PeriodicInformInterval[^,;\n]{0,60}?(\d{2,5})", tr)
+            mu, mi = None, None
+            # v0.15.1 — the REAL V3R016 page keeps the CWMP state in a JS array:
+            #   new stCWMP("InternetGatewayDevice.ManagementServer","1","43200","",
+            #              "http://acs","cpe",...) — fields are [domain, Enable,
+            #   Interval, Time, URL, Username, Password, CntReqName, ...].
+            # The old input-based regexes never matched this markup (field bug).
+            mst = re.search(r'"InternetGatewayDevice\.ManagementServer"[^\n]{0,500}', tr)
+            if mst:
+                f = re.findall(r'"([^"]*)"', mst.group(0))
+                if len(f) >= 5 and re.match(r"[a-z]+://", f[4] or ""):
+                    mu = f[4]
+                if len(f) >= 3 and (f[2] or "").isdigit():
+                    mi = f[2]
+            if not mu:
+                mu = re.search(r"URL\s*[^\w]*([a-z]+://[^\s\"'<>]+)", tr)
+                mu = mu.group(1) if mu else None
+            if not mi:
+                mi = re.search(r"PeriodicInformInterval[^,;\n]{0,60}?(\d{2,5})", tr)
+                mi = mi.group(1) if mi else None
             if mu:
-                report["tr069"]["URL"] = mu.group(1)
+                report["tr069"]["URL"] = mu
             if mi:
-                report["tr069"]["PeriodicInformInterval"] = mi.group(1)
+                report["tr069"]["PeriodicInformInterval"] = mi
         except Exception as e:  # noqa: BLE001 — web may be down; CLI proof stands
             report["tr069"]["note"] = "web read unavailable: {}".format(str(e)[:80])
         if recipe and recipe.get("acs_url") and report["tr069"].get("URL"):

@@ -106,3 +106,9 @@ OutboundProxy…، UserAgentDomain، RegistrationPeriod، RegisterRetryInterval�
 AuthPassword/URI، CallingFeatures/*) + `RTP` (DSCPMark) و `RTP/X_HW_Extend`
 (DefaultCodec). سرورهای SIP واقعی شبکهٔ یارا/مخابرات در نمونهٔ کالبدشکافی‌شده:
 Proxy = 10.123.101.84 و ثانویه = 10.123.101.79 (پورت 5060/UDP).
+
+### 9.4 دو پورت تلفن (POTS) — v0.16.0
+تأیید میدانی کاربر (۲۰۲۶-۱۰-۰۹): **این مدل دو خروجی تلفن (POTS) دارد** — TEL1 و TEL2. درخت کارخانه فقط یک پورت فیزیکی ثبت کرده است (`PhyInterface NumberOfInstances="1"` با `PhyInterfaceInstance InstanceID="1" InterfaceID="1" PhyPort="0"`) و یک LineInstance واقعی (`PhyReferenceList="1"`)؛ پورت دوم در زمان ساخت خط دوم مهیا می‌شود.
+* baseline باندلی اپ (v0.16.0) هر دو را پیش‌تدارک دارد: `LineInstance InstanceID="2" PhyReferenceList="2"` (ساختار clone خط ۱ با اعتبارنامه‌های خالی) + `PhyInterfaceInstance InstanceID="2" InterfaceID="2" PhyPort="1"` و `NumberOfInstances="2"` — قالب VPI (4294967294) دست‌نخورده می‌ماند. مسیر فلش XML با همین baseline، TEL2 را واقعاً روی دستگاه مهیا می‌کند.
+* نگاشت پروفایل: فیلدهای `line2_enable/phone_number2/auth_user2/auth_pass2/uri2/caller_id2/call_waiting2/hotline_enable2/hotline_number2` (گروه صوت؛ سرورهای SIP بین دو خط مشترک است — سطح VoiceProfile). XmlMod (PHP/Python) خط واقعی دوم را با پیمایش اجداد از خط قالب جدا می‌کند.
+* مدل‌های تک‌پورت خانواده (HG8120C/NZT-8120C/HG8585L): کلیدهای line2 نادیده گرفته می‌شوند — هیچ خط ساختگی‌ای ساخته نمی‌شود.

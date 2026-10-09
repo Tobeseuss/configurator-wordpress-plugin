@@ -344,6 +344,33 @@ class XmlMod:
                 return el
         return None
 
+    @classmethod
+    def _real_line_instances(cls, root):
+        """v0.16.0 — ALL real LineInstance elements, in document order.
+
+        Ownership matters: the 4294967294 template VoiceProfileInstance also
+        contains a LineInstance (its own InstanceID is '1', so checking the
+        line alone is not enough) — lines under a template VPI are excluded
+        by walking up the ancestors. Index 0 = TEL1, index 1 = TEL2 (two-POTS
+        models such as the HG8245H)."""
+        parent = {c: p for p in root.iter() for c in p}
+        lines = []
+        for el in root.iter("LineInstance"):
+            iid = el.get("InstanceID", "")
+            if not iid or iid == "4294967294":
+                continue
+            node = parent.get(el)
+            templated = False
+            while node is not None:
+                if node.tag == "VoiceProfileInstance" and \
+                        node.get("InstanceID", "") == "4294967294":
+                    templated = True
+                    break
+                node = parent.get(node)
+            if not templated:
+                lines.append(el)
+        return lines
+
     @staticmethod
     def _val(group, key, blank_is_none=True):
         """Group value → None when absent (untouched) or empty (keep current)."""
@@ -428,6 +455,40 @@ class XmlMod:
                 if "hotline_number" in v and str(v["hotline_number"]) != "" and "X_HW_HotlineNumber" in cf.attrib:
                     cf.set("X_HW_HotlineNumber", str(v["hotline_number"]))
                     changes.append("Voice: X_HW_HotlineNumber → {}".format(cf.get("X_HW_HotlineNumber")))
+
+        # v0.16.0 — second POTS port (TEL2): models with two phone ports
+        # (HG8245H and friends) carry a second real LineInstance. Keys mirror
+        # line 1 with a `2` suffix. Single-POTS models have one real line —
+        # the block is skipped entirely, nothing is invented.
+        lines = self._real_line_instances(self.root)
+        if len(lines) > 1:
+            line2 = lines[1]
+            en2 = self._bval(v, "line2_enable")
+            if en2 is not None and "Enable" in line2.attrib:
+                line2.set("Enable", "Enabled" if en2 == "1" else "Disabled")
+                changes.append("Voice TEL2: Enable → {}".format(line2.get("Enable")))
+            if "phone_number2" in v and str(v["phone_number2"]) != "" and \
+                    "DirectoryNumber" in line2.attrib:
+                line2.set("DirectoryNumber", str(v["phone_number2"]))
+                changes.append("Voice TEL2: DirectoryNumber → {}".format(line2.get("DirectoryNumber")))
+            lsip2 = line2.find("SIP")
+            if lsip2 is not None:
+                self._set_group_attrs(lsip2, v, {
+                    "AuthUserName": "auth_user2",
+                    "AuthPassword": "auth_pass2",
+                    "URI": "uri2",
+                }, changes, "Voice TEL2")
+            cf2 = line2.find("CallingFeatures")
+            if cf2 is not None:
+                self._set_group_attrs(cf2, v, {
+                    "CallerIDEnable": "caller_id2",
+                    "CallWaitingEnable": "call_waiting2",
+                    "X_HW_HotlineEnable": "hotline_enable2",
+                }, changes, "Voice TEL2")
+                if "hotline_number2" in v and str(v["hotline_number2"]) != "" and \
+                        "X_HW_HotlineNumber" in cf2.attrib:
+                    cf2.set("X_HW_HotlineNumber", str(v["hotline_number2"]))
+                    changes.append("Voice TEL2: X_HW_HotlineNumber → {}".format(cf2.get("X_HW_HotlineNumber")))
         rtp = next(vpi.iter("RTP"), None)
         if rtp is not None:
             self._set_group_attrs(rtp, v, {"DSCPMark": "rtp_dscp"}, changes, "Voice")

@@ -619,6 +619,41 @@ class Configrator_XmlMod {
         }
 
         /**
+         * همهٔ LineInstanceهای واقعی به ترتیب سند — v0.16.0.
+         *
+         * مالکیت مهم است: VoiceProfileInstance قالب (4294967294) هم یک
+         * LineInstance دارد (InstanceID خودش «1» است؛ پس چک خط به‌تنهایی کافی
+         * نیست) — خط‌های زیر VPI قالب با بالا رفتن تا اجداد حذف می‌شوند.
+         * اندیس 0 = TEL1 و اندیس 1 = TEL2 (مدل‌های دوپورت مثل ZG1200-E1 و
+         * HG8245H که baseline هر دو خط real را دارد).
+         *
+         * @return DOMElement[]
+         */
+        private function real_line_instances() {
+                $lines = array();
+                foreach ( $this->root->getElementsByTagName( 'LineInstance' ) as $el ) {
+                        $iid = (string) $el->getAttribute( 'InstanceID' );
+                        if ( '' === $iid || '4294967294' === $iid ) {
+                                continue;
+                        }
+                        $node     = $el->parentNode;
+                        $templated = false;
+                        while ( $node ) {
+                                if ( 'VoiceProfileInstance' === $node->nodeName
+                                        && '4294967294' === (string) $node->getAttribute( 'InstanceID' ) ) {
+                                        $templated = true;
+                                        break;
+                                }
+                                $node = $node->parentNode;
+                        }
+                        if ( ! $templated ) {
+                                $lines[] = $el;
+                        }
+                }
+                return $lines;
+        }
+
+        /**
          * تنظیمات صوت (SIP) — v0.12.0.
          * ساختار از کانفیگ واقعی HG8120C/ZG1200-E1:
          *   VoiceProfileInstance → SIP (سرورها) و Line/LineInstance → SIP (اعتبارنامهٔ خط).
@@ -690,6 +725,37 @@ class Configrator_XmlMod {
                                         'CallWaitingEnable'   => $bool( 'call_waiting' ),
                                         'X_HW_HotlineEnable'  => $bool( 'hotline_enable' ),
                                         'X_HW_HotlineNumber'  => $txt( 'hotline_number' ),
+                                ) );
+                        }
+                }
+                // v0.16.0 — پورت تلفن دوم (TEL2): مدل‌های دوپورت (ZG1200-E1، HG8245H)
+                // در baseline دو خط real دارند. کلیدها آینهٔ خط ۱ با پسوند «2» هستند.
+                // مدل‌های تک‌پورت یک خط real دارند — این بلاک کلاً رد می‌شود و
+                // هیچ چیزی از خود ساخته نمی‌شود (هم‌رفتار مسیر پایتون).
+                $lines = $this->real_line_instances();
+                if ( count( $lines ) > 1 ) {
+                        $line2 = $lines[1];
+                        $en2   = isset( $v['line2_enable'] ) && '' !== (string) $v['line2_enable']
+                                ? ( (int) (bool) $v['line2_enable'] ? 'Enabled' : 'Disabled' ) : null;
+                        $this->set_attrs( $line2, array(
+                                'Enable'          => $en2,
+                                'DirectoryNumber' => $txt( 'phone_number2' ),
+                        ) );
+                        $lsip2 = $this->find_child( $line2, 'SIP' );
+                        if ( $lsip2 ) {
+                                $this->set_attrs( $lsip2, array(
+                                        'AuthUserName' => $txt( 'auth_user2' ),
+                                        'AuthPassword' => $txt( 'auth_pass2' ),
+                                        'URI'          => $txt( 'uri2' ),
+                                ) );
+                        }
+                        $cf2 = $this->find_child( $line2, 'CallingFeatures' );
+                        if ( $cf2 ) {
+                                $this->set_attrs( $cf2, array(
+                                        'CallerIDEnable'     => $bool( 'caller_id2' ),
+                                        'CallWaitingEnable'  => $bool( 'call_waiting2' ),
+                                        'X_HW_HotlineEnable' => $bool( 'hotline_enable2' ),
+                                        'X_HW_HotlineNumber' => $txt( 'hotline_number2' ),
                                 ) );
                         }
                 }

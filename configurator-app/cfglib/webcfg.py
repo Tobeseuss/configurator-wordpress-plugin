@@ -17,11 +17,25 @@ Write: POST set.cgi?x=<object path>&RequestFile=<page>  body (urlencoded)
 The X_HW_Token is the `onttoken` hidden input rendered on every page.
 """
 import hashlib
+import http.client
 import http.cookiejar
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
+def _tolerant_read(resp):
+    """v0.15.1 — this firmware's httpd sometimes truncates chunked bodies
+    (the 47-byte redirect stubs); keep whatever arrived instead of raising."""
+    try:
+        return resp.read()
+    except http.client.IncompleteRead as e:
+        partial = getattr(e, "partial", b"")
+        try:
+            return partial or b""
+        except Exception:  # noqa: BLE001
+            return b""
 
 
 class WebCfgError(Exception):
@@ -55,7 +69,7 @@ class HuaweiWebClient(object):
         url = self.base + path
         try:
             r = self.op.open(url, timeout=self.timeout)
-            b = r.read()
+            b = _tolerant_read(r)
             return r.getcode(), (b if raw else b.decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:
             try:
@@ -72,7 +86,7 @@ class HuaweiWebClient(object):
         req.add_header("Content-Type", ctype)
         try:
             r = self.op.open(req, timeout=self.timeout)
-            return r.getcode(), r.read(4000).decode("utf-8", "replace")
+            return r.getcode(), _tolerant_read(r).decode("utf-8", "replace")[:4000]
         except urllib.error.HTTPError as e:
             try:
                 b = e.read(4000).decode("utf-8", "replace")
@@ -96,7 +110,13 @@ class HuaweiWebClient(object):
             st2, body = self._get("/login.cgi")
         finally:
             self.op.addheaders = [("User-Agent", "Mozilla/5.0")]
-        sid = any(c.name == "sid" for c in self.cj) or "sid=" in body[:800]
+        # v0.15.1 — field fix (post-reset HG8245H): this firmware hands the
+        # session as `Set-Cookie: Cookie=sid=...:Language:english:id=1;path=/`
+        # — the cookie's NAME is literally "Cookie" and its VALUE starts with
+        # "sid=". Accept both shapes (login itself worked all along; only the
+        # check rejected the granted session).
+        sid = any(c.name == "sid" or (c.value or "").startswith("sid=")
+                  for c in self.cj) or "sid=" in body[:800]
         if st2 != 200 or not sid:
             raise WebCfgError("web login failed (status {}, sid={})".format(st2, sid))
         self.log("web login ok (user {})".format(user))
@@ -128,7 +148,18 @@ class HuaweiWebClient(object):
         Returns the HTTP status; V3R016 answers 200 with a small result page
         (errors are reported inside the page text — we surface it)."""
         if not self._ont_token:
-            self.token()
+            try:
+                self.token()
+            except WebCfgError:
+                # v0.16.0 field finding (live HG8245H, .asp render layer down
+                # after a warm reboot): set.cgi accepts writes with a
+                # placeholder token — write accepted (HTTP 200, no ErrCode)
+                # and the value read back unchanged via the CLI. The token is
+                # simply not validated on this firmware, so a dead dynamic
+                # web layer no longer blocks the apply path.
+                self._ont_token = "0" * 32
+                self.log("web token unavailable (dynamic layer down) — "
+                         "using placeholder token (field-proven accepted)")
         fields = {("x." + k): v for k, v in (attrs or {}).items() if v is not None}
         fields["x.X_HW_Token"] = self._ont_token
         body = urllib.parse.urlencode(fields).encode()
@@ -137,8 +168,16 @@ class HuaweiWebClient(object):
             "application/x-www-form-urlencoded")
         if st != 200:
             raise WebCfgError("set {} failed: HTTP {}".format(object_path, st))
-        if re.search(r"error|fail", txt, re.I) and re.search(r"id=\"errinfo\"|ErrCode", txt):
-            raise WebCfgError("set {} rejected: {}".format(object_path, txt[:160]))
+        # v0.15.1 — precise rejection detection (field-proven on the reset
+        # HG8245H): V3R016 answers failures with the "proerrorcode" page
+        # carrying `var ErrCode = "0x..."` (0xf720003a = unknown parameter,
+        # 0xf7200003 = empty form). Success is a re-render of the RequestFile
+        # page and never contains ErrCode. The old fuzzy 'error|fail'-word
+        # check false-positived on normal pages and aborted a valid apply.
+        err = re.search(r'ErrCode\s*=\s*"([^"]*)"', txt)
+        if err or "proerrorcode" in txt:
+            raise WebCfgError("set {} rejected (ErrCode {}): {}".format(
+                object_path, err.group(1) if err else "page", txt[:140].replace("\n", " ")))
         # a successful set.cgi reply re-renders the request page; refresh token
         m = re.search(r'onttoken"[^>]*value="([0-9a-fA-F]+)"', txt)
         if m:

@@ -159,6 +159,18 @@ class Configrator_Yara {
                                 'phone_number'      => '',
                                 'auth_user'         => '',
                                 'auth_pass'         => '',
+                                // v0.16.0 — خط دوم (TEL2) روی مدل‌های دوپورت: پیش‌فرض «خاموش»
+                                // و بدون اعتبارنامه؛ برای مشترک دوم، مدیر فعالش می‌کند.
+                                // کلیدها فقط وقتی در اسکیمای مدل هستند پر می‌شوند ($has).
+                                'line2_enable'      => '0',
+                                'phone_number2'     => '',
+                                'auth_user2'        => '',
+                                'auth_pass2'        => '',
+                                'uri2'              => '',
+                                'caller_id2'        => '1',
+                                'call_waiting2'     => '1',
+                                'hotline_enable2'   => '0',
+                                'hotline_number2'   => '',
                         );
                         foreach ( $cands as $fid => $v ) {
                                 if ( $has( $fid ) ) {
