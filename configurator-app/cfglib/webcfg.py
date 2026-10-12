@@ -167,32 +167,45 @@ class HuaweiWebClient(object):
         return ("dead", "HTTP {}".format(st))
 
     # -------------------------------------------------------------- set ---
-    def set_object(self, object_path, attrs, request_file="html/management/reset.asp"):
-        """POST set.cgi?x=<object> with x.<attr>=<value> pairs.
-
-        Returns the HTTP status; V3R016 answers 200 with a small result page
-        (errors are reported inside the page text — we surface it)."""
+    def _ensure_token(self):
+        """v0.16.0 field finding (live HG8245H): set.cgi accepts writes with a
+        placeholder token when the dynamic render layer is down — the token
+        is simply not validated on this firmware."""
         if not self._ont_token:
             try:
                 self.token()
             except WebCfgError:
-                # v0.16.0 field finding (live HG8245H, .asp render layer down
-                # after a warm reboot): set.cgi accepts writes with a
-                # placeholder token — write accepted (HTTP 200, no ErrCode)
-                # and the value read back unchanged via the CLI. The token is
-                # simply not validated on this firmware, so a dead dynamic
-                # web layer no longer blocks the apply path.
                 self._ont_token = "0" * 32
                 self.log("web token unavailable (dynamic layer down) — "
                          "using placeholder token (field-proven accepted)")
-        fields = {("x." + k): v for k, v in (attrs or {}).items() if v is not None}
+
+    def set_objects(self, groups, request_file="html/management/reset.asp"):
+        """POST set.cgi with ONE OR MORE object prefixes (v0.16.3).
+
+        groups: [(prefix, object_path, attrs), ...] — e.g. the modem's own WAN
+        page posts  y=<WAN object>  together with  z=<WAN object>.X_HW_LANBIND
+        (the port-binding child) in a single request, with fields named
+        "<prefix>.<attr>" and the token as x.X_HW_Token (live-captured from
+        html/common/wan_control.html FillSysForm + wan.asp OnEditApply).
+        Returns the HTTP status; V3R016 answers 200 with a small result page
+        (errors are reported inside the page text — we surface it)."""
+        if not groups:
+            raise WebCfgError("set: no object groups given")
+        self._ensure_token()
+        fields = {}
+        for prefix, obj, attrs in groups:
+            for k, v in (attrs or {}).items():
+                if v is not None:
+                    fields["{}.{}".format(prefix, k)] = str(v)
         fields["x.X_HW_Token"] = self._ont_token
+        q = "&".join("{}={}".format(prefix, urllib.parse.quote(obj))
+                     for prefix, obj, _ in groups)
         body = urllib.parse.urlencode(fields).encode()
-        st, txt = self._post("/set.cgi?x={}&RequestFile={}".format(
-            urllib.parse.quote(object_path), request_file), body,
-            "application/x-www-form-urlencoded")
+        st, txt = self._post("/set.cgi?{}&RequestFile={}".format(q, request_file),
+                             body, "application/x-www-form-urlencoded")
         if st != 200:
-            raise WebCfgError("set {} failed: HTTP {}".format(object_path, st))
+            raise WebCfgError("set {} failed: HTTP {}".format(
+                groups[0][1], st))
         # v0.15.1 — precise rejection detection (field-proven on the reset
         # HG8245H): V3R016 answers failures with the "proerrorcode" page
         # carrying `var ErrCode = "0x..."` (0xf720003a = unknown parameter,
@@ -202,12 +215,19 @@ class HuaweiWebClient(object):
         err = re.search(r'ErrCode\s*=\s*"([^"]*)"', txt)
         if err or "proerrorcode" in txt:
             raise WebCfgError("set {} rejected (ErrCode {}): {}".format(
-                object_path, err.group(1) if err else "page", txt[:140].replace("\n", " ")))
+                groups[0][1], err.group(1) if err else "page",
+                txt[:140].replace("\n", " ")))
         # a successful set.cgi reply re-renders the request page; refresh token
         m = re.search(r'onttoken"[^>]*value="([0-9a-fA-F]+)"', txt)
         if m:
             self._ont_token = m.group(1)
         return st
+
+    def set_object(self, object_path, attrs, request_file="html/management/reset.asp"):
+        """POST set.cgi?x=<object> with x.<attr>=<value> pairs (single-object
+        form — kept for the management/WLAN/voice writes that are field-proven
+        on this firmware)."""
+        return self.set_objects([("x", object_path, attrs)], request_file=request_file)
 
     # ----------------------------------------------------------- reboot ---
     def reboot(self):

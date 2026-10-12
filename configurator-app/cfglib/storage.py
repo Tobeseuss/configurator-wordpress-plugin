@@ -83,55 +83,94 @@ class Storage:
     # app restarts. The store also backfills itself once from the existing
     # serial-keyed backup bundles, so units configured in PAST sessions are
     # protected immediately. Manual Apply/Detect are never blocked.
+    #
+    # v0.16.3 — PROFILE-AWARE guard. Field report: after profile edits on the
+    # panel (voice purge 0.16.1, WAN binding 0.16.2) the operator WANTED the
+    # modems re-provisioned, but the plain serial set silently skipped every
+    # one of them ("modems no longer configure at all"). The store now keeps
+    # {serial: {"fp": <profile fingerprint>, "at": <iso>}} and the watcher
+    # skips a serial ONLY when its stored fingerprint equals the fingerprint
+    # of the profile the auto-apply would use right now. Legacy entries
+    # (plain serial list / empty fingerprint, incl. every backfilled serial)
+    # are re-provisioned ONCE, then remembered with the live fingerprint.
     APPLIED_SERIALS_KEY = "applied_serials"
     APPLIED_BACKFILL_KEY = "applied_serials_backfilled"
 
-    def applied_serials(self):
-        """Persistent set of serial numbers already auto-configured."""
-        raw = self.get_setting(self.APPLIED_SERIALS_KEY, [])
+    def _applied_raw(self):
+        raw = self.get_setting(self.APPLIED_SERIALS_KEY, {})
         if isinstance(raw, str):
             try:
                 raw = json.loads(raw)
             except ValueError:
                 raw = [s.strip() for s in raw.split(",") if s.strip()]
-        out = set()
-        for s in raw if isinstance(raw, list) else []:
-            s = str(s).strip().upper()
-            if s:
-                out.add(s)
+        return raw
+
+    def applied_marks(self):
+        """Persistent {serial: {"fp": str, "at": str}} map (v0.16.3).
+        Accepts every legacy shape (plain list / comma string / dict)."""
+        raw = self._applied_raw()
+        out = {}
+        if isinstance(raw, list):  # v0.16.1 legacy — plain serials, no fingerprint
+            for s in raw:
+                s = str(s).strip().upper()
+                if s:
+                    out[s] = {"fp": "", "at": ""}
+        elif isinstance(raw, dict):
+            for s, v in raw.items():
+                s = str(s).strip().upper()
+                if not s:
+                    continue
+                if isinstance(v, dict):
+                    out[s] = {"fp": str(v.get("fp") or ""), "at": str(v.get("at") or "")}
+                else:
+                    out[s] = {"fp": "", "at": ""}
         return out
 
-    def remember_applied_serial(self, serial):
-        """Record a serial whose settings were applied successfully."""
+    def applied_serials(self):
+        """Set of serial numbers already auto-configured (any fingerprint)."""
+        return set(self.applied_marks().keys())
+
+    def remember_applied_serial(self, serial, profile_fp=""):
+        """Record a serial whose settings were applied successfully —
+        together with the fingerprint of the profile that was applied so a
+        later profile edit can be told apart from an unchanged re-plug."""
         serial = (serial or "").strip().upper()
         if not serial:
             return
-        cur = self.applied_serials()
-        cur.add(serial)
-        self.set_setting(self.APPLIED_SERIALS_KEY, sorted(cur))
+        import datetime
+        marks = self.applied_marks()
+        marks[serial] = {
+            "fp": str(profile_fp or ""),
+            "at": datetime.datetime.now().isoformat(timespec="seconds"),
+        }
+        self.set_setting(self.APPLIED_SERIALS_KEY, marks)
 
     def forget_applied_serials(self):
         """Operator re-arm: clear the persistent auto-apply memory."""
-        self.set_setting(self.APPLIED_SERIALS_KEY, [])
+        self.set_setting(self.APPLIED_SERIALS_KEY, {})
 
     def backfill_applied_serials(self):
         """One-time: seed the store from existing backup bundle filenames
         (bundle-<SERIAL>-<ts>.zip). Backups are keyed by serial since v0.10.0,
-        so every modem configured before this feature is covered."""
+        so every modem configured before this feature is covered. v0.16.3 —
+        backfilled serials carry an EMPTY fingerprint: the next auto-apply
+        re-provisions them once with the current profile and remembers the
+        fingerprint from then on (a bare serial can never prove the modem
+        still matches the latest profile)."""
         if self.get_setting(self.APPLIED_BACKFILL_KEY):
             return 0
         added = 0
-        cur = self.applied_serials()
+        marks = self.applied_marks()
         import re as _re
         for p in self.backups.glob("bundle-*.zip"):
             m = _re.match(r"bundle-([0-9A-Za-z\-]+?)-\d{8}-\d{6}\.zip$", p.name)
             if m:
                 s = m.group(1).upper()
-                if s not in cur and _re.match(r"^[0-9A-F]{8,}$", s):
-                    cur.add(s)
+                if s not in marks and _re.match(r"^[0-9A-F]{8,}$", s):
+                    marks[s] = {"fp": "", "at": ""}
                     added += 1
-        if cur:
-            self.set_setting(self.APPLIED_SERIALS_KEY, sorted(cur))
+        if marks:
+            self.set_setting(self.APPLIED_SERIALS_KEY, marks)
         self.set_setting(self.APPLIED_BACKFILL_KEY, 1)
         return added
 

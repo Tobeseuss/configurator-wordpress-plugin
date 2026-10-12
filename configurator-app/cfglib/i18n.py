@@ -101,6 +101,9 @@ _STRINGS = {
     "auto_skip_fmt": "⏭ {model} (serial {serial}) is already configured — auto-apply skipped; manual Apply is still available",
     "rearm_auto": "Re-arm auto-apply memory (allow auto-config again)",
     "rearm_done_fmt": "↺ Auto-apply memory cleared — {n} serial(s) released for auto-configuration again",
+    # v0.16.3 — profile-aware guard + web-set cold-cycle note
+    "auto_reapply_fmt": "↺ {serial}: the profile changed since its last configuration — re-provisioning with the updated profile",
+    "webset_cold_cycle_fmt": "ℹ Settings were applied through this model's web service — before the NEXT auto-configure of this modem, power-cycle it once (unplug 10s) so its web layer is up",
     "watcher_down": "Modem disconnected — auto-apply re-armed for the next connection",
     "serial_fmt": "Serial: {serial}",
     "install_form_title": "Modem installation info",

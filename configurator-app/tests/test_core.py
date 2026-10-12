@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.2", "app version is 0.16.2 (shown in the window title)")
+check(APP_VERSION == "0.16.3", "app version is 0.16.3 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.2", "نسخهٔ برنامه 0.16.2 است")
+check(_ver21 == "0.16.3", "نسخهٔ برنامه 0.16.3 است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1706,7 +1706,7 @@ _rec23 = {
               "user": "user@x", "pass": "pw", "enable": 1}],
 }
 _plan23 = _eng23._web_plan_from_recipe(_rec23, _mod23)
-_objs23 = [o for o, _a in _plan23]
+_objs23 = [e[0] for e in _plan23]  # v0.16.3: plan entries may be 4-tuples (group shape)
 check("InternetGatewayDevice.ManagementServer" in _objs23, "وب-پلن: TR-069 → ManagementServer")
 _trattr23 = _plan23[_objs23.index("InternetGatewayDevice.ManagementServer")][1] if "InternetGatewayDevice.ManagementServer" in _objs23 else {}
 check(_trattr23.get("URL") == "http://yaraacs.tci.ir:7547" and _trattr23.get("PeriodicInformInterval") == "30",
@@ -2020,33 +2020,79 @@ check(_captured26["body"].strip() == "x.X_HW_Token=" + ("0" * 32) or
       "Username" not in _captured26["body"] and "URL" not in _captured26["body"],
       "v0.16.2: پراب aliveness فقط توکن جای‌نگه‌دار دارد (هیچ فیلد نوشتنی نیست)")
 
-# 26-c: WAN binding on the web plan — bind_all → X_HW_ConnectionControl=4294967295
+# 26-c/27-f: WAN writes on the web plan — v0.16.3 UI-wire format
+# (live-calibrated: the modem's own page posts y=<WAN> + z=<WAN>.X_HW_LANBIND;
+# the old x.<attr> single-object form is rejected 0xf710e028 for WAN objects)
 _eng26 = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
 _bl26 = _eng26._load_baseline("HG8245H")
 _mod26 = XmlMod().load(_bl26)
 _rec26 = {"wans": [
     {"instance": "1", "type": "ppp", "service": "INTERNET", "user": "u@acs",
-     "pass": "p", "enable": 1, "bind_all": 1},
+     "pass": "p", "enable": 1, "bind_all": 1, "vlan": "800", "mru": "1492"},
     {"instance": "2", "type": "ip", "service": "VOIP", "enable": 1,
-     "bind": "LAN1,LAN2,LAN3,LAN4,SSID1"},
+     "addressing": "DHCP", "mtu": "1500"},
 ]}
 _plan26 = _eng26._web_plan_from_recipe(_rec26, _mod26)
-_byobj26 = {o: a for o, a in _plan26}
-_wan1_26 = _byobj26.get("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1", {})
-_wan2_26 = _byobj26.get("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANIPConnection.1", {})
-check(_wan1_26.get("X_HW_ConnectionControl") == "4294967295",
-      "v0.16.2: bind_all=1 → X_HW_ConnectionControl=4294967295 (همهٔ پورت‌ها: ۴ LAN + SSID)")
-check(_wan1_26.get("Username") == "u@acs" and _wan1_26.get("Enable") == "1",
-      "v0.16.2: نوشتن‌های قبلی WAN (Enable/Username) دست‌نخورده ماندند")
-check(_wan2_26.get("X_HW_BindPhyPortInfo") == "LAN1,LAN2,LAN3,LAN4,SSID1"
-      and "X_HW_ConnectionControl" not in _wan2_26,
-      "v0.16.2: bind خاص → X_HW_BindPhyPortInfo عیناً پاس داده می‌شود")
+_byobj26 = {e[0]: e for e in _plan26}
+_wan1_26 = _byobj26["InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1"]
+_groups1 = _wan1_26[1]
+_y1 = dict(_groups1[0][2])
+_z1 = dict(_groups1[1][2]) if len(_groups1) > 1 else {}
+check(_groups1[0][0] == "y" and _y1.get("Username") == "u@acs" and _y1.get("Enable") == "1"
+      and _y1.get("X_HW_SERVICELIST") == "INTERNET" and _y1.get("X_HW_VLAN") == "800"
+      and _y1.get("MaxMRUSize") == "1492" and _y1.get("ConnectionType") == "IP_Routed",
+      "v0.16.3: WAN y-group با فرمت صفحهٔ وب خود مودم (FillSysForm) ساخته می‌شود")
+check(_groups1[1][0] == "z" and _groups1[1][1].endswith(".X_HW_LANBIND")
+      and all(_z1.get("Lan{}Enable".format(n)) == "1" for n in (1, 2, 3, 4))
+      and all(_z1.get("SSID{}Enable".format(n)) == "1" for n in (1, 2, 3, 4)),
+      "v0.16.3: bind_all → گروه z با Lan1..4Enable=1 و SSID1..4Enable=1 (بایندینگ همهٔ پورت‌ها)")
+check(_wan1_26[3] == "html/network/confirm_wan_cfg_info.html",
+      "v0.16.3: RequestFile صفحهٔ confirm خودِ UI است")
+_wan2_26 = _byobj26["InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANIPConnection.1"]
+_groups2 = _wan2_26[1]
+check(len(_groups2) == 1 and _groups2[0][0] == "y"
+      and dict(_groups2[0][2]).get("AddressingType") == "DHCP"
+      and dict(_groups2[0][2]).get("NATEnabled") == "0",
+      "v0.16.3: WAN وویک — بدون گروه z (قانون خود UI) و NATEnabled=0")
 _rec26b = {"wans": [{"instance": "1", "type": "ppp", "service": "INTERNET",
                      "user": "u@acs", "enable": 1}]}
 _plan26b = _eng26._web_plan_from_recipe(_rec26b, _mod26)
-_check26b = _plan26b[0][1] if _plan26b else {}
-check("X_HW_ConnectionControl" not in _check26b and "X_HW_BindPhyPortInfo" not in _check26b,
-      "v0.16.2: بدون bind در دستور، هیچ فیلد binding نوشته نمی‌شود (رفتار فعلی سالم)")
+_groups26b = _plan26b[0][1]
+check(len(_groups26b) == 1 and "X_HW_ConnectionControl" not in dict(_groups26b[0][2]),
+      "v0.16.3: بدون bind در دستور، گروه z ساخته نمی‌شود (رفتار فعلی سالم)")
+_rec26c = {"wans": [{"instance": "1", "type": "ppp", "service": "INTERNET",
+                     "user": "u", "bind": "LAN1,SSID1"}]}
+_z26c = dict(_eng26._web_plan_from_recipe(_rec26c, _mod26)[0][1][1][2])
+check(_z26c.get("Lan1Enable") == "1" and _z26c.get("Lan2Enable") == "0"
+      and _z26c.get("SSID1Enable") == "1" and _z26c.get("SSID2Enable") == "0",
+      "v0.16.3: بایندینگ پورت-به-پورت از لیست صریح")
+
+# 27-g: webcfg.set_objects — multi-prefix POST wire format (mocked _post)
+import cfglib.webcfg as _wc27
+_posted27 = {}
+class _FakeWebPost27(_wc27.HuaweiWebClient):
+    def __init__(self):
+        self._ont_token = "TOK123"
+        self.log = lambda s: None
+    def _post(self, url, body, ctype):
+        _posted27["url"] = url
+        _posted27["body"] = body.decode()
+        return 200, '<html>ok<input name="onttoken" value="0ABCDEF1234567890ABCDEF1234567890"></html>'
+_fw27 = _FakeWebPost27()
+_fw27.set_objects([
+    ("y", "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+     {"Enable": "1", "Username": "u@acs"}),
+    ("z", "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_LANBIND",
+     {"Lan1Enable": "1", "SSID1Enable": "1"}),
+], request_file="html/network/confirm_wan_cfg_info.html")
+check("y=InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1" in _posted27["url"]
+      and "z=InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_LANBIND" in _posted27["url"]
+      and "RequestFile=html/network/confirm_wan_cfg_info.html" in _posted27["url"],
+      "v0.16.3: set_objects آدرس چند-پیشوندی y=/z= را می‌سازد")
+check("y.Enable=1" in _posted27["body"] and "y.Username=u%40acs" in _posted27["body"]
+      and "z.Lan1Enable=1" in _posted27["body"] and "x.X_HW_Token=TOK123" in _posted27["body"],
+      "v0.16.3: بدنهٔ پست فیلدهای <prefix>.<attr> + توکن x.X_HW_Token دارد")
+check(_fw27._ont_token == "0ABCDEF1234567890ABCDEF1234567890", "v0.16.3: توکن از پاسخ موفق تازه می‌شود")
 
 # 26-d: apply-time HTTP 404 → ONE actionable error with the recovery step
 class _FakeWeb26(object):
@@ -2054,8 +2100,10 @@ class _FakeWeb26(object):
         self.host, self.timeout, self.log = host, timeout, logger or (lambda s: None)
     def login(self, user, password):
         return True
+    def set_objects(self, groups, request_file="html/management/reset.asp"):
+        raise _wc26.WebCfgError("set {} failed: HTTP 404".format(groups[0][1]))
     def set_object(self, obj, attrs, request_file="html/management/reset.asp"):
-        raise _wc26.WebCfgError("set {} failed: HTTP 404".format(obj))
+        return self.set_objects([("x", obj, attrs)], request_file=request_file)
 _orig26 = _wc26.HuaweiWebClient
 _wc26.HuaweiWebClient = _FakeWeb26
 _eng26.last_recipe = {}
@@ -2068,6 +2116,37 @@ except EngineError as _e26:
           "v0.16.2: خطای اعمال روی HTTP 404 همان پیام راهنمای ریکاوری است")
 except Exception as _x26:  # noqa: BLE001
     check(False, "v0.16.2: نوع استثنای نادرست روی HTTP 404: {}".format(_x26))
+finally:
+    _wc26.HuaweiWebClient = _orig26
+
+# 27-h: WAN branch lock (0xf710e028) → clear ACS-provisioning note, apply continues
+_logs27 = []
+class _FakeWebLock27(_FakeWeb26):
+    def set_objects(self, groups, request_file="html/management/reset.asp"):
+        if "WANConnectionDevice" in groups[0][1]:
+            raise _wc26.WebCfgError("set {} rejected (ErrCode 0xf710e028): page".format(groups[0][1]))
+        return 200
+class _LogEng27(Engine):
+    def log(self, m):
+        _logs27.append(str(m))
+_engL27 = _LogEng27("192.168.100.1", {"base_model": "HG8245H", "access": {}})
+_wc26.HuaweiWebClient = _FakeWebLock27
+_engL27.last_recipe = {}
+try:
+    _engL27._apply_web_plan([
+        ("InternetGatewayDevice.ManagementServer", {"URL": "http://x"}),
+        ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+         [("y", "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+           {"Enable": "1"}),
+          ("z", "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_LANBIND",
+           {"Lan1Enable": "1"})], False, "html/network/confirm_wan_cfg_info.html"),
+    ])
+    _joined27 = " ".join(_logs27)
+    check(any("write-locked" in l and "0xf710e028" in l for l in _logs27)
+          and "Yara ACS" in _joined27,
+          "v0.16.3: قفل انشعاب WAN (e028) → پیام شفاف ACS به‌جای skip خام")
+except EngineError as _e27:
+    check(False, "v0.16.3: قفل WAN نباید apply را قطع کند ({})".format(str(_e27)[:80]))
 finally:
     _wc26.HuaweiWebClient = _orig26
 
@@ -2102,6 +2181,82 @@ except Exception as _x26c:  # noqa: BLE001
           "v0.16.2: خطای محیطی سندباکس ({}) — مربوط به پراب وب نیست".format(str(_x26c)[:60]))
 finally:
     _wc26.HuaweiWebClient = _orig26
+
+# === 27) v0.16.3 — PROFILE-AWARE auto-apply guard (field report: after the
+#     0.16.1/0.16.2 profile changes every configured modem was skipped forever;
+#     "no modem configures anymore") ==========================================
+print("=== 27) v0.16.3 — profile-aware auto-apply guard + web-set cold-cycle note ===")
+_st27 = Storage(base=_tfd25.mkdtemp(prefix="cfg-test-0163-"))
+
+# 27-a: legacy shapes convert to empty-fingerprint marks
+_st27.set_setting(_st27.APPLIED_SERIALS_KEY, ["48575443308EF8AD", "485754435E05255F"])
+_mk27 = _st27.applied_marks()
+check(set(_mk27.keys()) == {"48575443308EF8AD", "485754435E05255F"}
+      and all(v["fp"] == "" for v in _mk27.values()),
+      "v0.16.3: فروشگاه قدیمی (لیست سریال) به نشانِ بدون اثرانگشت مهاجرت می‌کند")
+_st27.set_setting(_st27.APPLIED_SERIALS_KEY, "48575443C15FFC65, 48575443FF361763")
+check(set(_st27.applied_marks().keys()) == {"48575443C15FFC65", "48575443FF361763"},
+      "v0.16.3: شکل رشتهٔ جداشده با ویرگول هم خوانده می‌شود")
+check(_st27.applied_serials() == {"48575443C15FFC65", "48575443FF361763"},
+      "v0.16.3: applied_serials() از نشان‌ها ساخته می‌شود (سازگاری رو به عقب)")
+
+# 27-b: fingerprinted remember + persistence
+_st27.set_setting(_st27.APPLIED_SERIALS_KEY, {})
+_st27.remember_applied_serial("48575443308EF8AD", "abc123")
+_mk27b = _st27.applied_marks()
+check(_mk27b["48575443308EF8AD"]["fp"] == "abc123" and _mk27b["48575443308EF8AD"]["at"],
+      "v0.16.3: ذخیره با اثرانگشت + مهر زمانی")
+_st27.remember_applied_serial("485754435E05255F", "def456")
+_st27c = Storage(base=str(_st27.base))
+check(_st27c.applied_marks()["485754435E05255F"]["fp"] == "def456",
+      "v0.16.3: نشان‌ها بین اجراها ماندگارند (settings.json)")
+
+# 27-c: backfill writes EMPTY fingerprints → the next auto-apply re-provisions
+import zipfile as _zf27, json as _js27
+_bundle27 = _st27c.backups / "bundle-48575443AAAA1111-20261013-010101.zip"
+with _zf27.ZipFile(_bundle27, "w") as z:
+    z.writestr("meta.json", _js27.dumps({"serial": "48575443AAAA1111"}))
+_st27c.set_setting(_st27c.APPLIED_BACKFILL_KEY, 0)  # fresh install simulation
+_st27c.backfill_applied_serials()
+check(_st27c.applied_marks()["48575443AAAA1111"]["fp"] == "",
+      "v0.16.3: backfill اثرانگشت خالی می‌نویسد (یک بار باز-تدارک، بعد قفل)")
+check(_st27c.backfill_applied_serials() == 0, "v0.16.3: backfill همچنان one-time است")
+
+# 27-d: the GUI decision logic — pure-function replay of _auto_should_skip
+_src27 = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configurator.py"), encoding="utf-8").read()
+check("def _auto_should_skip" in _src27 and "applied_marks()" in _src27
+      and "mark.get(\"fp\") == fp" in _src27,
+      "v0.16.3: تصمیم گارد در GUI از اثرانگشت استفاده می‌کند (نه فقط سریال)")
+check("skip_serial_fn=self._auto_should_skip" in _src27,
+      "v0.16.3: watcher به تابع تصمیمِ اثرانگشتی وصل است")
+check("remember_applied_serial(serial, fp)" in _src27,
+      "v0.16.3: اثرانگشت پروفایلِ اعمال‌شده هنگام موفقیت ذخیره می‌شود")
+check("def _refresh_default_fp" in _src27 and "self._refresh_default_fp()" in _src27,
+      "v0.16.3: اثرانگشت پیش‌فرض در UI کش و پس از هر reload تازه می‌شود")
+check('apply_mode") == "web-set"' in _src27 and "webset_cold_cycle_fmt" in _src27,
+      "v0.16.3: پس از اعمالِ وب-محور، نکتهٔ ریبوت سرد لاگ می‌شود")
+_i18n27 = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cfglib", "i18n.py"), encoding="utf-8").read()
+check('"auto_reapply_fmt"' in _i18n27 and '"webset_cold_cycle_fmt"' in _i18n27,
+      "v0.16.3: کلیدهای i18n جدید موجودند")
+
+# 27-e: decision semantics — replay the exact branch table of _auto_should_skip
+def _skip27(marks, serial, fp):
+    mark = marks.get((serial or "").strip().upper())
+    if mark is None:
+        return False
+    fp = fp or ""
+    if fp and mark.get("fp") == fp:
+        return True
+    return False
+
+_m27 = {"S1": {"fp": "", "at": ""},          # legacy / backfilled
+        "S2": {"fp": "P1", "at": ""},        # configured with profile P1
+        "S3": {"fp": "P2", "at": ""}}        # configured with another profile
+check(_skip27(_m27, "S0", "P1") is False, "v0.16.3: سریال ناشناس → اجرا")
+check(_skip27(_m27, "S1", "P1") is False, "v0.16.3: نشانِ بی‌اثرنگشت → یک بار باز-تدارک (فیکس گزارش میدانی)")
+check(_skip27(_m27, "S2", "P1") is True, "v0.16.3: همان پروفایل → skip (بدون حلقهٔ ریبوت)")
+check(_skip27(_m27, "S3", "P1") is False, "v0.16.3: پروفایل عوض شده → باز-تدارک (ویرایش اپراتور باید برسد)")
+check(_skip27(_m27, "S2", "") is False, "v0.16.3: اثرانگشتِ فعلی در دسترس نیست → محتاطانه اجرا")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

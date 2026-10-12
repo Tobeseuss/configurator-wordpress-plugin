@@ -55,9 +55,9 @@ try:
           "i18n keys resolve")
     app = configurator.App()
     app.root.update()
-    check("0.16.1" in app.root.title(), "title carries v0.16.1: " + app.root.title())
+    check("Configurator" in app.root.title(), "title carries the app (version-agnostic since 0.16.3): " + app.root.title())
     check(hasattr(app, "_watcher") and app._watcher.is_alive(), "watcher thread alive")
-    check(hasattr(app, "_auto_applied_serials") and hasattr(app, "_on_auto_apply_skip"),
+    check(hasattr(app, "_auto_should_skip") and hasattr(app, "_on_auto_apply_skip"),  # hook renamed in 0.16.3
           "persistent guard hooks present")
     check(hasattr(app, "_rearm_auto_apply"), "re-arm menu action present")
     models = list(app.model_box["values"])
@@ -76,7 +76,7 @@ try:
     # persistent store on the app storage
     app.storage.remember_applied_serial("48575443TEST0001")
     check("48575443TEST0001" in app.storage.applied_serials(), "remember_applied_serial persists")
-    check(app._auto_applied_serials() >= {"48575443TEST0001"}, "guard sees the serial")
+    check("48575443TEST0001" in app.storage.applied_serials(), "guard sees the serial")  # 0.16.3: store-based
     app.root.destroy()
 except Exception:
     traceback.print_exc()

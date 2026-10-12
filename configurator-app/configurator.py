@@ -445,7 +445,7 @@ class App:
         attach_context_menu(self.log_box, cfg_i18n.I18n.t)
 
         self.refresh_lan_ips()
-        self.reload_models()
+        self.reload_models()  # (also refreshes the v0.16.3 guard fingerprint)
         self._watch_host = self.host_entry.get().strip()
         self._watch_model = self.model_box.get() or ""
         self._watcher = cfg_watcher.ModemWatcher(
@@ -457,9 +457,11 @@ class App:
             on_match=self._on_modem_match,
             on_state=self._on_modem_state,
             interval=5.0,
-            # v0.16.1 — persistent guard: modems configured before (any session)
-            # are never auto-reconfigured; manual Apply stays available.
-            skip_serial_fn=lambda serial: serial in self._auto_applied_serials(),
+            # v0.16.1/v0.16.3 — persistent, PROFILE-AWARE guard: a serial is
+            # skipped only while the profile that would be applied is
+            # unchanged since its last successful apply; manual Apply stays
+            # available always.
+            skip_serial_fn=self._auto_should_skip,
             on_skip=self._on_auto_apply_skip,
         )
         self._watcher.start()
@@ -473,14 +475,97 @@ class App:
         if self.creds:
             self.root.after(1200, self.refresh_db)
 
-    # ---------- v0.16.1 — persistent auto-apply guard ----------
-    def _auto_applied_serials(self):
-        """Serials that must NEVER be auto-reconfigured: persistent store +
-        this session's watcher memory. Manual Apply is never blocked."""
+    # ---------- v0.16.1/v0.16.3 — persistent auto-apply guard ----------
+    @staticmethod
+    def _profile_fp(model, profile):
+        """Fingerprint of (model, profile) — the identity the v0.16.3 guard
+        compares. Any operator-visible edit to the profile data (or a model/
+        profile switch) changes it; a plain re-plug of the same modem does
+        not. Must never raise."""
         try:
-            return self.storage.applied_serials()
+            import hashlib
+            payload = {
+                "model": ((model or {}).get("base_model")
+                          or (model or {}).get("display_name") or ""),
+                "profile": (profile or {}).get("name") or "",
+                "data": (profile or {}).get("data") or {},
+            }
+            blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+            return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+        except Exception:  # noqa: BLE001 — a broken fingerprint degrades to re-apply
+            return ""
+
+    def _default_profile_fp(self):
+        """Fingerprint of the profile the AUTO-APPLY would use right now:
+        the Yara (default) profile of the selected model, resolved from the
+        synced db without touching any Tk widget (watcher-thread safe)."""
+        db = self.storage.load_db() or {}
+        models = db.get("models") or []
+        want = (getattr(self, "_watch_model", "") or "").strip().lower()
+        # the combobox shows "display (sw_hint)" — compare the display part
+        want_disp = want.split("(")[0].strip()
+        model = None
+        for m in models:
+            name = (m.get("display_name") or m.get("base_model") or "").strip().lower()
+            if want_disp and (want_disp == name or want_disp in name or name in want_disp):
+                model = m
+                break
+        model = model or (models[0] if models else None)
+        if not model:
+            return ""
+        mid = model.get("id")
+        pool = [p for p in (db.get("assignments", []) + db.get("profiles", []))
+                if p.get("model_id") == mid]
+        pick = None
+        for p in pool:
+            nm = (p.get("name") or "").lower()
+            if any(h in nm for h in self.YARA_HINTS):
+                pick = p
+                break
+        pick = pick or (pool[0] if pool else None)
+        if not pick:
+            return ""
+        return self._profile_fp(model, pick)
+
+    def _refresh_default_fp(self):
+        """UI-thread: cache the fingerprint of the auto-apply profile so the
+        watcher thread never reads the db file mid-sync."""
+        try:
+            self._default_fp = self._default_profile_fp()
+        except Exception:  # noqa: BLE001
+            self._default_fp = ""
+
+    def _auto_should_skip(self, serial):
+        """Watcher thread → True = this serial must NOT be auto-configured.
+
+        v0.16.3 semantics (field report: after the 0.16.1/0.16.2 profile
+        changes every previously-configured modem was skipped forever and
+        'nothing configures anymore'):
+          * unknown serial                → run
+          * stored fingerprint == current → skip (unchanged re-plug)
+          * stored fingerprint empty      → run ONCE (legacy/backfilled entry;
+            a bare serial cannot prove the modem matches the latest profile)
+          * fingerprint differs           → run (the profile changed — the
+            operator's edit must reach the modem)"""
+        try:
+            marks = self.storage.applied_marks()
         except Exception:  # noqa: BLE001 — the guard must never break the watcher
-            return set()
+            return False
+        mark = marks.get((serial or "").strip().upper())
+        if mark is None:
+            return False
+        fp = getattr(self, "_default_fp", "") or ""
+        if fp and mark.get("fp") == fp:
+            return True
+        if fp:  # legacy empty mark or profile changed → re-provision now
+            def ui():
+                if self._watch_enabled:
+                    self.log("↺ " + cfg_i18n.I18n.t("auto_reapply_fmt").format(serial=serial))
+            try:
+                self.root.after(0, ui)
+            except (RuntimeError, tk.TclError):
+                pass
+        return False
 
     def _on_auto_apply_skip(self, info, serial):
         """Watcher thread → a matched modem was skipped (already configured)."""
@@ -499,7 +584,7 @@ class App:
         """Operator re-arm: forget the persistent auto-applied serials so the
         watcher may auto-configure those modems again."""
         try:
-            n = len(self.storage.applied_serials())
+            n = len(self.storage.applied_marks())
             self.storage.forget_applied_serials()
             self.log("↺ " + cfg_i18n.I18n.t("rearm_done_fmt").format(n=n))
         except Exception as e:  # noqa: BLE001
@@ -560,6 +645,7 @@ class App:
         self.load_profiles()
         self._watch_model = self.model_box.get() or ""
         self._watch_model_obj = self.current_model()
+        self._refresh_default_fp()  # v0.16.3 — the guard tracks the selected model
         self._cancel_countdown()
 
     def _on_host_typed(self):
@@ -794,6 +880,7 @@ class App:
             self.load_profiles()
         self._watch_model = self.model_box.get() or ""
         self._watch_model_obj = self.current_model()  # plain dict — read by the watcher thread
+        self._refresh_default_fp()  # v0.16.3 — keep the auto-apply guard fingerprint fresh
 
     def current_model(self):
         db = self.storage.load_db() or {}
@@ -1648,11 +1735,23 @@ class App:
                 self._watcher.note_applied(serial)
             # v0.16.1 — persist the serial too: the auto-config must never
             # re-apply to this modem in ANY future session (field request).
+            # v0.16.3 — together with the profile FINGERPRINT: an unchanged
+            # re-plug is skipped, an operator profile edit re-provisions.
             if serial:
                 try:
-                    self.storage.remember_applied_serial(serial)
+                    fp = self._profile_fp(
+                        model,
+                        profile if batch_row is None else {"name": "batch row", "data": recipe})
+                    self.storage.remember_applied_serial(serial, fp)
                 except Exception:  # noqa: BLE001 — never fail the apply for this
                     pass
+            if (result or {}).get("apply_mode") == "web-set":
+                # v0.16.3 — field law (V3R016): the warm reboot that follows a
+                # web-set apply keeps the modem's dynamic web layer down until
+                # the next COLD power-cycle. The settings persist and the
+                # modem works; only the next web-based reconfigure needs the
+                # power-cycle first. Say it once, clearly, at the right place.
+                self.log("ℹ " + cfg_i18n.I18n.t("webset_cold_cycle_fmt"))
             if batch_row is not None:
                 # v0.10.0 — consume the row (serial+model written INTO the Excel
                 # file) and line up the next one; the address column, when the

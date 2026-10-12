@@ -452,6 +452,15 @@ class Engine:
         wans = recipe.get("wans") or []
         if wans:
             steps.extend(mod.apply_wan_recipe(wans))
+            # v0.16.3 — set expectations for the WAN groups up front: on the
+            # ISP builds of this family the WANConnectionDevice branch is
+            # write-locked for web sessions (live-calibrated 0xf710e028); the
+            # modem's own UI cannot write it either. The Yara ACS owns WANs.
+            steps.append("WAN objects are written best-effort in the modem's own "
+                         "web format (y=<WAN> + z=<WAN>.X_HW_LANBIND); on "
+                         "ACS-managed builds the firmware rejects them and the "
+                         "Yara ACS provisions the WANs and the all-port binding "
+                         "after this apply registers it via TR-069")
         for grp in ("voice", "lan", "time", "system"):
             if isinstance(recipe.get(grp), dict) and recipe[grp]:
                 ch = getattr(mod, "set_" + grp)(recipe[grp])
@@ -603,30 +612,107 @@ class Engine:
             if svc not in ("INTERNET", "VOIP", "TR069", "OTHER"):
                 continue
             ctype = "WANPPPConnection" if str(w.get("type", "")).lower() in ("ppp", "pppoe") else "WANIPConnection"
-            attrs = {}
-            if str(w.get("enable", "1")) in ("1", "true", "True"):
-                attrs["Enable"] = "1"
-            if str(w.get("type", "")).lower() in ("ppp", "pppoe"):
-                if w.get("user"):
-                    attrs["Username"] = str(w["user"])
-                if w.get("pass"):
-                    attrs["Password"] = str(w["pass"])
-            # v0.16.2 — WAN port binding (the modem web UI's "binding option"):
-            # the Yara profile binds EVERY LAN port + the WiFi SSID — on this
-            # 4-LAN + 2.4GHz-SSID unit the owner requires all five checked.
-            # bind_all=1 → X_HW_ConnectionControl=4294967295 (0xFFFFFFFF mask,
-            # the exact value the family tree apply writes); a specific port
-            # list is passed through verbatim (X_HW_BindPhyPortInfo, e.g.
-            # "LAN1,LAN2,LAN3,LAN4,SSID1"). Best-effort: a form rejection is
-            # logged, not fatal.
-            if w.get("bind_all"):
-                attrs["X_HW_ConnectionControl"] = "4294967295"
-            elif str(w.get("bind", "") or ""):
-                attrs["X_HW_BindPhyPortInfo"] = str(w["bind"])
-            if attrs:
-                plan.append(("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.{}"
-                             ".1".format(inst, ctype), attrs))
+            obj = ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}"
+                   ".{}"
+                   ".1".format(inst, ctype))
+            attrs = self._wan_web_attrs(w, svc)
+            # v0.16.3 — field-proven wire format (live HG8245H web UI,
+            # html/common/wan_control.html FillSysForm + wan.asp OnEditApply):
+            # the modem's own page posts the WAN as  y=<object>  TOGETHER with
+            # the port-binding child  z=<object>.X_HW_LANBIND  (fields
+            # Lan1..4Enable + SSID1..4Enable) in ONE set.cgi request against
+            # RequestFile=confirm_wan_cfg_info.html. The old single-object
+            # x.<attr> form is rejected for WAN objects (ErrCode 0xf710e028 /
+            # 0xf710e029 — live-calibrated), which silently dropped the
+            # all-ports binding the owner requires on this 4-LAN + WiFi unit.
+            # The binding applies to INTERNET/IPTV/OTHER service lists — the
+            # same rule the modem's own page implements.
+            groups = [("y", obj, attrs)]
+            svc_list = str(w.get("ex_service") or svc or "").upper()
+            if any(s in svc_list for s in ("INTERNET", "IPTV", "OTHER")):
+                bind_attrs = self._wan_bind_attrs(w)
+                if bind_attrs:
+                    groups.append(("z", obj + ".X_HW_LANBIND", bind_attrs))
+            plan.append((obj, groups, False, "html/network/confirm_wan_cfg_info.html"))
         return plan
+
+    # the live unit's topology (html/common/topo_info.asp): 4 ethernet ports
+    # and 4 WLAN instances — the binding child exposes one Enable bit each.
+    WAN_BIND_ETH_NUM = 4
+    WAN_BIND_SSID_NUM = 4
+
+    @classmethod
+    def _wan_bind_attrs(cls, w):
+        """X_HW_LANBIND child attributes for one WAN (v0.16.3).
+
+        bind_all → every port + every SSID checked (the owner's Yara rule:
+        all 4 LAN ports + the WiFi SSIDs). A specific list ("LAN1,SSID1")
+        is passed through; unlisted ports become 0."""
+        out = {}
+        if w.get("bind_all"):
+            for n in range(1, cls.WAN_BIND_ETH_NUM + 1):
+                out["Lan{}Enable".format(n)] = "1"
+            for n in range(1, cls.WAN_BIND_SSID_NUM + 1):
+                out["SSID{}Enable".format(n)] = "1"
+            return out
+        chosen = set()
+        for part in str(w.get("bind", "") or "").replace(" ", "").split(","):
+            if part:
+                chosen.add(part.upper())
+        if not chosen:
+            return out
+        for n in range(1, cls.WAN_BIND_ETH_NUM + 1):
+            out["Lan{}Enable".format(n)] = "1" if "LAN{}".format(n) in chosen else "0"
+        for n in range(1, cls.WAN_BIND_SSID_NUM + 1):
+            out["SSID{}Enable".format(n)] = "1" if "SSID{}".format(n) in chosen else "0"
+        return out
+
+    @staticmethod
+    def _wan_web_attrs(w, svc):
+        """The y-prefix WAN attributes — the modem's own WAN page field set
+        (FillSysForm, live-captured), filled from the canonical recipe."""
+        svc_list = str(w.get("ex_service") or svc or "").upper()
+        protocol = str(w.get("protocol") or "ipv4").lower()
+        is_ppp = str(w.get("type", "")).lower() in ("ppp", "pppoe")
+        vlan_on = str(w.get("vlan_enable", "1")) in ("1", "true", "True")
+        nat = str(w.get("nat_type", "") or "")
+        if nat not in ("0", "1"):
+            nat = "0" if any(s in svc_list for s in ("TR069", "VOIP")) and "INTERNET" not in svc_list else "1"
+        attrs = {
+            "Enable": "1" if str(w.get("enable", "1")) in ("1", "true", "True") else "0",
+            "X_HW_IPv4Enable": "0" if protocol == "ipv6" else "1",
+            "X_HW_IPv6Enable": "1" if protocol in ("ipv6", "both") else "0",
+            "X_HW_IPv6MultiCastVLAN": "4294967295",
+            "X_HW_SERVICELIST": svc_list or svc,
+            "X_HW_VLAN": str(w.get("vlan") or "0") if vlan_on else "0",
+            "X_HW_PRI": str(w.get("pri") or "0"),
+            "X_HW_PriPolicy": "Specified",
+            "X_HW_DefaultPri": "0",
+            "ConnectionType": "IP_Routed",
+            "NATEnabled": nat,
+            "X_HW_MultiCastVLAN": "4294967295",
+            # NOTE: the UI source also posts X_HW_LanDhcpEnable for
+            # INTERNET WANs, but the live V3R016 unit REJECTS it
+            # (ErrCode 0xf720003a — live-calibrated 2026-10-13), masking
+            # the branch-lock answer. Never send it.
+        }
+        if is_ppp:
+            if w.get("user"):
+                attrs["Username"] = str(w["user"])
+            if w.get("pass"):
+                attrs["Password"] = str(w["pass"])
+            attrs["ConnectionTrigger"] = "AlwaysOn"
+            attrs["DNSEnabled"] = "1"
+            attrs["DNSOverrideAllowed"] = "1"
+            attrs["MaxMRUSize"] = str(w.get("mru") or "1492")
+        else:
+            attrs["AddressingType"] = str(w.get("addressing") or "DHCP").upper()
+            attrs["DNSEnabled"] = "1"
+            attrs["DNSOverrideAllowed"] = "1"
+            attrs["MaxMTUSize"] = str(w.get("mtu") or "1500")
+            if str(w.get("vendor_id", "") or ""):
+                attrs["X_HW_VenderClassID"] = str(w["vendor_id"])
+        return attrs
 
     @staticmethod
     def _is_wifi_planned(mod):
@@ -812,12 +898,24 @@ class Engine:
         done = 0
         skipped = 0
         for entry in plan:
-            obj, attrs = entry[0], entry[1]
-            optional = bool(entry[2]) if len(entry) > 2 else False
+            optional = False
+            request_file = "html/management/reset.asp"
+            if len(entry) >= 4 and isinstance(entry[1], (list, tuple)):
+                # v0.16.3 — group entry: (label, [(prefix, obj, attrs)…],
+                # optional, request_file) — the modem web UI's multi-object
+                # WAN flow (y=WAN + z=WAN.X_HW_LANBIND binding child).
+                obj, groups, optional, request_file = entry[0], entry[1], bool(entry[2]), entry[3]
+            else:
+                obj, attrs = entry[0], entry[1]
+                optional = bool(entry[2]) if len(entry) > 2 else False
+                groups = [("x", obj, attrs)]
             try:
-                web.set_object(obj, attrs)
+                web.set_objects(groups, request_file=request_file)
                 done += 1
-                self.log("set {} ({} field(s))".format(obj, len(attrs)))
+                bound = sum(1 for p, _, _ in groups if p == "z")
+                self.log("set {} ({} object(s){})".format(
+                    obj, len(groups),
+                    " + all-port binding (4 LAN + SSIDs)" if bound else ""))
             except WebCfgError as e:
                 # v0.16.2 — HTTP 404 = the whole write service is gone (warm
                 # reboot dropped the dynamic layer). One actionable message
@@ -828,9 +926,25 @@ class Engine:
                                           obj, done, WEB_LAYER_DOWN_MSG))
                 if optional or "ManagementServer" not in obj:
                     skipped += 1
-                    self.log("⚠ {} not accepted by this unit — skipped (best-effort "
-                             "write; {}the verify step / the Yara ACS covers it)".format(
-                                 obj, "optional, " if optional else ""))
+                    # v0.16.3 — live calibration on the HG8245H (2026-10-13):
+                    # 0xf710e028 = the firmware write-locks the WHOLE
+                    # WANConnectionDevice.* branch for web sessions (every WAN
+                    # path — existing or not — answers e028; malformed paths
+                    # answer e029). The operator ships these units ACS-managed:
+                    # the WANs and the all-port binding are provisioned by the
+                    # Yara ACS on the next inform, exactly as the factory
+                    # intends. Say it plainly instead of a bare skip.
+                    if "0xf710e028" in str(e):
+                        self.log("⚠ {} is write-locked on this firmware (ErrCode "
+                                 "0xf710e028) — WAN values and the all-port binding "
+                                 "are provisioned by the Yara ACS over TR-069 "
+                                 "(the modem's own management channel); the TR-069 "
+                                 "credentials were just written by this apply, so "
+                                 "the ACS takes over from here".format(obj))
+                    else:
+                        self.log("⚠ {} not accepted by this unit — skipped (best-effort "
+                                 "write; {}the verify step / the Yara ACS covers it)".format(
+                                     obj, "optional, " if optional else ""))
                     continue
                 raise EngineError("apply failed at {} after {} object(s): {}".format(
                     obj, done, e))
