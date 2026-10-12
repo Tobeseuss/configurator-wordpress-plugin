@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.0", "app version is 0.15.0 (shown in the window title)")
+check(APP_VERSION == "0.16.1", "app version is 0.16.1 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.0", "نسخهٔ برنامه 0.15.0 است")
+check(_ver21 == "0.16.1", "نسخهٔ برنامه 0.16.1 است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1850,6 +1850,138 @@ check("voice.line2_enable" not in _mfk24(_msingle24),
 _h24 = _fh24([_mdual24, _msingle24])
 check("voice.line2_enable" in _h24 and "voice.enable" in _h24,
       "batch: هدرهای اکسل اجتماع ستون‌های هر دو مدل است (line2 فقط از مدل دوپورت)")
+
+# =====================================================================
+# === 25) v0.16.1 — Yara default profile without voice + persistent
+#     auto-apply guard + cleared-group semantics =======================
+# =====================================================================
+print("=== 25) v0.16.1 — yara-no-voice + persistent auto-apply guard ===")
+
+# --- 25-a: cleared-group semantics (voice/lan/time/system) ---
+from cfglib.engine import group_is_cleared as _gic25
+check(_gic25({"enable": "", "proxy": "", "phone_number": ""}) is True,
+      "v0.16.1: گروه کاملاً خالی = cleared (دست‌نخورده)")
+check(_gic25({"enable": "0", "proxy": "", "auth_user": ""}) is False,
+      "v0.16.1: صفرِ صریح ('0') مقدار واقعی است — گروه cleared نیست")
+check(_gic25({"enable": "", "proxy": "10.0.0.1"}) is False,
+      "v0.16.1: یک مقدار پر → گروه cleared نیست")
+check(_gic25({}) is False and _gic25(None) is False,
+      "v0.16.1: گروه غایب/خالی‌ dict → semantics prepare خودش هندل می‌کند")
+
+# --- 25-b: prepare reports a cleared voice group as untouched (no writes) ---
+from cfglib import xmlmod as _xm25
+_eng25 = Engine("192.168.100.1", {"base_model": "NZT-8120C", "access": {}})
+_base25 = _eng25._load_baseline("NZT-8120C")
+_mod25 = _xm25.XmlMod().load(_base25)
+_r25 = {"voice": {"enable": "", "proxy": "", "phone_number": "", "auth_user": ""},
+        "lan": {"dhcp_enable": "", "lan_ip": ""}}
+# XmlMod-level: empty values are keep-current (no attribute changes)
+_ch25 = _mod25.set_voice(_r25["voice"])
+check(_ch25 == [], "v0.16.1: set_voice روی مقادیر خالی هیچ تغییری نمی‌زند")
+
+# --- 25-c: persistent applied-serials store (storage) ---
+import tempfile as _tfd25
+_st25 = Storage(base=_tfd25.mkdtemp(prefix="cfg-test-0161-"))
+check(_st25.applied_serials() == set(), "v0.16.1: فروشگاه سریال تازه = خالی")
+_st25.remember_applied_serial("48575443308ef8ad")
+check("48575443308EF8AD" in _st25.applied_serials(),
+      "v0.16.1: سریال ذخیره‌شده (نرمال‌سازی حروف بزرگ) برمی‌گردد")
+_st25.remember_applied_serial("485754435E05255F")
+check(len(_st25.applied_serials()) == 2, "v0.16.1: سریال دوم هم ماندگار است")
+# reload from disk (persistence across instances)
+_st25b = Storage(base=str(_st25.base))
+check("485754435E05255F" in _st25b.applied_serials(),
+      "v0.16.1: فروشگاه سریال بین اجراها ماندگار است (settings.json)")
+# one-time backfill from bundle-<SERIAL>-<ts>.zip filenames
+import zipfile as _zf25, json as _js25
+_bundle25 = _st25b.backups / "bundle-48575443FF361763-20261012-040404.zip"
+with _zf25.ZipFile(_bundle25, "w") as z:
+    z.writestr("meta.json", _js25.dumps({"serial": "48575443FF361763"}))
+_added25 = _st25b.backfill_applied_serials()
+check(_added25 == 1 and "48575443FF361763" in _st25b.applied_serials(),
+      "v0.16.1: backfill یک‌باره از نام bundle بکاپ‌ها")
+check(_st25b.backfill_applied_serials() == 0,
+      "v0.16.1: backfill دفعهٔ دوم کاری نمی‌کند (one-time)")
+# operator re-arm
+_st25b.forget_applied_serials()
+check(_st25b.applied_serials() == set(), "v0.16.1: re-arm اپراتور فروشگاه را خالی می‌کند")
+check(_st25b.get_setting(_st25b.APPLIED_BACKFILL_KEY) == 1,
+      "v0.16.1: بعد از re-arm، backfill دوباره اجرا نمی‌شود")
+
+# --- 25-d: watcher honors the persistent skip + reports it once per UP edge ---
+import cfglib.watcher as _w25
+check(_w25.model_matches("NZT-8120C", "NZT 8120C (Internet Box)") is True,
+      "v0.16.1: model_matches برای «NZT-8120C» در برابر «NZT 8120C» درست است (فیکس خط‌تیره/فاصله)")
+check(_w25.model_matches("HG8245H", "Huawei HG8245H (Internet Box)") is True,
+      "v0.16.1: model_matches HG8245H همچنان سبز")
+check(_w25.model_matches("ZG1200-E1", "Internet Box ZG1200-E1") is True,
+      "v0.16.1: model_matches ZG1200-E1 همچنان سبز")
+check(_w25.model_matches("HG8120C", "NZT 8120C (Internet Box)") is False,
+      "v0.16.1: model_matches مدل متفاوت را رد می‌کند")
+_orig_po25 = _w25._port_open
+_w25._port_open = lambda host, port, timeout=1.5: True
+_fired25, _skipped25 = [], []
+_w25_done = {"n": 0}
+
+
+def _detect25():
+    _w25_done["n"] += 1
+    return {"model": "NZT-8120C", "serial": "48575443308EF8AD"}
+
+
+_wsn25 = _w25.ModemWatcher(
+    host_fn=lambda: "192.168.100.1",
+    busy_fn=lambda: False,
+    enabled_fn=lambda: True,
+    selected_model_fn=lambda: "NZT 8120C (Internet Box)",
+    detect_fn=_detect25,
+    on_match=lambda info: _fired25.append(info),
+    skip_serial_fn=lambda serial: serial == "48575443308EF8AD",
+    on_skip=lambda info, serial: _skipped25.append(serial),
+    interval=0.05,
+)
+_wsn25.start()
+_t25 = time.time()
+while time.time() - _t25 < 3.0 and _w25_done["n"] < 6:
+    time.sleep(0.05)
+_wsn25.stop()
+_w25._port_open = _orig_po25
+check(len(_fired25) == 0 and len(_skipped25) >= 1,
+      "v0.16.1: watcher سریالِ «قبلاً تنظیم‌شده» را رد می‌کند و گزارش می‌زند (on_match صدا نشد)")
+check(len(_skipped25) == 1,
+      "v0.16.1: گزارش skip فقط یک بار در هر لبهٔ DOWN→UP است")
+
+# --- 25-e: watcher still fires for a NOT-applied serial (guard must not over-block) ---
+_fired25b = []
+_w25._port_open = lambda host, port, timeout=1.5: True  # re-patch (sandbox has no modem)
+_wsn25b = _w25.ModemWatcher(
+    host_fn=lambda: "192.168.100.1",
+    busy_fn=lambda: False,
+    enabled_fn=lambda: True,
+    selected_model_fn=lambda: "NZT 8120C (Internet Box)",
+    detect_fn=lambda: {"model": "NZT-8120C", "serial": "48575443NEWNEWNEW"},
+    on_match=lambda info: _fired25b.append(info),
+    skip_serial_fn=lambda serial: serial == "48575443308EF8AD",
+    on_skip=lambda info, serial: None,
+    interval=0.05,
+)
+_wsn25b.start()
+_t25 = time.time()
+while time.time() - _t25 < 2.0 and not _fired25b:
+    time.sleep(0.05)
+_wsn25b.stop()
+_w25._port_open = _orig_po25
+check(len(_fired25b) == 1,
+      "v0.16.1: مودم جدید (سریال ناشناس) همچنان به‌طور خودکار مسلح می‌شود")
+
+# --- 25-f: i18n keys + GUI hooks exist ---
+_src25 = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configurator.py"), encoding="utf-8").read()
+check('"auto_skip_fmt"' in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cfglib", "i18n.py"), encoding="utf-8").read(),
+      "v0.16.1: کلید i18n auto_skip_fmt هست")
+check("skip_serial_fn" in _src25 and "remember_applied_serial" in _src25 and "backfill_applied_serials" in _src25,
+      "v0.16.1: GUI به گارد دائمی و backfill وصل است")
+check("self.root.after(1200, self.refresh_db)" in _src25,
+      "v0.16.1: سینک خودکار در استارتاپ فعال است")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

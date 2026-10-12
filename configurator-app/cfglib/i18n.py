@@ -97,6 +97,10 @@ _STRINGS = {
     "auto_cancelled_reason_fmt": "⏹ Auto-apply cancelled — {reason}",
     "auto_go_fmt": "▶ Auto-apply starting now — profile \"{profile}\"",
     "auto_already_done_fmt": "Modem {serial} was already auto-configured in this session — auto-apply skipped",
+    # v0.16.1 — persistent auto-apply guard (never re-apply to configured modems)
+    "auto_skip_fmt": "⏭ {model} (serial {serial}) is already configured — auto-apply skipped; manual Apply is still available",
+    "rearm_auto": "Re-arm auto-apply memory (allow auto-config again)",
+    "rearm_done_fmt": "↺ Auto-apply memory cleared — {n} serial(s) released for auto-configuration again",
     "watcher_down": "Modem disconnected — auto-apply re-armed for the next connection",
     "serial_fmt": "Serial: {serial}",
     "install_form_title": "Modem installation info",

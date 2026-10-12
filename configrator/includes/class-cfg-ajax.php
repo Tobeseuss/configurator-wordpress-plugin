@@ -580,6 +580,16 @@ class Configrator_Ajax {
                 if ( empty( $data ) ) {
                         return new WP_Error( 'configrator_profiles', 'مقادیر یارا برای این اسکیما تولید نشد', array( 'status' => 200 ) );
                 }
+                // v0.15.0/v0.16.1 — مدل‌های WiFiدار: «بازنشانی به یارا» هم wifi.apply را
+                // دارد؛ و داده همیشه پالایش می‌شود (voice/lan/time/system جزو یارا نیستند).
+                if ( (int) ( $model['wifi'] ?? 0 ) === 1 ) {
+                        $data += array(
+                                'wifi.apply'       => '1',
+                                'wifi.ssid_prefix' => 'WiFi',
+                                'wifi.pass_len'    => '8',
+                        );
+                }
+                $data = Configrator_Yara::purge_non_core_groups( $data );
                 $name     = 'یارا (پیش‌فرض)';
                 $existing = null;
                 foreach ( (array) Configrator_DB::get_profiles( $model_id ) as $p ) {

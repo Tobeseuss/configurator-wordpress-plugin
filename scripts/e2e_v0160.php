@@ -80,7 +80,7 @@ Configrator_Discovery::migrate_v016_voice2();
 $vg3b = voice_group_of(Configrator_DB::get_model_by_base('ZG1200-E1')['schema_json']);
 check(isset($vg3b['map']['line2_enable']), 'مهاجرت v0.16.0: فیلدهای TEL2 برگشتند');
 
-echo "=== 4) Yara profile carries line2 defaults (dual-port only) ===\n";
+echo "=== 4) Yara profile carries NO voice/lan/time/system (v0.16.1 purge) ===\n";
 foreach (Configrator_DB::get_models() as $mm) {
     $base = $mm['base_model'];
     if (!array_key_exists($base, $dual_expected)) { continue; }
@@ -89,22 +89,36 @@ foreach (Configrator_DB::get_models() as $mm) {
         if ((int)$p['is_default'] === 1) { $yara = $p; break; }
     }
     $data = json_decode($yara['data_json'], true);
-    if ($dual_expected[$base]) {
-        check(($data['voice.line2_enable'] ?? null) === '0', "{$base}: yara voice.line2_enable = 0 (پیش‌فرض خاموش)");
-        check(array_key_exists('voice.phone_number2', $data) && $data['voice.phone_number2'] === '', "{$base}: yara شمارهٔ خط ۲ خالی");
-    } else {
-        check(!array_key_exists('voice.line2_enable', $data), "{$base}: yara تک‌پورت کلید line2 ندارد");
-    }
+    // v0.16.1 — پروفایل یارا هیچ کلید voice.*/lan.*/time.*/system.*/ندارد
+    // (تنظیمات یارایی پیش‌فرض فقط دو WAN + TR-069 است؛ دستور مالک پروژه).
+    $voice_keys = array_filter(array_keys($data), function ($k) { return strpos($k, 'voice.') === 0; });
+    $noncore = array_filter(array_keys($data), function ($k) {
+        $gid = substr($k, 0, strpos($k, '.') ?: strlen($k));
+        return in_array($gid, array('voice', 'lan', 'time', 'system'), true);
+    });
+    check($voice_keys === array(), "{$base}: yara بدون هیچ کلید voice (v0.16.1 پالایش)");
+    check($noncore === array(), "{$base}: yara بدون lan/time/system (v0.16.1 پالایش)");
+    check(($data['tr069.url'] ?? '') !== '', "{$base}: yara همچنان TR-069 دارد");
+    $wans = array_filter(array_keys($data), function ($k) { return strpos($k, 'wan_') === 0; });
+    check(count($wans) > 0, "{$base}: yara همچنان WANها را دارد");
 }
 
-echo "=== 5) recipe_from_profile: voice.line2_* flows to recipe.voice.line2_* ===\n";
+echo "=== 5) recipe_from_profile: Yara → بدون voice؛ پروفایل سفارشی → line2 جاری است ===\n";
 $m = Configrator_DB::get_model_by_base('ZG1200-E1');
 $prof = null;
 foreach (Configrator_DB::get_profiles((int)$m['id']) as $p) { if ((int)$p['is_default'] === 1) { $prof = $p; break; } }
 $recipe = Configrator_DB::recipe_from_profile($m, $prof);
-check(isset($recipe['voice']['line2_enable']), 'رِسیپی: voice.line2_enable موجود');
-check(($recipe['voice']['line2_enable'] ?? '') === 0, 'رِسیپی: bool خط ۲ به ۰ عددی تبدیل شد');
-check(isset($recipe['voice']['caller_id2']) && $recipe['voice']['caller_id2'] === 1, 'رِسیپی: caller_id2 = 1');
+check(!isset($recipe['voice']), 'رِسیپی یارا: بدون voice (v0.16.1)');
+// v0.16.1 — مسیر line2 همچنان برای پروفایل‌های سفارشی اپراتور کار می‌کند
+$custom = array('data_json' => json_encode(array(
+    'voice.line2_enable' => '1', 'voice.phone_number2' => '2178878',
+    'voice.auth_user2' => 'u2', 'voice.caller_id2' => '1',
+    'tr069.url' => 'http://yaraacs.tci.ir:7547',
+)));
+$recipe2 = Configrator_DB::recipe_from_profile($m, $custom);
+check(isset($recipe2['voice']['line2_enable']), 'رِسیپی سفارشی: voice.line2_enable موجود');
+check(($recipe2['voice']['line2_enable'] ?? '') === 1, 'رِسیپی سفارشی: bool خط ۲ به ۱ عددی تبدیل شد');
+check(isset($recipe2['voice']['caller_id2']) && $recipe2['voice']['caller_id2'] === 1, 'رِسیپی سفارشی: caller_id2 = 1');
 
 echo "=== 6) XmlMod: TEL2 applied on dual-line tree, skipped on single-line ===\n";
 $bl = null; // baseline loaded directly below

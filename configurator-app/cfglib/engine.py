@@ -683,13 +683,23 @@ class Engine:
 
         # v0.12.0 — full admin-panel groups (voice/lan/time/system): applied only
         # when the profile defines them; empty fields keep the modem's current value.
+        # v0.16.1 — a group whose values are ALL empty strings is treated as
+        # "cleared in the profile" = do not touch this group at all ("0" is an
+        # explicit value and is still written). Field report (owner): the Yara
+        # default profile must never configure the phone line — a cleared voice
+        # section must leave the modem's voice settings exactly as they are.
         for grp in ("voice", "lan", "time", "system"):
-            if isinstance(recipe.get(grp), dict) and recipe[grp]:
-                changes = getattr(mod, "set_" + grp)(recipe[grp])
-                if changes:
-                    steps.extend(changes)
-                else:
-                    steps.append("{}: nothing to change (empty/unsupported fields)".format(grp.title()))
+            grp_data = recipe.get(grp)
+            if not isinstance(grp_data, dict) or not grp_data:
+                continue
+            if group_is_cleared(grp_data):
+                steps.append("{}: cleared in the profile — left untouched".format(grp.title()))
+                continue
+            changes = getattr(mod, "set_" + grp)(grp_data)
+            if changes:
+                steps.extend(changes)
+            else:
+                steps.append("{}: nothing to change (empty/unsupported fields)".format(grp.title()))
 
         wifi_info = None
         if recipe.get("wifi_apply"):
@@ -1277,6 +1287,18 @@ class Engine:
         if progress_cb:
             progress_cb(100, "done")
         return True
+
+
+def group_is_cleared(grp_data):
+    """v0.16.1 — True when EVERY value of a profile group (voice/lan/time/system)
+    is an empty string / None / False. A cleared group means 'do not touch this
+    part of the modem at all' ("0" is an explicit value and still applies).
+    Field request: the Yara default profile must never configure the phone
+    line, and an operator-cleared voice section must leave the modem's voice
+    settings exactly as they are."""
+    if not isinstance(grp_data, dict) or not grp_data:
+        return False
+    return all(str(v).strip() == "" or v is None or v is False for v in grp_data.values())
 
 
 def recipe_from_profile(model, data):

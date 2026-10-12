@@ -45,7 +45,7 @@ $wifi_g = null;
 foreach (($schema['groups'] ?? array()) as $g) { if ($g['id'] === 'wifi') { $wifi_g = $g; } }
 check($wifi_g !== null && ($wifi_g['applies_if'] ?? '') === 'wifi', 'wifi group gated by applies_if=wifi');
 
-echo "=== 3) yara default profile seeded with voice keys ===\n";
+echo "=== 3) yara default profile seeded (v0.16.1: NO voice keys) ===\n";
 $yara = null;
 foreach (Configrator_DB::get_profiles((int)$m['id']) as $p) {
     if ((int)$p['is_default'] === 1) { $yara = $p; break; }
@@ -53,8 +53,8 @@ foreach (Configrator_DB::get_profiles((int)$m['id']) as $p) {
 check($yara !== null, 'yara profile exists for HG8585L');
 $d = json_decode((string)($yara['data_json'] ?? '{}'), true);
 check(($d['tr069.url'] ?? '') === 'http://yaraacs.tci.ir:7547', 'yara tr069.url');
-check(($d['voice.proxy'] ?? '') === '10.123.101.84', 'yara voice.proxy (TCI default)');
-check(($d['voice.codec'] ?? '') === 'G.711ALaw', 'yara voice.codec');
+check(!count(array_filter(array_keys($d), function ($k) { return strpos($k, 'voice.') === 0; })), 'yara has NO voice.* keys (v0.16.1 — default Yara does not configure voice)');
+check(!isset($d['lan.lan_ip']) && !isset($d['system.sip_enable']), 'yara has NO lan/system keys (v0.16.1)');
 
 echo "=== 4) driver factory routing ===\n";
 $drv = Configrator_Driver_Factory::make_for_model('HG8585L');
@@ -93,7 +93,7 @@ echo "=== 7) recipe generation for the new model (yara -> recipe) ===\n";
 if ($yara) {
     $recipe = Configrator_DB::recipe_from_profile($m, array('data_json' => (string)$yara['data_json']));
     check(is_array($recipe) && isset($recipe['acs_url']), 'recipe_from_profile produces tr069 (acs_url=' . ($recipe['acs_url'] ?? '-') . ')');
-    check(isset($recipe['voice']) && ($recipe['voice']['proxy'] ?? '') === '10.123.101.84', 'recipe carries voice block');
+    check(!isset($recipe['voice']), 'recipe carries NO voice block (v0.16.1)');
     check(isset($recipe['wans']) && count($recipe['wans']) === 2, 'recipe carries 2 WANs');
     check(empty($recipe['wifi_apply']), 'wifi apply off for no-wifi model');
 }

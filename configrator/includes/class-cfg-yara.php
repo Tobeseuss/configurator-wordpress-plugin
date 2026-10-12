@@ -132,52 +132,19 @@ class Configrator_Yara {
                         return array(); // وایفای مستقل از یارا است (رندوم ساخته می‌شود).
                 }
 
-                // v0.12.0 — صوت: مقادیر شناخته‌شدهٔ خط تلفن یارا/مخابرات (از کانفیگ واقعی
-                // HG8120C شبکهٔ مخابرات: سرورهای SIP استانی TCI). اعتبارنامهٔ خط و شماره
-                // تلفن برای هر مشترک متفاوت است و خالی می‌ماند (حفظ مقدار فعلی مودم).
+                // v0.16.1 — دستور صریح مالک پروژه (۱۴۰۴-۰۷-۲۰): «در تنظیمات پیش‌فرض یارایی
+                // نباید چیزی در قسمت voice تنظیم شود». تنظیمات یارا فقط دو WAN و TR-069 است؛
+                // صوت (SIP/پروکسی/خط تلفن) به ACS و مشترک واگذار می‌شود و پروفایل پیش‌فرض
+                // هرگز نباید خط تلفن را فعال/تنظیم کند. اپراتور در پروفایل‌های اختصاصی خودش
+                // می‌تواند صوت را تعریف کند (گروه voice در اسکیما سر جای خودش است).
                 if ( 'voice' === $gid ) {
-                        $cands = array(
-                                'enable'            => '1',
-                                'proxy'             => '10.123.101.84',
-                                'proxy_port'        => '5060',
-                                'proxy_transport'   => 'UDP',
-                                'proxy2'            => '10.123.101.79',
-                                'proxy2_port'       => '5060',
-                                'registrar'         => '10.123.101.84',
-                                'registrar_port'    => '5060',
-                                'reg_period'        => '600',
-                                'reg_retry'         => '30',
-                                'dtmf'              => 'RFC2833',
-                                'region'            => 'IR',
-                                'digitmap_enable'   => '1',
-                                'dscp'              => '26',
-                                'rtp_dscp'          => '46',
-                                'codec'             => 'G.711ALaw',
-                                'caller_id'         => '1',
-                                'call_waiting'      => '1',
-                                'hotline_enable'    => '0',
-                                'phone_number'      => '',
-                                'auth_user'         => '',
-                                'auth_pass'         => '',
-                                // v0.16.0 — خط دوم (TEL2) روی مدل‌های دوپورت: پیش‌فرض «خاموش»
-                                // و بدون اعتبارنامه؛ برای مشترک دوم، مدیر فعالش می‌کند.
-                                // کلیدها فقط وقتی در اسکیمای مدل هستند پر می‌شوند ($has).
-                                'line2_enable'      => '0',
-                                'phone_number2'     => '',
-                                'auth_user2'        => '',
-                                'auth_pass2'        => '',
-                                'uri2'              => '',
-                                'caller_id2'        => '1',
-                                'call_waiting2'     => '1',
-                                'hotline_enable2'   => '0',
-                                'hotline_number2'   => '',
-                        );
-                        foreach ( $cands as $fid => $v ) {
-                                if ( $has( $fid ) ) {
-                                        $vals[ $fid ] = $v;
-                                }
-                        }
-                        return $vals;
+                        return array();
+                }
+
+                // v0.16.1 — برای همان دلیل، گروه‌های LAN/زمان/سرویس‌ها هم جزو «تنظیمات
+                // یارایی پیش‌فرض» نیستند (در نسخه‌های 0.12 تا 0.16 به‌اشتباه seed می‌شدند).
+                if ( 'lan' === $gid || 'time' === $gid || 'system' === $gid ) {
+                        return array();
                 }
 
                 if ( 0 !== strpos( $gid, 'wan_' ) ) {
@@ -257,10 +224,40 @@ class Configrator_Yara {
         }
 
         /**
+         * v0.16.1 — پالایش پروفایل پیش‌فرض یارا: کلیدهای گروه‌های «غیر یارایی»
+         * (voice/lan/time/system) از داده حذف می‌شوند. تنظیمات یارایی پیش‌فرض فقط
+         * دو WAN + TR-069 است (برای مدل‌های WiFiدار + wifi.apply). نسخه‌های 0.12 تا
+         * 0.16 مقادیر صوت/LAN را به‌اشتباه در این پروفایل seed می‌کردند و ویرایشِ
+         * مدیر هم به‌دلیل پرشدن دوبارهٔ فیلدها اثر نمی‌داد — این پالایش هر بار اجرای
+         * ensure_default_profile (نصب تازه، مهاجرت، cron روزانه، دکمهٔ بازنشانی)
+         * دادهٔ پروفایل یارا را قطعی و پایدار تمیز نگه می‌دارد.
+         *
+         * @param array $data دادهٔ نقشه‌کلید نقطه‌دار.
+         * @return array دادهٔ پالایش‌شده.
+         */
+        public static function purge_non_core_groups( $data ) {
+                $stripped = 0;
+                foreach ( (array) $data as $key => $v ) {
+                        $gid = (string) $key;
+                        $dot = strpos( $gid, '.' );
+                        $gid = false === $dot ? $gid : substr( $gid, 0, $dot );
+                        if ( in_array( $gid, array( 'voice', 'lan', 'time', 'system' ), true ) ) {
+                                unset( $data[ $key ] );
+                                $stripped++;
+                        }
+                }
+                if ( $stripped ) {
+                        Configrator_Plugin::log( "Yara default profile: {$stripped} non-core key(s) purged (v0.16.1 — voice/lan/time/system are not part of the default Yara settings)" );
+                }
+                return $data;
+        }
+
+        /**
          * ساخت/به‌روزرسانی پروفایل «یارا (پیش‌فرض)» برای یک مدل از روی اسکیمای خودش.
          * اگر پروفایل هم‌نام موجود باشد، فقط کلیدهای «غایب» داده فعلی با مقدار یارا
          * پر می‌شوند (مثلاً فیلدهای تازه‌ی اسکیما پس از ارتقا)؛ مقادیر واردشده توسط
-         * مدیر هرگز بازنویسی نمی‌شود.
+         * مدیر هرگز بازنویسی نمی‌شود. در پایان، دادهٔ پروفایلِ «پیش‌فرض یارا» همیشه
+         * پالایش می‌شود (voice/lan/time/system حذف — v0.16.1).
          *
          * @param int $model_id شناسه مدل.
          * @return int شناسه پروفایل.
@@ -288,6 +285,9 @@ class Configrator_Yara {
                                 'wifi.pass_len'    => '8',
                         );
                 }
+                // v0.16.1 — دادهٔ نهایی پروفایل یارا همیشه پالایش می‌شود: بقایای
+                // voice/lan/time/system از نصب‌های قبلی (seedهای 0.12 تا 0.16) حذف.
+                $data = self::purge_non_core_groups( $data );
 
                 $name     = 'یارا (پیش‌فرض)';
                 $existing = null;
@@ -300,6 +300,8 @@ class Configrator_Yara {
 
                 if ( $existing ) {
                         // مقادیر موجود می‌برند؛ فقط کلیدهای غایب از پیش‌فرض یارا پر می‌شوند.
+                        // v0.16.1 — دادهٔ merged پالایش می‌شود تا بقایای voice/lan/time/system
+                        // در دادهٔ ذخیره‌شدهٔ مدیر (و حتی ویرایش‌های قبلی) هم حذف شود.
                         $current = json_decode( (string) ( $existing['data_json'] ?? '' ), true );
                         $merged  = array_merge( $data, is_array( $current ) ? $current : array() );
                         return Configrator_DB::save_profile( array(
@@ -307,7 +309,7 @@ class Configrator_Yara {
                                 'model_id'   => (int) $model_id,
                                 'name'       => $name,
                                 'is_default' => 1,
-                                'data'       => $merged,
+                                'data'       => self::purge_non_core_groups( $merged ),
                         ) );
                 }
 

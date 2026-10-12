@@ -20,16 +20,30 @@ import socket
 import threading
 
 
+def _norm_model(x):
+    """v0.16.1 — alphanumeric-only lowercase form: 'NZT-8120C' and
+    'NZT 8120C' (the seed display name!) must compare equal; dashes,
+    spaces and case made the containment check miss this exact pair."""
+    import re as _re
+    return _re.sub(r"[^a-z0-9]", "", str(x or "").lower())
+
+
 def model_matches(detected, selected):
     """Case-insensitive containment match between the detected model name and
     the GUI's selected model display name ('Zoltrix HG8120C (V3R018)' vs
-    'HG8120C' → True)."""
+    'HG8120C' → True). v0.16.1 — non-alphanumeric-insensitive: the detected
+    'NZT-8120C' now matches the display 'NZT 8120C (Internet Box)' too."""
     d = (detected or "").strip().lower()
     s = (selected or "").strip().lower()
     if not d or not s:
         return False
     base = s.split("(")[0].strip()  # drop the firmware hint part
-    return d in base or base in d or d in s or s in d
+    if d in base or base in d or d in s or s in d:
+        return True
+    dn, sn, bn = _norm_model(d), _norm_model(s), _norm_model(base)
+    if not dn or not sn:
+        return False
+    return dn in bn or bn in dn or dn in sn or sn in dn
 
 
 def _port_open(host, port, timeout=1.5):
@@ -45,7 +59,8 @@ class ModemWatcher(threading.Thread):
     """Poll the modem host; fire on_match when it connects and model-matches."""
 
     def __init__(self, host_fn, busy_fn, enabled_fn, selected_model_fn, detect_fn,
-                 on_match, on_state=None, interval=5.0, probe_ports=(23, 80)):
+                 on_match, on_state=None, interval=5.0, probe_ports=(23, 80),
+                 skip_serial_fn=None, on_skip=None):
         super().__init__(daemon=True)
         self.stop_event = threading.Event()
         self.host_fn = host_fn                # () -> modem address (GUI entry)
@@ -55,6 +70,8 @@ class ModemWatcher(threading.Thread):
         self.detect_fn = detect_fn            # () -> detect dict (blocking, watcher thread)
         self.on_match = on_match              # (info) — matched modem connected
         self.on_state = on_state              # (up, info, matched) — optional
+        self.skip_serial_fn = skip_serial_fn  # (serial) -> bool — v0.16.1 persistent guard
+        self.on_skip = on_skip                # (info, serial) — v0.16.1 skip report
         self.interval = interval
         self.probe_ports = probe_ports
         self._applied_serials = set()         # serials already auto-applied this session
@@ -119,7 +136,19 @@ class ModemWatcher(threading.Thread):
                     if matched and info:
                         if serial:
                             if not self.already_applied(serial):
-                                self.on_match(info)
+                                # v0.16.1 — persistent guard: a serial that was
+                                # configured in ANY previous session (recorded
+                                # in settings.json / seeded from backups) is
+                                # never auto-reconfigured; manual Apply stays
+                                # available. Report the skip once per UP edge.
+                                if self.skip_serial_fn and self.skip_serial_fn(serial):
+                                    if self.on_skip:
+                                        try:
+                                            self.on_skip(info, serial)
+                                        except Exception:
+                                            pass
+                                else:
+                                    self.on_match(info)
                         else:
                             # no readable serial → fire once per host+model so a
                             # successful apply's post-reboot UP cannot loop forever

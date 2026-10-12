@@ -76,6 +76,65 @@ class Storage:
             data[key] = value
         self.settings_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    # --- v0.16.1 — persistent auto-apply guard -------------------------------
+    # Field request: the auto-config must never re-apply settings to a modem
+    # that was already configured (e.g. yesterday's unit plugged in again).
+    # The watcher's session memory is not enough — the serials must survive
+    # app restarts. The store also backfills itself once from the existing
+    # serial-keyed backup bundles, so units configured in PAST sessions are
+    # protected immediately. Manual Apply/Detect are never blocked.
+    APPLIED_SERIALS_KEY = "applied_serials"
+    APPLIED_BACKFILL_KEY = "applied_serials_backfilled"
+
+    def applied_serials(self):
+        """Persistent set of serial numbers already auto-configured."""
+        raw = self.get_setting(self.APPLIED_SERIALS_KEY, [])
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raw = [s.strip() for s in raw.split(",") if s.strip()]
+        out = set()
+        for s in raw if isinstance(raw, list) else []:
+            s = str(s).strip().upper()
+            if s:
+                out.add(s)
+        return out
+
+    def remember_applied_serial(self, serial):
+        """Record a serial whose settings were applied successfully."""
+        serial = (serial or "").strip().upper()
+        if not serial:
+            return
+        cur = self.applied_serials()
+        cur.add(serial)
+        self.set_setting(self.APPLIED_SERIALS_KEY, sorted(cur))
+
+    def forget_applied_serials(self):
+        """Operator re-arm: clear the persistent auto-apply memory."""
+        self.set_setting(self.APPLIED_SERIALS_KEY, [])
+
+    def backfill_applied_serials(self):
+        """One-time: seed the store from existing backup bundle filenames
+        (bundle-<SERIAL>-<ts>.zip). Backups are keyed by serial since v0.10.0,
+        so every modem configured before this feature is covered."""
+        if self.get_setting(self.APPLIED_BACKFILL_KEY):
+            return 0
+        added = 0
+        cur = self.applied_serials()
+        import re as _re
+        for p in self.backups.glob("bundle-*.zip"):
+            m = _re.match(r"bundle-([0-9A-Za-z\-]+?)-\d{8}-\d{6}\.zip$", p.name)
+            if m:
+                s = m.group(1).upper()
+                if s not in cur and _re.match(r"^[0-9A-F]{8,}$", s):
+                    cur.add(s)
+                    added += 1
+        if cur:
+            self.set_setting(self.APPLIED_SERIALS_KEY, sorted(cur))
+        self.set_setting(self.APPLIED_BACKFILL_KEY, 1)
+        return added
+
     # --- synced database (models + profiles from the server) ---
     def db_path(self):
         return self.base / "db.json"

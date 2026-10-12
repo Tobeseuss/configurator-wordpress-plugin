@@ -73,8 +73,8 @@ app.storage = configurator.Storage(base=str(_tmp))
 
 # 1) window + version
 step("window title: " + app.root.title())
-assert "0.16.0" in app.root.title(), "v0.16.0 must be in the title"
-step("window built with v0.16.0")
+assert "0.16.1" in app.root.title(), "v0.16.1 must be in the title"
+step("window built with v0.16.1")
 
 # 2) engine baseline map now carries all FOUR models
 bl = cfg_engine.Engine.BASELINES

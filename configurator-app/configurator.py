@@ -201,6 +201,13 @@ class App:
         self.engine = None
         self.busy = False
         self.license = License(self.storage)
+        # v0.16.1 — one-time backfill of the persistent auto-apply guard from
+        # existing serial-keyed backup bundles (modems configured in past
+        # sessions are protected immediately).
+        try:
+            self.storage.backfill_applied_serials()
+        except Exception:  # noqa: BLE001 — never block startup
+            pass
 
         self.root = tk.Tk()
         self.root.title("{}  ·  v{}".format(cfg_i18n.I18n.t("app_title"), APP_VERSION))
@@ -367,6 +374,8 @@ class App:
         m = tk.Menu(menubar, tearoff=0)
         m.add_command(label=cfg_i18n.I18n.t("reset_creds"), command=self.reset_creds)
         m.add_command(label=cfg_i18n.I18n.t("open_log"), command=self._open_install_log)
+        # v0.16.1 — operator re-arm for the persistent auto-apply guard
+        m.add_command(label=cfg_i18n.I18n.t("rearm_auto"), command=self._rearm_auto_apply)
         m.add_separator()
         m.add_command(label=cfg_i18n.I18n.t("exit"), command=self.root.destroy)
         menubar.add_cascade(label="⚙", menu=m)
@@ -448,8 +457,53 @@ class App:
             on_match=self._on_modem_match,
             on_state=self._on_modem_state,
             interval=5.0,
+            # v0.16.1 — persistent guard: modems configured before (any session)
+            # are never auto-reconfigured; manual Apply stays available.
+            skip_serial_fn=lambda serial: serial in self._auto_applied_serials(),
+            on_skip=self._on_auto_apply_skip,
         )
         self._watcher.start()
+
+        # v0.16.1 — AUTO-SYNC at startup: the app used to run on whatever
+        # db.json was cached (field report: 4-day-old cache → profile edits on
+        # the panel never reached the app and new models were missing). The
+        # background refresh right after the window shows keeps models +
+        # profiles fresh without any operator action; offline it logs and
+        # falls back to the local db exactly like the manual button.
+        if self.creds:
+            self.root.after(1200, self.refresh_db)
+
+    # ---------- v0.16.1 — persistent auto-apply guard ----------
+    def _auto_applied_serials(self):
+        """Serials that must NEVER be auto-reconfigured: persistent store +
+        this session's watcher memory. Manual Apply is never blocked."""
+        try:
+            return self.storage.applied_serials()
+        except Exception:  # noqa: BLE001 — the guard must never break the watcher
+            return set()
+
+    def _on_auto_apply_skip(self, info, serial):
+        """Watcher thread → a matched modem was skipped (already configured)."""
+        def ui():
+            if not self._watch_enabled:
+                return
+            self._play("detect_ok")
+            self.log("⏭ " + cfg_i18n.I18n.t("auto_skip_fmt").format(
+                model=info.get("model", "?"), serial=serial))
+        try:
+            self.root.after(0, ui)
+        except (RuntimeError, tk.TclError):
+            pass
+
+    def _rearm_auto_apply(self):
+        """Operator re-arm: forget the persistent auto-applied serials so the
+        watcher may auto-configure those modems again."""
+        try:
+            n = len(self.storage.applied_serials())
+            self.storage.forget_applied_serials()
+            self.log("↺ " + cfg_i18n.I18n.t("rearm_done_fmt").format(n=n))
+        except Exception as e:  # noqa: BLE001
+            self.log("✗ re-arm: {}".format(e))
 
     # ---------- LAN IP (v0.8.2) ----------
     def refresh_lan_ips(self, keep=None):
@@ -1434,8 +1488,14 @@ class App:
             self.license.apply_policy(sync.get("license"))  # Principle 8 — successful sync = renewal
             for m in sync.get("models", []):
                 if m.get("book_url"):
-                    slug = m.get("slug") or m.get("base_model", "model").lower()
-                    self.storage.save_book(slug, m["book_url"], client)
+                    # v0.16.1 — a failed book download must not break the sync
+                    # report: the db is already saved and models/profiles are
+                    # fresh; the book is an offline extra.
+                    try:
+                        slug = m.get("slug") or m.get("base_model", "model").lower()
+                        self.storage.save_book(slug, m["book_url"], client)
+                    except Exception as be:  # noqa: BLE001
+                        self.log("ℹ book {}: {}".format(m.get("base_model", "?"), be))
             self.log("✓ " + cfg_i18n.I18n.t("sync_done"))
             warn = client.transport_warning()  # v0.8.1 — SSL-tolerant
             if warn:
@@ -1586,6 +1646,13 @@ class App:
             # does not re-trigger the auto-apply, then ask for the install address
             if serial and getattr(self, "_watcher", None):
                 self._watcher.note_applied(serial)
+            # v0.16.1 — persist the serial too: the auto-config must never
+            # re-apply to this modem in ANY future session (field request).
+            if serial:
+                try:
+                    self.storage.remember_applied_serial(serial)
+                except Exception:  # noqa: BLE001 — never fail the apply for this
+                    pass
             if batch_row is not None:
                 # v0.10.0 — consume the row (serial+model written INTO the Excel
                 # file) and line up the next one; the address column, when the

@@ -243,11 +243,6 @@ class Configrator_Discovery {
                                 'dscp' => 'dscp', 'rtp_dscp' => 'rtp_dscp', 'codec' => 'codec',
                                 'caller_id' => 'caller_id', 'call_waiting' => 'call_waiting',
                                 'hotline_enable' => 'hotline_enable', 'hotline_number' => 'hotline_number',
-                                // v0.16.0 — خط دوم (TEL2) روی مدل‌های دوپورت.
-                                'line2_enable' => 'line2_enable', 'phone_number2' => 'phone_number2',
-                                'auth_user2' => 'auth_user2', 'auth_pass2' => 'auth_pass2', 'uri2' => 'uri2',
-                                'caller_id2' => 'caller_id2', 'call_waiting2' => 'call_waiting2',
-                                'hotline_enable2' => 'hotline_enable2', 'hotline_number2' => 'hotline_number2',
                         ),
                         'fields'      => array(
                                 array( 'id' => 'enable', 'label' => 'خط تلفن فعال باشد', 'type' => 'bool', 'value' => '1' ),
@@ -282,8 +277,16 @@ class Configrator_Discovery {
                 );
 
                 // v0.16.0 — خط تلفن دوم (TEL2) فقط برای مدل‌های دوپورت (ZG1200-E1، HG8245H).
+                // v0.16.1 — کلیدهای map خط دوم هم فقط در نسخهٔ دوپورت قرار می‌گیرند
+                // (قبلاً map همیشه دوپورت بود و اسکیمای تک‌پورت drift می‌کرد).
                 if ( $voice_ports >= 2 ) {
                         $voice = &$groups[0];
+                        $voice['map'] += array(
+                                'line2_enable' => 'line2_enable', 'phone_number2' => 'phone_number2',
+                                'auth_user2' => 'auth_user2', 'auth_pass2' => 'auth_pass2', 'uri2' => 'uri2',
+                                'caller_id2' => 'caller_id2', 'call_waiting2' => 'call_waiting2',
+                                'hotline_enable2' => 'hotline_enable2', 'hotline_number2' => 'hotline_number2',
+                        );
                         $voice['fields'] = array_merge( $voice['fields'], array(
                                 array( 'id' => 'line2_enable', 'label' => 'خط تلفن ۲ (TEL2) فعال باشد', 'type' => 'bool', 'value' => '0', 'hint' => 'خط دوم مودم‌های دوپورت؛ برای مشترک دوم فعال کنید' ),
                                 array( 'id' => 'phone_number2', 'label' => 'شماره تلفن خط ۲ (Directory Number)', 'type' => 'text', 'value' => '' ),
@@ -478,6 +481,9 @@ class Configrator_Discovery {
                         self::migrate_v012_groups();
                         // مهاجرت v0.16.0 — فیلدهای خط تلفن دوم (TEL2) برای مدل‌های دوپورت.
                         self::migrate_v016_voice2();
+                        // مهاجرت v0.16.1 — پالایش پروفایل‌های «یارا (پیش‌فرض)»: حذف بقایای
+                        // voice/lan/time/system (تنظیمات یارایی پیش‌فرض فقط دو WAN + TR-069 است).
+                        self::migrate_v017_yara_purge();
                         return;
                 }
 
@@ -548,6 +554,75 @@ class Configrator_Discovery {
                 }
                 if ( $changed ) {
                         Configrator_Plugin::log( "v0.16.0 schema migration: TEL2 (second POTS line) fields added to {$changed} dual-port model(s)" );
+                }
+        }
+
+        /**
+         * مهاجرت v0.16.1: پالایش پروفایل‌های «یارا (پیش‌فرض)» روی نصب‌های موجود.
+         *
+         * نسخه‌های 0.12 تا 0.16 مقادیر صوت (پروکسی SIP، فعال‌سازی خط تلفن، ...) و
+         * LAN/زمان/سرویس‌ها را در پروفایل یارا seed می‌کردند؛ طبق دستور مالک پروژه،
+         * تنظیمات یارایی پیش‌فرض فقط دو WAN + TR-069 است و نباید چیزی در voice تنظیم
+         * شود. ensure_default_profile از این نسخه داده را هنگام هر ensure پالایش
+         * می‌کند؛ این مهاجرت همان کار را برای نصب‌های موجود انجام می‌دهد (idempotent).
+         */
+        public static function migrate_v017_yara_purge() {
+                // v0.16.1-b — ترمیم drift اسکیما: اگر اسکیمای یک مدل «تک‌پورت» (هر مدل
+                // خارج از ZG1200-E1/HG8245H) گروه voice با فیلدهای line2_* داشته باشد
+                // (بقایای آزمایش‌های 0.16.0 روی بعضی نصب‌ها)، با نسخهٔ تک‌پورت
+                // static_groups(1) جایگزین می‌شود — فیلدهای خط دوم فقط برای مدل‌های
+                // واقعاً دوپورت معنا دارند و در قالب batch هم ستون اضافه می‌ساختند.
+                $dual = array( 'ZG1200-E1', 'HG8245H' );
+                $repaired = 0;
+                foreach ( (array) Configrator_DB::get_models() as $m ) {
+                        if ( in_array( $m['base_model'], $dual, true ) ) {
+                                continue;
+                        }
+                        $schema = json_decode( (string) ( $m['schema_json'] ?? '' ), true );
+                        if ( ! is_array( $schema ) ) {
+                                continue;
+                        }
+                        $found = false;
+                        foreach ( ( $schema['groups'] ?? array() ) as $i => $g ) {
+                                if ( ( $g['id'] ?? '' ) !== 'voice' ) {
+                                        continue;
+                                }
+                                $found = true;
+                                if ( ! isset( $g['map']['line2_enable'] ) ) {
+                                        break; // سالم — تک‌پورت است.
+                                }
+                                foreach ( self::static_groups( 1 ) as $ng ) {
+                                        if ( ( $ng['id'] ?? '' ) === 'voice' ) {
+                                                $schema['groups'][ $i ] = $ng;
+                                                break;
+                                        }
+                                }
+                                Configrator_DB::save_model( array(
+                                        'id'            => (int) $m['id'],
+                                        'slug'          => $m['slug'],
+                                        'brand'         => $m['brand'],
+                                        'base_model'    => $m['base_model'],
+                                        'display_name'  => $m['display_name'],
+                                        'wifi'          => $m['wifi'],
+                                        'engine'        => $m['engine'],
+                                        'config_main'   => $m['config_main'],
+                                        'config_backup' => $m['config_backup'],
+                                        'sw_hint'       => $m['sw_hint'],
+                                        'schema_json'   => $schema,
+                                        'docs'          => $m['docs'],
+                                ) );
+                                Configrator_Yara::ensure_default_profile( (int) $m['id'] );
+                                $repaired++;
+                                break;
+                        }
+                }
+                if ( $repaired ) {
+                        Configrator_Plugin::log( "v0.16.1 migration: single-port voice schema repaired for {$repaired} model(s) (stray TEL2 fields removed)" );
+                }
+                // v0.16.1-a — پالایش پروفایل‌های یارا (حذف voice/lan/time/system).
+                $n = Configrator_Yara::ensure_for_all_models();
+                if ( $n ) {
+                        Configrator_Plugin::log( "v0.16.1 migration: Yara default profile(s) purged of non-core groups (voice/lan/time/system) across {$n} model(s)" );
                 }
         }
 
