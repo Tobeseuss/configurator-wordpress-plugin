@@ -141,6 +141,31 @@ class HuaweiWebClient(object):
         self._ont_token = m.group(1)
         return self._ont_token
 
+    # -------------------------------------------------------- aliveness ---
+    def aliveness(self):
+        """v0.16.2 — NON-mutating probe of the set.cgi write service.
+
+        POSTs an EMPTY form for ManagementServer. Field-proven outcomes:
+          * set.cgi alive  -> HTTP 200 with `ErrCode = "0xf7200003"`
+            ("empty form" rejection — nothing is written);
+          * deep-dead web  -> HTTP 404 (the whole dynamic layer incl. the
+            CGIs is gone after a WARM reboot; telnet/config stay fine).
+
+        Returns (state, detail): state is "ok" or "dead"; for "dead" the
+        detail carries the HTTP status / transport error."""
+        body = urllib.parse.urlencode(
+            {"x.X_HW_Token": self._ont_token or "0" * 32}).encode()
+        try:
+            st, txt = self._post(
+                "/set.cgi?x=InternetGatewayDevice.ManagementServer"
+                "&RequestFile=html/management/reset.asp", body,
+                "application/x-www-form-urlencoded")
+        except WebCfgError as e:
+            return ("dead", str(e)[:160])
+        if st == 200:
+            return ("ok", "")
+        return ("dead", "HTTP {}".format(st))
+
     # -------------------------------------------------------------- set ---
     def set_object(self, object_path, attrs, request_file="html/management/reset.asp"):
         """POST set.cgi?x=<object> with x.<attr>=<value> pairs.

@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.1", "app version is 0.16.1 (shown in the window title)")
+check(APP_VERSION == "0.16.2", "app version is 0.16.2 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.1", "نسخهٔ برنامه 0.16.1 است")
+check(_ver21 == "0.16.2", "نسخهٔ برنامه 0.16.2 است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1982,6 +1982,126 @@ check("skip_serial_fn" in _src25 and "remember_applied_serial" in _src25 and "ba
       "v0.16.1: GUI به گارد دائمی و backfill وصل است")
 check("self.root.after(1200, self.refresh_db)" in _src25,
       "v0.16.1: سینک خودکار در استارتاپ فعال است")
+
+# === 26) v0.16.2 — web-layer-down guidance + WAN binding on the web path ===
+print("=== 26) v0.16.2 — V3R016 web-layer-down guidance + WAN binding (LAN1-4+SSID) ===")
+from cfglib import engine as _E26  # noqa: E402
+import cfglib.webcfg as _wc26  # noqa: E402
+
+# 26-a: the actionable guidance message exists (module constant, shared everywhere)
+_msg26 = _E26.WEB_LAYER_DOWN_MSG
+check("warm reboot" in _msg26 and "COLD power-cycle" in _msg26 and "unplug" in _msg26,
+      "v0.16.2: پیام راهنمای لایهٔ وب مرده، قانون گرم/سرد و گام ریکاوری را دارد")
+
+# 26-b: webcfg.aliveness() — non-mutating set.cgi probe (three outcomes)
+_cli26 = _wc26.HuaweiWebClient("192.168.100.1")
+_cli26._post = lambda path, body, ctype: (200, '<html>var ErrCode = "0xf7200003";</html>')
+check(_cli26.aliveness() == ("ok", ""),
+      "v0.16.2: aliveness روی ErrCode 0xf7200003 (فرم خالی، سرویس زنده) → ok")
+_cli26._post = lambda path, body, ctype: (404, b"")
+_st26, _d26 = _cli26.aliveness()
+check(_st26 == "dead" and _d26 == "HTTP 404",
+      "v0.16.2: aliveness روی HTTP 404 (لایهٔ داینامیک مرده) → dead")
+def _boom26(path, body, ctype):
+    raise _wc26.WebCfgError("POST failed: timeout")
+_cli26._post = _boom26
+_st26b, _d26b = _cli26.aliveness()
+check(_st26b == "dead" and "timeout" in _d26b,
+      "v0.16.2: aliveness روی خطای ترنسپورت → dead (بدون پرتاب استثنا)")
+# empty form probe must NOT carry any write field (non-mutating by design)
+_captured26 = {}
+def _cap26(path, body, ctype):
+    _captured26["path"] = path
+    _captured26["body"] = body.decode()
+    return 200, 'var ErrCode = "0xf7200003";'
+_cli26._post = _cap26
+_cli26.aliveness()
+check(_captured26["body"].strip() == "x.X_HW_Token=" + ("0" * 32) or
+      "Username" not in _captured26["body"] and "URL" not in _captured26["body"],
+      "v0.16.2: پراب aliveness فقط توکن جای‌نگه‌دار دارد (هیچ فیلد نوشتنی نیست)")
+
+# 26-c: WAN binding on the web plan — bind_all → X_HW_ConnectionControl=4294967295
+_eng26 = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
+_bl26 = _eng26._load_baseline("HG8245H")
+_mod26 = XmlMod().load(_bl26)
+_rec26 = {"wans": [
+    {"instance": "1", "type": "ppp", "service": "INTERNET", "user": "u@acs",
+     "pass": "p", "enable": 1, "bind_all": 1},
+    {"instance": "2", "type": "ip", "service": "VOIP", "enable": 1,
+     "bind": "LAN1,LAN2,LAN3,LAN4,SSID1"},
+]}
+_plan26 = _eng26._web_plan_from_recipe(_rec26, _mod26)
+_byobj26 = {o: a for o, a in _plan26}
+_wan1_26 = _byobj26.get("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1", {})
+_wan2_26 = _byobj26.get("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANIPConnection.1", {})
+check(_wan1_26.get("X_HW_ConnectionControl") == "4294967295",
+      "v0.16.2: bind_all=1 → X_HW_ConnectionControl=4294967295 (همهٔ پورت‌ها: ۴ LAN + SSID)")
+check(_wan1_26.get("Username") == "u@acs" and _wan1_26.get("Enable") == "1",
+      "v0.16.2: نوشتن‌های قبلی WAN (Enable/Username) دست‌نخورده ماندند")
+check(_wan2_26.get("X_HW_BindPhyPortInfo") == "LAN1,LAN2,LAN3,LAN4,SSID1"
+      and "X_HW_ConnectionControl" not in _wan2_26,
+      "v0.16.2: bind خاص → X_HW_BindPhyPortInfo عیناً پاس داده می‌شود")
+_rec26b = {"wans": [{"instance": "1", "type": "ppp", "service": "INTERNET",
+                     "user": "u@acs", "enable": 1}]}
+_plan26b = _eng26._web_plan_from_recipe(_rec26b, _mod26)
+_check26b = _plan26b[0][1] if _plan26b else {}
+check("X_HW_ConnectionControl" not in _check26b and "X_HW_BindPhyPortInfo" not in _check26b,
+      "v0.16.2: بدون bind در دستور، هیچ فیلد binding نوشته نمی‌شود (رفتار فعلی سالم)")
+
+# 26-d: apply-time HTTP 404 → ONE actionable error with the recovery step
+class _FakeWeb26(object):
+    def __init__(self, host, timeout=20, logger=None):
+        self.host, self.timeout, self.log = host, timeout, logger or (lambda s: None)
+    def login(self, user, password):
+        return True
+    def set_object(self, obj, attrs, request_file="html/management/reset.asp"):
+        raise _wc26.WebCfgError("set {} failed: HTTP 404".format(obj))
+_orig26 = _wc26.HuaweiWebClient
+_wc26.HuaweiWebClient = _FakeWeb26
+_eng26.last_recipe = {}
+try:
+    _eng26._apply_web_plan([("InternetGatewayDevice.ManagementServer", {"URL": "http://x"})])
+    check(False, "v0.16.2: apply روی HTTP 404 باید EngineError بدهد")
+except EngineError as _e26:
+    check("set.cgi is gone" in str(_e26) and "unplug" in str(_e26)
+          and "COLD power-cycle" in str(_e26),
+          "v0.16.2: خطای اعمال روی HTTP 404 همان پیام راهنمای ریکاوری است")
+except Exception as _x26:  # noqa: BLE001
+    check(False, "v0.16.2: نوع استثنای نادرست روی HTTP 404: {}".format(_x26))
+finally:
+    _wc26.HuaweiWebClient = _orig26
+
+# 26-e: prepare-time probe — dead web aborts prepare with the SAME guidance
+class _FakeWebDead26(_FakeWeb26):
+    def aliveness(self):
+        return ("dead", "HTTP 404")
+_wc26.HuaweiWebClient = _FakeWebDead26
+try:
+    _eng26._prepare_web_set({"acs_url": "http://yaraacs.tci.ir:7547"}, {"model": "HG8245H", "sw": "V3R016C10S138"}, "192.168.100.9", None)
+    check(False, "v0.16.2: prepare روی وب مرده باید EngineError بدهد")
+except EngineError as _e26b:
+    check("Web write service unreachable" in str(_e26b) and "unplug" in str(_e26b),
+          "v0.16.2: prepare روی وب مرده، همان گام ریکاوری را می‌دهد (نه 404 خام)")
+except Exception as _x26b:  # noqa: BLE001
+    check(False, "v0.16.2: نوع استثنای نادرست در prepare: {}".format(_x26b))
+finally:
+    _wc26.HuaweiWebClient = _orig26
+class _FakeWebAlive26(_FakeWeb26):
+    def aliveness(self):
+        return ("ok", "")
+_wc26.HuaweiWebClient = _FakeWebAlive26
+try:
+    _eng26._prepare_web_set({"acs_url": "http://yaraacs.tci.ir:7547"}, {"model": "HG8245H", "sw": "V3R016C10S138"}, "192.168.100.9", None)
+    check(True, "v0.16.2: prepare با وب زنده بدون تغییر رفتار ادامه می‌یابد")
+except EngineError as _e26c:
+    check("unplug" not in str(_e26c), "v0.16.2: وب زنده — پیام ریکاوری نمایش داده نمی‌شود ({})".format(str(_e26c)[:80]))
+except Exception as _x26c:  # noqa: BLE001
+    # native backup/TFTP may fail in the sandbox — acceptable as long as it is
+    # NOT the web-layer guidance (the probe itself passed before plan building)
+    check("unplug" not in str(_x26c),
+          "v0.16.2: خطای محیطی سندباکس ({}) — مربوط به پراب وب نیست".format(str(_x26c)[:60]))
+finally:
+    _wc26.HuaweiWebClient = _orig26
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

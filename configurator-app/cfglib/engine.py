@@ -39,6 +39,19 @@ import time
 # device's own encrypted binary config container (v0.7.5)
 NATIVE_MAGIC = b"\x01\x00\x00\x00"
 
+# v0.16.2 — field-proven V3R016 law (live HG8245H 485754435E05255F, 2026-10-12):
+# a WARM reboot drops the web's whole dynamic layer — every .asp page AND the
+# set.cgi write service itself answer HTTP 404 — while telnet, the saved
+# settings and the config DB stay perfectly fine. Only a COLD power-cycle
+# brings the web layer back. Surfaced as ONE actionable message everywhere.
+WEB_LAYER_DOWN_MSG = (
+    "this modem's web write service is DOWN — a known V3R016 behaviour: any "
+    "warm reboot drops the web's dynamic layer until a COLD power-cycle "
+    "(telnet and the saved settings stay perfectly fine; nothing is broken). "
+    "Recovery: unplug the modem's power adapter, wait 10 seconds, plug it "
+    "back in, wait about 60 seconds for the boot to finish, then run the "
+    "apply again — the writes will go through.")
+
 from .lanip import is_ipv4, resolve_lan_ip
 from .telnet import TelnetClient, TelnetError
 from .tftp import TftpServer
@@ -415,6 +428,24 @@ class Engine:
         except EngineError as e:
             steps.append("⚠ Native backup failed (non-critical): {}".format(e))
 
+        # v0.16.2 — EARLY web-write aliveness probe: fail here, with the
+        # recovery step, instead of a cryptic "HTTP 404" at the flash stage
+        # (field report: 'apply failed at ...ManagementServer... HTTP 404'
+        # — the modem had been warm-rebooted and its web layer was down).
+        # The probe is non-mutating: an empty ManagementServer form is
+        # rejected with ErrCode 0xf7200003 when the service is alive.
+        from .webcfg import HuaweiWebClient, WebCfgError
+        probe = HuaweiWebClient(self.host, logger=self.log)
+        try:
+            probe.login(*self._web_creds(recipe))
+            state, detail = probe.aliveness()
+        except WebCfgError as e:
+            state, detail = "dead", str(e)[:160]
+        if state == "dead":
+            raise EngineError("Web write service unreachable ({}): {}".format(
+                detail, WEB_LAYER_DOWN_MSG))
+        steps.append("Web write service (set.cgi): alive — object-write apply path ready")
+
         mod = XmlMod().load(base)
         changes = mod.set_management_server(recipe)
         steps.extend(changes)
@@ -580,6 +611,18 @@ class Engine:
                     attrs["Username"] = str(w["user"])
                 if w.get("pass"):
                     attrs["Password"] = str(w["pass"])
+            # v0.16.2 — WAN port binding (the modem web UI's "binding option"):
+            # the Yara profile binds EVERY LAN port + the WiFi SSID — on this
+            # 4-LAN + 2.4GHz-SSID unit the owner requires all five checked.
+            # bind_all=1 → X_HW_ConnectionControl=4294967295 (0xFFFFFFFF mask,
+            # the exact value the family tree apply writes); a specific port
+            # list is passed through verbatim (X_HW_BindPhyPortInfo, e.g.
+            # "LAN1,LAN2,LAN3,LAN4,SSID1"). Best-effort: a form rejection is
+            # logged, not fatal.
+            if w.get("bind_all"):
+                attrs["X_HW_ConnectionControl"] = "4294967295"
+            elif str(w.get("bind", "") or ""):
+                attrs["X_HW_BindPhyPortInfo"] = str(w["bind"])
             if attrs:
                 plan.append(("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.{}"
                              ".1".format(inst, ctype), attrs))
@@ -776,6 +819,13 @@ class Engine:
                 done += 1
                 self.log("set {} ({} field(s))".format(obj, len(attrs)))
             except WebCfgError as e:
+                # v0.16.2 — HTTP 404 = the whole write service is gone (warm
+                # reboot dropped the dynamic layer). One actionable message
+                # instead of a raw status code (field report 2026-10-12).
+                if "HTTP 404" in str(e):
+                    raise EngineError("apply failed at {} after {} object(s): "
+                                      "set.cgi is gone — {}".format(
+                                          obj, done, WEB_LAYER_DOWN_MSG))
                 if optional or "ManagementServer" not in obj:
                     skipped += 1
                     self.log("⚠ {} not accepted by this unit — skipped (best-effort "
