@@ -48,9 +48,32 @@ WEB_LAYER_DOWN_MSG = (
     "this modem's web write service is DOWN — a known V3R016 behaviour: any "
     "warm reboot drops the web's dynamic layer until a COLD power-cycle "
     "(telnet and the saved settings stay perfectly fine; nothing is broken). "
-    "Recovery: unplug the modem's power adapter, wait 10 seconds, plug it "
-    "back in, wait about 60 seconds for the boot to finish, then run the "
-    "apply again — the writes will go through.")
+    "Recovery: unplug the modem's power adapter, wait 15 seconds (full "
+    "discharge), plug it back in, wait about 60 seconds for the boot to "
+    "finish — keep this app open, it applies everything by itself the moment "
+    "the web service answers.")
+
+# v0.16.8 — evidence-driven recovery ladder (field report 2026-10-13: the owner
+# DID power-cycle — UpTime 130s at the failed apply — and the web layer was
+# STILL dead, so a short unplug or this unit's deeper state needs rung 2).
+# Rung 1 = full-discharge power cycle (15s, not the old 10s); Rung 2 (only
+# when a FRESH boot still has the web dead — the audit carries the uptime) =
+# the physical reset button, which the modem's own telnet book lists as a
+# valid recovery for exactly this state. The app auto-completes the apply
+# the moment the web layer answers, so the operator never re-runs anything.
+WEB_DOWN_ESCALATE_MSG = (
+    "the web write layer is still down after a fresh boot — a short unplug "
+    "did not fully discharge the unit (or this unit needs a deeper reset). "
+    "Recovery rung 2: hold the modem's physical RESET pin/button for 10 "
+    "seconds (factory reset — the modem boots clean and the web layer comes "
+    "back), wait ~60s, keep this app open — it applies the profile by itself "
+    "the moment the web service answers.")
+
+WEB_DOWN_ESCALATE_FA = (
+    "\u25b6 \u0645\u0631\u062d\u0644\u0647\u0654 \u06f2 \u0628\u0627\u0632\u06cc\u0627\u0628\u06cc: \u062f\u06a9\u0645\u0647\u0654 \u0631\u06cc\u0633\u062a \u0641\u06cc\u0632\u06cc\u06a9\u06cc \u0645\u0648\u062f\u0645 (\u0633\u0648\u0631\u0627\u062e \u0631\u06cc\u0633\u062a) \u0631\u0627 \u06f1\u06f0 "
+    "\u062b\u0627\u0646\u06cc\u0647 \u0646\u06af\u0647 \u062f\u0627\u0631\u06cc\u062f (\u0641\u0648\u0631\u06cc \u06a9\u0627\u0631\u062e\u0627\u0646\u0647\u0650 \u0645\u06cc\u200c\u0634\u0648\u062f\u061b \u0648\u0628 \u0645\u0648\u062f\u0645 \u0628\u0631\u0645\u06cc\u200c\u06af\u0631\u062f\u062f)\u061b "
+    "\u062d\u062f\u0648\u062f \u06f6\u06f0 \u062b\u0627\u0646\u06cc\u0647 \u0635\u0628\u0631 \u06a9\u0646\u06cc\u062f \u2014 \u0628\u0631\u0646\u0627\u0645\u0647 \u0628\u0627\u0632 \u0628\u0645\u0627\u0646\u062f\u061b \u0628\u0647\u200c\u0645\u062d\u0636 \u0632\u0646\u062f\u0647 \u0634\u062f\u0646 \u0648\u0628\u060c "
+    "\u062e\u0648\u062f\u0634 \u0647\u0645\u0647\u0654 \u062a\u0646\u0638\u06cc\u0645\u0627\u062a \u0631\u0627 \u0627\u0639\u0645\u0627\u0644 \u0645\u06cc\u200c\u06a9\u0646\u062f \u0648 \u0646\u062a\u06cc\u062c\u0647 \u0631\u0627 \u0645\u06cc\u200c\u06af\u0648\u06cc\u062f.")
 
 # v0.16.7 — the SAME recovery instruction in Persian, mirrored into the GUI log
 # whenever the English message appears (owner field report: the recovery step
@@ -58,9 +81,9 @@ WEB_LAYER_DOWN_MSG = (
 # Kept as \u escapes so this source file stays ASCII (v0.8.3 policy).
 WEB_LAYER_DOWN_FA = (
     "\u25b6 \u0631\u0627\u0647\u200c\u062d\u0644: \u0622\u062f\u0627\u067e\u062a\u0648\u0631 \u0628\u0631\u0642 \u0645\u0648\u062f\u0645 \u0631\u0627 \u0628\u06a9\u0634\u06cc\u062f\u060c "
-    "\u06f1\u06f0 \u062b\u0627\u0646\u06cc\u0647 \u0635\u0628\u0631 \u06a9\u0646\u06cc\u062f\u060c \u062f\u0648\u0628\u0627\u0631\u0647 \u0648\u0635\u0644 \u06a9\u0646\u06cc\u062f\u061b \u062d\u062f\u0648\u062f \u06f6\u06f0 "
-    "\u062b\u0627\u0646\u06cc\u0647 \u0628\u0631\u0627\u06cc \u0628\u0627\u0644\u0627 \u0622\u0645\u062f\u0646 \u0645\u0648\u062f\u0645 \u0635\u0628\u0631 \u06a9\u0646\u06cc\u062f \u0648 \u0633\u067e\u0633 \u062f\u06a9\u0645\u0647\u0654 \u0627\u0639\u0645\u0627\u0644 \u0631\u0627 "
-    "\u062f\u0648\u0628\u0627\u0631\u0647 \u0628\u0632\u0646\u06cc\u062f \u2014 \u062a\u0646\u0638\u06cc\u0645\u0627\u062a \u0627\u06cc\u0646\u200c\u0628\u0627\u0631 \u06a9\u0627\u0645\u0644 \u0645\u06cc\u200c\u0646\u0634\u06cc\u0646\u062f. "
+    "\u06f1\u06f5 \u062b\u0627\u0646\u06cc\u0647 \u0635\u0628\u0631 \u06a9\u0646\u06cc\u062f\u060c \u062f\u0648\u0628\u0627\u0631\u0647 \u0648\u0635\u0644 \u06a9\u0646\u06cc\u062f\u061b \u062d\u062f\u0648\u062f \u06f6\u06f0 "
+    "\u062b\u0627\u0646\u06cc\u0647 \u0628\u0631\u0627\u06cc \u0628\u0627\u0644\u0627 \u0622\u0645\u062f\u0646 \u0645\u0648\u062f\u0645 \u0635\u0628\u0631 \u06a9\u0646\u06cc\u062f \u2014 \u0628\u0631\u0646\u0627\u0645\u0647 \u0631\u0627 \u0628\u0627\u0632 \u0646\u06af\u0647 \u062f\u0627\u0631\u06cc\u062f\u061b "
+    "\u0628\u0647\u200c\u0645\u062d\u0636 \u0632\u0646\u062f\u0647 \u0634\u062f\u0646 \u0648\u0628\u060c \u062e\u0648\u062f\u0634 \u0647\u0645\u0647\u0654 \u062a\u0646\u0638\u06cc\u0645\u0627\u062a \u0631\u0627 \u0627\u0639\u0645\u0627\u0644 \u0645\u06cc\u200c\u06a9\u0646\u062f. "
     "(\u0631\u06cc\u0628\u0648\u062a \u0646\u0631\u0645 \u06a9\u0627\u0641\u06cc \u0646\u06cc\u0633\u062a\u061b \u0628\u0627\u06cc\u062f \u0628\u0631\u0642 \u0628\u0631\u0648\u062f)")
 
 from .lanip import is_ipv4, resolve_lan_ip
@@ -71,6 +94,59 @@ from .xmlmod import XmlMod
 
 class EngineError(Exception):
     pass
+
+
+class WebLayerDownError(EngineError):
+    """v0.16.8 — the web write layer is unreachable (V3R016 warm-reboot law).
+    Carries a telnet-side AUDIT of the modem's live state so the GUI can show
+    the operator what is already fine vs what waits for the web revival —
+    the dead-end 'fail with a message' becomes an evidence-backed field mode."""
+
+    def __init__(self, message, audit=None):
+        super().__init__(message)
+        self.audit = dict(audit or {})
+
+
+def web_write_alive(host, timeout=3.0):
+    """v0.16.8 — CHEAP web-write-layer probe (no login, no telnet): the dead
+    signature is HTTP 404 on every .asp page while `/` and login.cgi still
+    answer 200. So: one GET on a known .asp path — 404 (or any connection
+    error) means the write layer is down; anything else means it is back and
+    the authoritative in-apply probe will confirm. Used by the GUI recovery
+    loop, which polls it every 30s after a WebLayerDownError."""
+    import urllib.error
+    import urllib.request
+    try:
+        req = urllib.request.Request(
+            "http://{}/html/network/wan.asp".format(host),
+            headers={"Connection": "close"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status != 404
+    except urllib.error.HTTPError as e:
+        return e.code != 404
+    except Exception:  # noqa: BLE001 — unreachable/dead all mean 'not alive'
+        return False
+
+
+def _audit_uptime(text):
+    """Extract UpTime seconds from `display deviceInfo` output."""
+    m = re.search(r"UpTime\s*=\s*(\d+)", text or "")
+    return int(m.group(1)) if m else None
+
+
+def _audit_field(text, name):
+    """Extract 'Name : value' (CLI get output) — value stripped.
+    v0.16.8 field fix: only spaces/tabs around the colon — `\\s*` would cross
+    the newline of an EMPTY field (e.g. `Home DomainName :` with no value) and
+    capture the NEXT line's content (live-proofed: 'voice=Local Port :5060')."""
+    m = re.search(r"^[ \t]*{}[ \t]*:[ \t]*(.*)$".format(re.escape(name)),
+                  text or "", re.MULTILINE)
+    return m.group(1).strip() if m else ""
+
+
+def _audit_sn(text):
+    m = re.search(r"sn\s*=\s*([0-9A-Za-z]+)", text or "")
+    return m.group(1).upper() if m else ""
 
 
 class NativeConfigError(EngineError):
@@ -416,6 +492,47 @@ class Engine:
             srv.stop()
         return dest
 
+    def _dead_web_audit(self):
+        """v0.16.8 — telnet-side state audit for the dead-web field mode.
+        ONE connection, every read individually guarded — the audit itself
+        must never fail (the caller raises WebLayerDownError regardless)."""
+        audit = {"web_write": "dead", "uptime_s": None, "serial": "",
+                 "wifi_ssid": "", "wifi_standard": "", "wifi_enabled": None,
+                 "voice_domain": "", "route_wan": ""}
+        t = None
+        try:
+            t = self._open(shell=False)
+
+            def run(cmd, wait=1.8):
+                t.send_line(cmd)
+                time.sleep(wait)
+                try:
+                    return t.read(2.5, 0.4)
+                except Exception:  # noqa: BLE001 — one bad read must not kill the audit
+                    return ""
+
+            audit["uptime_s"] = _audit_uptime(run("display deviceInfo"))
+            audit["serial"] = _audit_sn(run("display sn"))
+            wlan = run("get wlan basic laninst 1 wlaninst 1")
+            audit["wifi_ssid"] = _audit_field(wlan, "SSID")
+            audit["wifi_standard"] = _audit_field(wlan, "Standard")
+            en = _audit_field(wlan, "Enable")
+            audit["wifi_enabled"] = (en == "1") if en != "" else None
+            voice = run("vspa display mg info")
+            audit["voice_domain"] = _audit_field(voice, "Home DomainName")
+            route = run("route get default")
+            audit["route_wan"] = _audit_field(route.replace("=", " : ", 1), "DefaultWanName") \
+                if "=" in route else ""
+        except Exception:  # noqa: BLE001 — audit is best-effort by design
+            pass
+        finally:
+            try:
+                if t is not None:
+                    t.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return audit
+
     def _prepare_web_set(self, recipe, info, wp_ip, work_dir):
         """prepare() for the whitelisted-shell models (HG8245H family).
 
@@ -465,8 +582,15 @@ class Engine:
         except WebCfgError as e:
             state, detail = "dead", str(e)[:160]
         if state == "dead":
-            raise EngineError("Web write service unreachable ({}): {}".format(
-                detail, WEB_LAYER_DOWN_MSG))
+            # v0.16.8 — the dead-web FIELD MODE: never a bare dead-end. The
+            # telnet audit rides along on the typed error so the GUI can show
+            # the operator the modem's real state + the recovery ladder, and
+            # arm the auto-completion loop that finishes the apply the moment
+            # the web layer is back.
+            audit = self._dead_web_audit()
+            raise WebLayerDownError(
+                "Web write service unreachable ({}): {}".format(
+                    detail, WEB_LAYER_DOWN_MSG), audit=audit)
         steps.append("Web write service (set.cgi): alive — object-write apply path ready")
         if getattr(self, "web_existing_wans", None) is not None:
             steps.append("Live WAN list: {} connection(s) on the modem{}".format(

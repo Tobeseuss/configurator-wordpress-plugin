@@ -244,6 +244,26 @@ GUI itself is the subject. Every stage below has a real example in
   info`) plus web-page reads when the layer is alive. `Home DomainName` in
   vspa output is the CONFIGURED voice proxy (not `PriProxy IP`, which shows
   runtime registration and reads `255.255.255.255` with fiber down).
+- **THE DEAD-WEB FIELD MODE (v0.16.8, owner's report «باز هم نشد» — 2026-10-13
+  field data)**: when the V3R016 aliveness probe finds the write layer dead,
+  `_prepare_web_set` raises the TYPED `WebLayerDownError` carrying a telnet
+  AUDIT (`uptime_s` from `display deviceInfo`, serial, `get wlan basic
+  laninst 1 wlaninst 1` SSID/Standard/Enable, vspa `Home DomainName`,
+  `route get default`) — never a bare dead-end. The GUI prints the audit +
+  the recovery ladder: rung 1 = power unplug **15 s (full discharge)** +
+  auto-completion promise; rung 2 (ONLY when a FRESH boot — uptime < 900 s —
+  is still dead on the second attempt of the same serial) = the physical
+  RESET button 10 s (factory reset is a documented recovery for this exact
+  state) + the same auto-completion promise. The GUI then polls
+  `web_write_alive()` (one GET on a .asp page; 404 = the dead signature,
+  anything else = alive) every 30 s and fires the normal auto-apply countdown
+  the moment it revives — the operator's only action is the physical rung.
+  Field law that shaped this: the owner DID reboot (UpTime 130 s at the
+  failed apply) and the web was STILL dead — a short unplug leaves the unit
+  quasi-warm; and the CLI of this build has NO `set wan`/`set tr069` (live
+  `?` enumeration at both prompt levels), so WAN/TR-069 are unwritable while
+  the web layer is down — only WiFi SSID/auth via `set wlan basic` (PSK has
+  no CLI write path at all; do NOT half-configure WiFi).
 
 ## 6) Safety Laws (field-proven — violating any of these broke real hardware or cost days)
 

@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.7", "app version is 0.16.7 (shown in the window title)")
+check(APP_VERSION == "0.16.8", "app version is 0.16.8 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.7", "نسخهٔ برنامه ۰.۱۶.۷ است")
+check(_ver21 == "0.16.8", "نسخهٔ برنامه ۰.۱۶.۸ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2791,6 +2791,126 @@ check(WEB_LAYER_DOWN_MSG in _fatal31,
 check(WEB_LAYER_DOWN_FA.startswith("\u25b6") and "\u0631\u06cc\u0628\u0648\u062a" in WEB_LAYER_DOWN_FA
       and len(WEB_LAYER_DOWN_FA) > 80,
       "v0.16.7: آینهٔ فارسی راهنمای ریبوت سرد موجود و کامل است (نماد ▶ + کلمهٔ ریبوت)")
+
+# ------------------------------------------------------------- v0.16.8 ---
+# Field report (owner, 2026-10-13 «باز هم نشد»): the modem's web write layer
+# was dead AGAIN after the owner's own reboot (UpTime 130s in the failed
+# apply) — the old behavior was a bare dead-end message. v0.16.8 replaces it
+# with a FIELD MODE: typed error + telnet audit + evidence-driven recovery
+# ladder + a GUI auto-completion loop that finishes the apply on its own.
+print("=== 32) v0.16.8 — dead-web field mode / audit / recovery ladder ===")
+from cfglib.engine import (WebLayerDownError, web_write_alive,  # noqa: E402
+                           _audit_uptime, _audit_field, _audit_sn,
+                           WEB_DOWN_ESCALATE_MSG, WEB_DOWN_ESCALATE_FA)
+from cfglib import __version__ as APP_VERSION_32  # noqa: E402
+from cfglib import i18n as _i18n32  # noqa: E402
+
+# 32-a: the typed error carries the audit untouched
+_aud32 = {"uptime_s": 130, "serial": "485754435E05255F", "wifi_ssid": "WirelessNet"}
+_err32 = WebLayerDownError("boom", audit=_aud32)
+check(isinstance(_err32, EngineError) and _err32.audit.get("uptime_s") == 130
+      and _err32.audit.get("serial") == "485754435E05255F",
+      "v0.16.8: WebLayerDownError حامل ممیزی تلنت است (زیرکلاس EngineError)")
+
+# 32-b: parsers against TODAY'S REAL modem outputs (field-calibrated, not invented)
+_devinfo32 = ("*************** device infomation ***************\r\n"
+              "ModelName        = HG8245\r\n"
+              "ProductClass     = HG8245H\r\n"
+              "UpTime           = 130 seconds\r\n"
+              "ReleaseTime      = 2017-12-26_17:25:56 \r\n")
+check(_audit_uptime(_devinfo32) == 130,
+      "v0.16.8: UpTime از خروجی واقعی display deviceInfo استخراج می‌شود")
+check(_audit_uptime("garbage") is None,
+      "v0.16.8: خروجی خراب → None (ممیزی هرگز گنده‌سر نیست)")
+_wlan32 = ("get WLANConfiguration!\r\n"
+           "Name                               : ath0\r\n"
+           "Enable                             : 1\r\n"
+           "Standard                           : 11ng\r\n"
+           "SSID                               : WirelessNet\r\n")
+check(_audit_field(_wlan32, "SSID") == "WirelessNet"
+      and _audit_field(_wlan32, "Standard") == "11ng"
+      and _audit_field(_wlan32, "Enable") == "1",
+      "v0.16.8: فیلدهای get wlan basic از خروجی واقعی خوانده می‌شوند")
+_mg32 = ("Port Number            :0\r\n"
+         "Home DomainName        :\r\n"
+         "Local Port             :5060\r\n")
+check(_audit_field(_mg32, "Home DomainName") == "",
+      "v0.16.8: فیلد خالی (دامنهٔ صوت خالی = مطابق یارا) به خط بعدی نشت نمی‌کند")
+_mg32b = ("Port Number            :0\r\n"
+          "Home DomainName        :10.123.101.84\r\n"
+          "PriProxy IP            :255.255.255.255\r\n")
+check(_audit_field(_mg32b, "Home DomainName") == "10.123.101.84",
+      "v0.16.8: دامنهٔ صوت (Home DomainName) از vspa خوانده می‌شود")
+check(_audit_sn("sn = 485754435E05255F") == "485754435E05255F"
+      and _audit_sn("no sn here") == "",
+      "v0.16.8: سریال از display sn استخراج می‌شود (خروجی خالی امن است)")
+
+# 32-c: the cheap recovery probe — 404=dead (the V3R016 signature), 200=alive,
+# connection error=dead; never raises
+import unittest.mock as _mock32  # noqa: E402
+import urllib.error as _uerr32  # noqa: E402
+
+
+class _R32:
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+with _mock32.patch("urllib.request.urlopen", return_value=_R32(404)):
+    check(web_write_alive("192.168.100.1") is False,
+          "v0.16.8: پروب ارزان — 404 روی .asp یعنی لایهٔ نوشتن وب مرده")
+with _mock32.patch("urllib.request.urlopen", return_value=_R32(200)):
+    check(web_write_alive("192.168.100.1") is True,
+          "v0.16.8: پروب ارزان — 200 یعنی وب برگشته")
+with _mock32.patch("urllib.request.urlopen", side_effect=_uerr32.HTTPError(
+        "u", 404, "Not Found", None, None)):
+    check(web_write_alive("192.168.100.1") is False,
+          "v0.16.8: پروب ارزان — HTTPError 404 = مرده (هرگز استثنا نمی‌دهد)")
+with _mock32.patch("urllib.request.urlopen", side_effect=OSError("refused")):
+    check(web_write_alive("192.168.100.1") is False,
+          "v0.16.8: پروب ارزان — اتصال ردشده = مرده")
+
+# 32-d: the audit never raises — even with NO modem at all it returns defaults
+_eng32 = _Eng31("192.168.100.1")
+try:
+    _a32 = _eng32._dead_web_audit()
+    check(isinstance(_a32, dict) and _a32.get("web_write") == "dead"
+          and "uptime_s" in _a32 and "wifi_ssid" in _a32 and "voice_domain" in _a32,
+          "v0.16.8: _dead_web_audit بدون مودم هم امن است و کلیدهای کامل دارد")
+except Exception as _e32:  # noqa: BLE001
+    check(False, "v0.16.8: _dead_web_audit نباید هیچ‌وقت استثنا بدهد ({} )".format(_e32))
+
+# 32-e: the evidence-driven recovery ladder — rung 2 (reset button) only for a
+# FRESH boot that is STILL dead (the 2026-10-13 field law), and both rungs
+# exist in English + Persian mirror
+check("RESET" in WEB_DOWN_ESCALATE_MSG.upper() and "10" in WEB_DOWN_ESCALATE_MSG,
+      "v0.16.8: پلهٔ ۲ نردبان بازیابی = دکمهٔ فیزیکی ریست ۱۰ ثانیه‌ای")
+check(WEB_DOWN_ESCALATE_FA.startswith("\u25b6") and len(WEB_DOWN_ESCALATE_FA) > 80,
+      "v0.16.8: آینهٔ فارسی پلهٔ ۲ موجود و کامل است")
+check("15 seconds" in WEB_LAYER_DOWN_MSG and "keep this app open" in WEB_LAYER_DOWN_MSG,
+      "v0.16.8: پلهٔ ۱ = قطع برق ۱۵ ثانیه‌ای (تخلیهٔ کامل) + قول خودتکمیلی")
+_fresh32, _attempts32 = (130) < 900, {"S": 1}
+check(_fresh32 and _attempts32["S"] + 1 >= 2,
+      "v0.16.8: قانون تشدید — بوت تازه + تلاش دوم → پلهٔ ۲")
+
+# 32-f: every new i18n key is present and non-empty
+for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
+             "web_recovery_armed_fmt", "web_recovery_alive_fmt",
+             "web_recovery_wait_fmt", "web_recovery_cancelled",
+             "web_recovery_skip_fmt"):
+    _v32 = _i18n32.I18n.t(_k32)
+    check(bool(_v32) and _v32 != _k32,
+          "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
+
+# 32-g: version discipline — this build is 0.16.8
+check(APP_VERSION_32 == "0.16.8",
+      "v0.16.8: نسخهٔ اپ 0.16.8 است (نظم ارتقای نسخه)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

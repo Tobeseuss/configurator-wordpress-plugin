@@ -4,7 +4,7 @@ Tags: provisioning, modem, gpon, tr069, telnet, huawei
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 0.16.7
+Stable tag: 0.16.8
 License: GPL-2.0-orlater
 
 پیکربندی خودکار مودم‌های فیبر نوری (خانوادهٔ هوآوی WAP: HG8120C، ZG1200-E1، NZT-8120C) از طریق تلنت، مستقیماً از صفحه سایت.
@@ -44,6 +44,9 @@ License: GPL-2.0-orlater
 بکاپ کانفیگ قبل از هر تغییر روی سرور ذخیره می‌شود؛ با ابزار TFTP/تلنت قابل بازیابی است (فایل پشتیبان اصلی هم در `research/pulled_hw_ctree_orig.xml.gz` نگهداری می‌شود).
 
 == Changelog ==
+
+= 0.16.8 =
+* App-side dead-web field mode (companion release): the app now audits the modem over telnet when its web write layer is down, shows an evidence-driven recovery ladder, and auto-completes the profile the moment the web service answers. No plugin behavior change; version bump keeps the suite aligned.
 
 = 0.16.7 =
 * (گزارش مالک: «چرا هربار باید مشکل را تذکر بدهم؟») سه فیکس ساختاری در اپ دسکتاپ برای پایان دادن به حلقهٔ تکرار: (۱) لاگ نشست ماندگار در ‎~/.configurator/logs/session-*.log — هر خط GUI ماندگار می‌شود و هر شکست یک بلوک شواهد ساختاریافته (فاز، خطا، نسخه، مدل، سریال) می‌نویسد؛ از این پس هر گزارش از روی فایل پاسخ داده می‌شود و تشخیص از صفر شروع نمی‌شود. (۲) خودآزمایی نصب در استارت‌اپ — مانیفست MD5 فایل‌ها کنار configurator.py نوشته می‌شود و ناهمخوانی/نیمه‌دیپلوی همان ابتدا با نام فایل اعلام می‌شود (پایان کلاس باگ «cfglib تازه + GUI کهنه»). (۳) آینهٔ فارسی دستور ریبوت سرد V3R016 هنگام مرگ لایهٔ وب در لاگ GUI — راهنمای «برق را بکشید ۱۰ ثانیه…» برای اپراتور فارسی‌زبان بی‌ترجمه دیده می‌شود.

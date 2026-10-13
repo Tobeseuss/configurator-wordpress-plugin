@@ -802,6 +802,13 @@ class App:
         self.root.after(1000, lambda: self._countdown_tick(token, profile_name, remaining - 1))
 
     def _cancel_countdown(self, reason="", silent=False):
+        # v0.16.8 — any user takeover (model/host/watch change) also stops the
+        # dead-web auto-completion watcher: the operator is driving now.
+        rec = getattr(self, "_web_recovery_token", None)
+        if rec is not None:
+            self._web_recovery_token = None
+            if not silent:
+                self.log(cfg_i18n.I18n.t("web_recovery_cancelled"))
         if self._countdown_token is None:
             return
         self._countdown_token = None
@@ -812,6 +819,109 @@ class App:
             self.log(cfg_i18n.I18n.t("auto_cancelled_reason_fmt").format(reason=reason))
         else:
             self.log(cfg_i18n.I18n.t("auto_cancelled"))
+
+    # ---------- v0.16.8 — dead-web field mode + auto-completion ----------
+    def _webdown_field_mode(self, err):
+        """The web write layer is down (V3R016 warm-reboot law). v0.16.8 turns
+        the old dead-end into a FIELD MODE: show the modem's audited state,
+        the evidence-driven recovery ladder (rung 2 appears only when a FRESH
+        boot is still dead), and arm the auto-completion loop — the app
+        applies everything by itself the moment the web service answers."""
+        audit = dict(getattr(err, "audit", {}) or {})
+        self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), err))
+        self._evidence("apply", err)
+        self._play("apply_fail")
+        parts = []
+        if audit.get("uptime_s") is not None:
+            parts.append(cfg_i18n.I18n.t("audit_uptime_fmt").format(s=audit["uptime_s"]))
+        if audit.get("serial"):
+            parts.append("SN={}".format(audit["serial"]))
+        if audit.get("wifi_ssid"):
+            parts.append("SSID={}".format(audit["wifi_ssid"]))
+        if audit.get("voice_domain"):
+            parts.append(cfg_i18n.I18n.t("audit_voice_fmt").format(d=audit["voice_domain"]))
+        if parts:
+            self.log("ℹ " + cfg_i18n.I18n.t("audit_line_fmt").format(audit=" | ".join(parts)))
+        # evidence-driven escalation (v0.16.8 field law: a short unplug can
+        # leave the unit quasi-warm; the reset button is the documented rung 2)
+        serial = (audit.get("serial") or "").upper()
+        attempts = getattr(self, "_webdown_attempts", None)
+        if not isinstance(attempts, dict):
+            attempts = {}
+        n = attempts.get(serial, 0) + 1
+        attempts[serial] = n
+        self._webdown_attempts = attempts
+        fresh_boot = (audit.get("uptime_s") or 0) < 900
+        if n >= 2 and fresh_boot:
+            self.log("⚠ " + cfg_engine.WEB_DOWN_ESCALATE_MSG)
+            self.log(cfg_engine.WEB_DOWN_ESCALATE_FA)
+        else:
+            self.log(cfg_engine.WEB_LAYER_DOWN_FA)
+        profile_name = ""
+        try:
+            profile_name = (self.current_profile() or {}).get("name") or ""
+        except Exception:  # noqa: BLE001 — UI thread only reads
+            pass
+        self._arm_web_recovery(profile_name, serial)
+
+    def _arm_web_recovery(self, profile_name, serial=""):
+        """Poll the modem's web write layer every 30s with a CHEAP HTTP probe
+        (no telnet, no login). The moment it answers, the normal auto-apply
+        countdown runs and the whole profile is applied + verified without
+        any further operator action. The watcher's own UP-edge path covers a
+        full power-cycle; this loop covers the web layer coming back WITHOUT
+        a port flap."""
+        if getattr(self, "_web_recovery_token", None):
+            return  # already armed
+        if not self.auto_watch_var.get():
+            return
+        token = {"on": True, "profile": profile_name, "serial": (serial or "").upper()}
+        self._web_recovery_token = token
+        self.log("⟳ " + cfg_i18n.I18n.t("web_recovery_armed_fmt"))
+        self.root.after(5000, lambda: self._web_recovery_tick(token, 0))
+
+    def _web_recovery_tick(self, token, n):
+        if self._web_recovery_token is not token:
+            return
+        if not self.auto_watch_var.get():
+            self._web_recovery_token = None
+            return
+        if self.busy:
+            self.root.after(10000, lambda: self._web_recovery_tick(token, n))
+            return
+        host = self.host_entry.get().strip()
+        if not host:
+            self.root.after(15000, lambda: self._web_recovery_tick(token, n))
+            return
+
+        def probe():
+            try:
+                alive = cfg_engine.web_write_alive(host)
+            except Exception:  # noqa: BLE001 — probe must never raise
+                alive = False
+            self.root.after(0, lambda: self._web_recovery_after_probe(token, alive, n + 1))
+
+        threading.Thread(target=probe, daemon=True).start()
+
+    def _web_recovery_after_probe(self, token, alive, n):
+        if self._web_recovery_token is not token:
+            return
+        if alive:
+            self._web_recovery_token = None
+            self.log("✓ " + cfg_i18n.I18n.t("web_recovery_alive_fmt"))
+            self._play("detect_ok")
+            # the persistent guard decides: an unchanged already-applied modem
+            # is reported as skipped instead of re-applied (v0.16.3 law)
+            serial = token.get("serial") or ""
+            if serial and self._auto_should_skip(serial):
+                self.log("ℹ " + cfg_i18n.I18n.t("web_recovery_skip_fmt").format(serial=serial))
+                return
+            if not self.busy:
+                self._start_auto_countdown(token.get("profile") or "")
+            return
+        if n % 6 == 0:  # ~3 min heartbeat — oriented, not spammed
+            self.log("⟳ " + cfg_i18n.I18n.t("web_recovery_wait_fmt"))
+        self.root.after(30000, lambda: self._web_recovery_tick(token, n))
 
     # ---------- installation log (v0.9.0) ----------
     def _ask_install_info(self, info, profile_name):
@@ -1878,6 +1988,10 @@ class App:
                 return
             profile_name = profile.get("name") or ""
             self.root.after(0, lambda: self._ask_install_info(info, profile_name))
+        except cfg_engine.WebLayerDownError as e:
+            # v0.16.8 — dead-web FIELD MODE: evidence + recovery ladder + the
+            # auto-completion loop (the apply finishes by itself on revival)
+            self._webdown_field_mode(e)
         except Exception as e:
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
             # v0.16.7 — known fatal states get their Persian recovery mirror

@@ -112,6 +112,15 @@ _STRINGS = {
     "evidence_note": "Failure evidence written to the session log",
     "integrity_fail_fmt": "⚠ INSTALLATION INTEGRITY CHECK FAILED ({n} file(s)): {files} — the app files are incomplete or mixed-version; results are not trustworthy until the app is re-deployed/reinstalled",
     "integrity_missing_fmt": "⚠ integrity check could not read the app folder: {err}",
+    # v0.16.8 — dead-web field mode: audit + recovery ladder + auto-completion
+    "audit_line_fmt": "audited modem state (telnet, while the web write layer is down): {audit}",
+    "audit_uptime_fmt": "uptime {s}s",
+    "audit_voice_fmt": "voice={d}",
+    "web_recovery_armed_fmt": "auto-completion armed — the web service is polled every 30s; the whole profile is applied BY ITSELF the moment it answers (keep the app open)",
+    "web_recovery_alive_fmt": "the web write service is BACK — starting the apply automatically",
+    "web_recovery_wait_fmt": "⟳ web write service still down — auto-completion keeps watching (no action needed)",
+    "web_recovery_cancelled": "auto-completion watcher stopped — you took over",
+    "web_recovery_skip_fmt": "ℹ {serial}: already configured with this exact profile — nothing to re-apply",
     # v0.16.4 — group backup deletion (app Backups window)
     "backups_delete_many_confirm": "Delete {n} selected backup bundles permanently?",
     "backups_deleted_many_fmt": "Deleted {n} backup bundle(s)",
