@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.4", "app version is 0.16.4 (shown in the window title)")
+check(APP_VERSION == "0.16.5", "app version is 0.16.5 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.4", "نسخهٔ برنامه ۰.۱۶.۴ است")
+check(_ver21 == "0.16.5", "نسخهٔ برنامه ۰.۱۶.۵ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2066,8 +2066,8 @@ check(all(_z1_26.get("Lan{}Enable".format(n)) == "1" for n in (1, 2, 3, 4))
       "v0.16.4: bind_all → z_attrs با Lan1..4Enable=1 و SSID1..4Enable=1")
 _aw2_26 = _addwans26[1]
 check(_aw2_26["ppp"] is False and _aw2_26["y_attrs"].get("AddressingType") == "DHCP"
-      and _aw2_26["y_attrs"].get("NATEnabled") == "0" and not _aw2_26["z_attrs"],
-      "v0.16.4: WAN وویک — بدون بایندینگ (قانون خود UI) و NATEnabled=0")
+      and _aw2_26["y_attrs"].get("NATEnabled") == "1" and not _aw2_26["z_attrs"],
+      "v0.16.5: WAN وویک — بدون بایندینگ (قانون خود UI) و NATEnabled=1 (مرجع زندهٔ یارا: NAT روی هر دو WAN روشن است)")
 _rec26b = {"wans": [{"instance": "1", "type": "ppp", "service": "INTERNET",
                      "user": "u@acs", "enable": 1}]}
 _plan26b = _eng26._web_plan_from_recipe(_rec26b, _mod26)
@@ -2111,8 +2111,8 @@ _rec26f = {"wans": [{"type": "ppp", "service": "INTERNET",
 _plan26f = _eng26._web_plan_from_recipe(_rec26f, _mod26)
 _edit26f = [e for e in _plan26f if isinstance(e, tuple) and "WANPPPConnection.1" in str(e[0])]
 check(len(_edit26f) == 1
-      and dict(_edit26f[0][1][0][2]).get("X_HW_SERVICELIST") == "TR069_VOIP_IPTV_INTERNET",
-      "v0.16.4: سرویس ترکیبی یارا روی WAN موجود با همان VLAN ویرایش می‌شود (E2E زنده: 0xf7301050)")
+      and dict(_edit26f[0][1][0][2]).get("X_HW_SERVICELIST") == "TR069_VOIP_INTERNET",
+      "v0.16.5: سرویس ترکیبی یارا روی WAN موجود ویرایش می‌شود و X_HW_SERVICELIST به مقدار معتبر UI (TR069_VOIP_INTERNET) نرمال می‌شود — گزارش میدانی مالک")
 
 # 27-g: webcfg.set_objects — multi-prefix POST wire format (mocked _post)
 import cfglib.webcfg as _wc27
@@ -2472,6 +2472,150 @@ check(_skip27(_m27, "S1", "P1") is False, "v0.16.3: نشانِ بی‌اثرنگ
 check(_skip27(_m27, "S2", "P1") is True, "v0.16.3: همان پروفایل → skip (بدون حلقهٔ ریبوت)")
 check(_skip27(_m27, "S3", "P1") is False, "v0.16.3: پروفایل عوض شده → باز-تدارک (ویرایش اپراتور باید برسد)")
 check(_skip27(_m27, "S2", "") is False, "v0.16.3: اثرانگشتِ فعلی در دسترس نیست → محتاطانه اجرا")
+
+# === 29) v0.16.5 — the WEB-UI SERVICE-LIST LAW (field report: the HG8245H
+#     internet WAN registered plain "INTERNET" while the owner's law is
+#     TR069_VOIP_INTERNET; and a VLAN-taken addcfg aborted the whole apply) ==
+print("=== 29) v0.16.5 — service-list normalization + 0xf7301050 self-heal ===")
+
+# 29-a: normalize_service_list — the firmware-valid web-UI value table
+_norm29 = [
+    # (raw, base, expected)
+    ("TR069_VOIP_IPTV_INTERNET", "INTERNET", "TR069_VOIP_INTERNET"),  # owner's law
+    ("TR069_VOIP_IPTV_INTERNET", "", "TR069_VOIP_INTERNET"),
+    ("", "INTERNET", "INTERNET"),
+    ("", "VOIP", "VOIP"),
+    ("TR069", "INTERNET", "TR069"),
+    ("TR069_INTERNET", "", "TR069_INTERNET"),
+    ("VOIP_INTERNET", "", "VOIP_INTERNET"),
+    ("TR069_VOIP", "", "TR069_VOIP"),
+    ("IPTV", "IPTV", "IPTV"),                       # standalone IPTV survives
+    ("TR069_IPTV", "TR069", "TR069"),               # IPTV never combines
+    ("OTHER", "OTHER", "OTHER"),
+    ("GARBAGE_STUFF", "VOIP", "VOIP"),              # unknown tokens → base
+    ("", "", "INTERNET"),                           # last resort
+    ("tr069_voip_internet", "", "TR069_VOIP_INTERNET"),  # case-insensitive
+]
+check(all(_E26.Engine.normalize_service_list(r, b) == x for r, b, x in _norm29),
+      "v0.16.5: نرمال‌سازی سرویس‌لیست وب — مقدار معتبر UI از هر املای پروفایل (قانون TR069_VOIP_INTERNET مالک)")
+
+# 29-b: _wan_web_attrs — normalized service list + NATEnabled from the nat flag
+_a29 = Engine._wan_web_attrs(
+    {"service": "INTERNET", "ex_service": "TR069_VOIP_IPTV_INTERNET",
+     "nat": 1, "nat_type": "0", "type": "ppp", "vlan": "800", "user": "u"},
+    "INTERNET")
+check(_a29["X_HW_SERVICELIST"] == "TR069_VOIP_INTERNET",
+      "v0.16.5: X_HW_SERVICELIST → TR069_VOIP_INTERNET (فرم وب؛ دیگر INTERNET خالی ثبت نمی‌شود)")
+check(_a29["NATEnabled"] == "1",
+      "v0.16.5: NATEnabled از پرچم nat می‌آید (=1)؛ nat_type دیگر جایش را نمی‌گیرد (مرجع یارا: NAT=1 روی هر دو WAN)")
+_a29b = Engine._wan_web_attrs({"service": "INTERNET", "nat": 0}, "INTERNET")
+check(_a29b["NATEnabled"] == "0" and _a29b["X_HW_SERVICELIST"] == "INTERNET",
+      "v0.16.5: nat=0 صریح → NATEnabled=0؛ بدون ex_service → INTERNET می‌ماند")
+_a29c = Engine._wan_web_attrs({"service": "TR069"}, "TR069")
+check(_a29c["NATEnabled"] == "0",
+      "v0.16.5: دستور قدیمی بدون nat — WAN صرفاً مدیریتی TR069 → NATEnabled=0")
+
+# 29-c: add-wan plan entries carry vlan (the self-heal needs it)
+_eng29 = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
+_eng29.web_existing_wans = []
+_plan29 = _eng29._web_plan_from_recipe(_rec26f, _mod26)
+_aw29 = [e for e in _plan29 if isinstance(e, dict) and e.get("op") == "add-wan"]
+check(len(_aw29) == 1 and _aw29[0].get("vlan") == "800"
+      and _aw29[0]["y_attrs"].get("X_HW_SERVICELIST") == "TR069_VOIP_INTERNET",
+      "v0.16.5: ورودی add-wan الآن vlan را حمل می‌کند و y_attrs نرمال‌شده است")
+
+# 29-d: 0xf7301050 self-heal — addcfg VLAN-taken → edit the existing WAN in place
+import cfglib.webcfg as _wc29
+_editcap29 = {}
+class _HealWeb29(_wc29.HuaweiWebClient):
+    def __init__(self, host=None, timeout=20, logger=None):
+        self.host = host or "192.168.100.1"
+        self.log = logger or (lambda s: None)
+        self._ont_token = "0" * 32
+    def login(self, user, password):
+        return True
+    def add_wan(self, is_ppp, y_attrs, z_attrs=None, request_file=None):
+        raise _wc29.WebCfgError(
+            "add WAN rejected (ErrCode 0xf7301050): VLAN already exists")
+    def read_wan_list(self):
+        return [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1",
+                 "name": "1_INTERNET_R_VID_800", "service": "INTERNET",
+                 "vlan": "800", "ppp": True, "enable": "1", "mode": "IP_Routed"}]
+    def set_objects(self, groups, request_file=None):
+        _editcap29["groups"] = groups
+        _editcap29["request_file"] = request_file
+        return 200
+_woc29 = _wc29.HuaweiWebClient
+_wc29.HuaweiWebClient = _HealWeb29
+try:
+    _eng29b = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
+    _eng29b._apply_web_plan(list(_aw29))
+    _g29 = _editcap29.get("groups") or []
+    check(len(_g29) == 2 and _g29[0][0] == "y"
+          and _g29[0][1] == "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1"
+          and dict(_g29[0][2]).get("X_HW_SERVICELIST") == "TR069_VOIP_INTERNET"
+          and _g29[1][0] == "z" and _g29[1][1].endswith(".X_HW_LANBIND")
+          and _editcap29.get("request_file") == "html/network/confirm_wan_cfg_info.html",
+          "v0.16.5: خوددرمانی 0xf7301050 — به‌جای خطا، WAN موجود با همان VLAN ویرایش می‌شود (y= سرویس نرمال + z= بایندینگ)")
+finally:
+    _wc29.HuaweiWebClient = _woc29
+
+# 29-e: verify — service-list equality (both sides normalized)
+class _VerifyEng29(_VerifyEng28):
+    def __init__(self, wans, binds, lanmode, tr069_url):
+        _VerifyEng28.__bases__[0].__init__(self, "192.168.100.1",
+                                           {"base_model": "HG8245H", "access": {}})
+        self._w28, self._b28, self._lm28, self._u28 = wans, binds, lanmode, tr069_url
+_target29 = [None]
+class _FakeWebVerify29(_FakeWebPost27):
+    def __init__(self, host=None, timeout=20, logger=None):
+        self._eng = _target29[0]
+        self.log = logger or (lambda s: None)
+        self.host = host or "192.168.100.1"
+    def login(self, user, password):
+        return True
+    def page(self, path):
+        return ('new stCWMP("InternetGatewayDevice.ManagementServer","1","30","","'
+                + self._eng._u28 + '","yaraacs")')
+    def read_wan_list(self):
+        return self._eng._w28
+    def read_bind_list(self):
+        return self._eng._b28
+    def read_lanmode(self):
+        return self._eng._lm28
+_rec29 = {"acs_url": "http://yaraacs.tci.ir:7547",
+          "wans": [{"type": "ppp", "service": "INTERNET",
+                    "ex_service": "TR069_VOIP_IPTV_INTERNET", "vlan": "800",
+                    "vlan_enable": "1", "bind_all": 1, "user": "yaraacs@acs"}]}
+_vok29 = _VerifyEng29(
+    [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+      "name": "1_TR069_VOIP_INTERNET_R_VID_800", "service": "TR069_VOIP_INTERNET",
+      "vlan": "800", "ppp": True}],
+    [{"wan": "wan1", "ports": ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"]}],
+    {1: "1", 2: "1", 3: "1", 4: "1"},
+    "http://yaraacs.tci.ir:7547")
+_vbad29 = _VerifyEng29(
+    [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+      "name": "1_INTERNET_R_VID_800", "service": "INTERNET",
+      "vlan": "800", "ppp": True}],
+    [{"wan": "wan1", "ports": ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"]}],
+    {1: "1", 2: "1", 3: "1", 4: "1"},
+    "http://yaraacs.tci.ir:7547")
+_woc29b = _wc27.HuaweiWebClient
+_wc27.HuaweiWebClient = _FakeWebVerify29
+try:
+    _target29[0] = _vok29
+    _r29 = _vok29._verify_web_set(_rec29)
+    check(_r29["ok"] is True and not _r29["problems"],
+          "v0.16.5: وریفای — مودم با TR069_VOIP_INTERNET ثبت‌شده و پروفایل ترکیبی یارا → ok=True (نرمال دوطرفه)")
+    _target29[0] = _vbad29
+    _r29b = _vbad29._verify_web_set(_rec29)
+    check(_r29b["ok"] is False
+          and any("service list 'INTERNET'" in p and "TR069_VOIP_INTERNET" in p
+                  for p in _r29b["problems"]),
+          "v0.16.5: وریفای — WAN با INTERNET خالی (گزارش میدانی مالک) دیگر موفقیت دروغین نیست؛ fail با پیام صریح")
+finally:
+    _wc27.HuaweiWebClient = _woc29b
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

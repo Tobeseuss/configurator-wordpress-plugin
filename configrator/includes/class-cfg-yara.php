@@ -44,7 +44,12 @@ class Configrator_Yara {
                         'dscp'            => 0,
                         'wans'            => array(
 
-                                // WAN ۱ — سرویس کامل (اینترنت + TR069 + VOIP + IPTV) — PPPoE / VLAN 800.
+                                // WAN ۱ — سرویس کامل یارا — PPPoE / VLAN 800.
+                                // مقدار canonical درخت TR-069 (مرجع زندهٔ HG8120C ارائه‌شده توسط ACS یارا:
+                                // X_HW_SERVICELIST=INTERNET + X_HW_ExServiceList=TR069_VOIP_IPTV_INTERNET).
+                                // v0.16.5 — اپ دسکتاپ در مسیر وبِ HG8245H این مقدار را به تنها گزینهٔ
+                                // معتبر UI یعنی TR069_VOIP_INTERNET نرمال می‌کند (ورودی ترکیبی روی فرم وب
+                                // این فریمور پذیرفته نمی‌شود و مودم به‌جایش INTERNET خالی ثبت می‌کرد).
                                 array(
                                         'service'      => 'INTERNET',
                                         'ex_service'   => 'TR069_VOIP_IPTV_INTERNET',
@@ -153,7 +158,9 @@ class Configrator_Yara {
 
                 $svc = strtoupper( (string) ( $group['service'] ?? '' ) );
                 if ( 'INTERNET' === $svc ) {
-                        // WAN سرویس کامل یارا. ex_service در X_HW_ExServiceList می‌نشیند.
+                        // WAN سرویس کامل یارا. ex_service در X_HW_ExServiceList می‌نشیند؛
+                        // v0.16.5 — مسیر وب (HG8245H/addcfg) همان را به TR069_VOIP_INTERNET
+                        // نرمال می‌کند چون فرم وب فقط مقادیر سلکت خود مودم را می‌پذیرد.
                         $cands = array(
                                 'enable'       => '1',
                                 'type'         => 'ppp',

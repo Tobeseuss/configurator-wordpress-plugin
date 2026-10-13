@@ -190,13 +190,32 @@ GUI itself is the subject. Every stage below has a real example in
      Dedupe rule: match by **VLAN + PPP/IP kind**, never by the service
      string (the Yara profile's combined `TR069_VOIP_IPTV_INTERNET` and the
      modem's rendered `INTERNET` are the same physical connection).
-  4. **The binding truth lives in `html/common/policyroute_list.asp`**
+  4. **THE WEB SERVICE-LIST LAW (v0.16.5, owner's field report)**: the web
+     form carries ONE field (`X_HW_SERVICELIST`) whose value must be one of
+     the modem's own select options — `TR069` / `INTERNET` / `TR069_INTERNET`
+     / `VOIP` / `TR069_VOIP` / `VOIP_INTERNET` / `TR069_VOIP_INTERNET` /
+     `IPTV` / `OTHER`. The canonical TR-069 spelling
+     `TR069_VOIP_IPTV_INTERNET` (the real ACS provision — keep it in the
+     profile and in the XML/TFTP path) is NOT a web option: the firmware
+     silently DROPS it and registers plain `INTERNET`. Always normalize
+     through `Engine.normalize_service_list()` before posting a web WAN —
+     the Yara internet WAN must land as **`TR069_VOIP_INTERNET`** (the
+     auto-name proves it: `1_TR069_VOIP_INTERNET_R_VID_800`, never
+     `1_INTERNET_R_VID_800`). `NATEnabled` comes from the profile's `nat`
+     flag (the Yara reference has NAT=1 on BOTH WANs — never post `nat_type`
+     into that field). The authoritative verify compares the live WAN
+     service list (both sides normalized) and FAILS on mismatch.
+  5. **The binding truth lives in `html/common/policyroute_list.asp`**
      (`SourcePhyPort` entries, e.g. `"wan1","","LAN1,LAN2,LAN3,LAN4,SSID1"`)
      — read it back to prove the binding landed. Verify everything
      (`wan_list.asp` + policyroute + lanmode + TR-069 page + CLI WiFi) and
      let `ok=false` FAIL the apply (v0.16.4 authoritative verify) — the
      field report 'app says success but nothing was applied' is forbidden
      to ever reproduce.
+  6. **`0xf7301050` self-heal (v0.16.5)**: when addcfg answers "VLAN already
+     taken" (stale dedupe snapshot, an ISP-provisioned WAN, a previous
+     partial run), re-read the live WAN list, match VLAN + kind, and EDIT
+     that WAN in place instead of failing the apply.
 - set.cgi write semantics (V3R016): POST `set.cgi?x=<TR-069 path>&RequestFile=<page>`
   with urlencoded `x.<attr>=<value>` + `x.X_HW_Token=<onttoken>`. The write is
   validated against the RequestFile page's form: unknown attr →
@@ -215,7 +234,10 @@ GUI itself is the subject. Every stage below has a real example in
    through `set.cgi` object-by-object, period. The telnet book warns about it.
 2. **V3R016: a WARM reboot kills the web layer** (every `.asp` + `set.cgi`
    answer HTTP 404) until a **COLD power-cycle** (unplug 10 s). Telnet/config
-   survive. Therefore: (a) the web-set apply path NEVER reboots the modem;
+   survive. The web service is NOT a separate process (the Dopra-shell `ps`
+   shows only bbsp/ssmp/amp/omci/vspa_sip/clid/… — nothing restartable), so
+   no software revival exists. Therefore: (a) the web-set apply path NEVER
+   reboots the modem;
    (b) the engine probes set.cgi aliveness EARLY (`webcfg.aliveness()` —
    empty-form POST, non-mutating) and fails with one actionable message
    (`WEB_LAYER_DOWN_MSG` in `cfglib/engine.py`) instead of a cryptic 404.

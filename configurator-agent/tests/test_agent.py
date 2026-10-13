@@ -396,7 +396,7 @@ import cfg_agent  # noqa: E402
 
 check(cfg_agent.DEFAULT_CONFIG.get("transport") == "http",
       "پیش‌فرض transport در نصب تازه = http")
-check(cfg_agent.AGENT_VERSION == "0.16.3", "agent version is 0.16.3")
+check(cfg_agent.AGENT_VERSION == "0.16.4", "agent version is 0.16.4")
 
 # اولویت --transport روی config (بدون اجرای اصلی — فقط منطق)
 cfg_mixed = dict(cfg_agent.DEFAULT_CONFIG)

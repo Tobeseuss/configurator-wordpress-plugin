@@ -637,7 +637,11 @@ class Engine:
             is_ppp = str(w.get("type", "")).lower() in ("ppp", "pppoe")
             vlan_on = str(w.get("vlan_enable", "1")) in ("1", "true", "True")
             vlan = str(w.get("vlan") or "0") if vlan_on else "0"
-            svc_list = str(w.get("ex_service") or svc).upper()
+            # v0.16.5 — the web form only accepts the firmware's own select
+            # values; the canonical combined spelling collapses to the
+            # owner's law (TR069_VOIP_INTERNET) instead of being dropped.
+            svc_list = self.normalize_service_list(
+                w.get("ex_service") or svc, svc)
             attrs = self._wan_web_attrs(w, svc)
             bind = {}
             if any(s in svc_list for s in ("INTERNET", "IPTV", "OTHER")):
@@ -668,6 +672,7 @@ class Engine:
                     "op": "add-wan",
                     "label": "{} VLAN{}".format(svc_list, vlan),
                     "ppp": is_ppp,
+                    "vlan": vlan,
                     "y_attrs": attrs,
                     "z_attrs": bind or None,
                     "request_file": "html/network/confirm_wan_cfg_info.html",
@@ -691,6 +696,52 @@ class Engine:
     # and 4 WLAN instances — the binding child exposes one Enable bit each.
     WAN_BIND_ETH_NUM = 4
     WAN_BIND_SSID_NUM = 4
+
+    # ------------------------------------------------- service-list law ---
+    # v0.16.5 — FIELD REPORT (owner, 2026-10-13): the HG8245H internet WAN
+    # registered as plain "INTERNET" ("service type اشتباها internet خالی
+    # ثبت شده") while the web-UI law for this family is TR069_VOIP_INTERNET.
+    # Live-calibrated root cause: the web addcfg/edit path posts ONE field
+    # (X_HW_SERVICELIST) whose value must be one of the modem's own
+    # wan_control.html select options — TR069 / INTERNET / TR069_INTERNET /
+    # VOIP / TR069_VOIP / VOIP_INTERNET / TR069_VOIP_INTERNET / IPTV / OTHER.
+    # The Yara profile's canonical TR069_VOIP_IPTV_INTERNET (the REAL TR-069
+    # tree pair — SERVICELIST=INTERNET + ExServiceList=TR069_VOIP_IPTV_
+    # INTERNET, ground truth from the Yara-provisioned HG8120C reference
+    # config) is NOT a web-UI option on this firmware: the addcfg silently
+    # DROPPED it and registered the base INTERNET. The XML/TFTP path (other
+    # models) keeps the proven pair — this normalization applies ONLY where
+    # the constraint exists: the web form.
+    _WEB_SERVICE_TOKENS = ("TR069", "VOIP", "INTERNET", "IPTV", "OTHER")
+    _WEB_SERVICE_ORDER = {"TR069": 0, "VOIP": 1, "INTERNET": 2,
+                          "IPTV": 3, "OTHER": 4}
+
+    @classmethod
+    def normalize_service_list(cls, raw, base=""):
+        """Firmware-valid web-UI service list from any profile spelling.
+
+        - unknown tokens are dropped; OTHER stands alone
+        - IPTV never combines on the consumer web UI (the select offers it
+          standalone only) — combined TR069_VOIP_IPTV_INTERNET collapses to
+          the owner's field law: TR069_VOIP_INTERNET
+        - remaining tokens are ordered the way the modem's own select
+          spells the combos (TR069_VOIP_INTERNET, VOIP_INTERNET, …)
+        - nothing usable → fall back to the base service (and INTERNET as
+          the last resort so a routed data WAN never loses its service)"""
+        base_toks = [t for t in str(base or "").upper().split("_")
+                     if t in cls._WEB_SERVICE_TOKENS]
+        toks = [t for t in str(raw or "").upper().split("_")
+                if t in cls._WEB_SERVICE_TOKENS]
+        if "OTHER" in toks:
+            return "OTHER"
+        if "IPTV" in toks and len(toks) > 1:
+            toks = [t for t in toks if t != "IPTV"]
+        if not toks:
+            toks = base_toks
+        if not toks:
+            toks = ["INTERNET"]
+        return "_".join(sorted(set(toks),
+                               key=lambda t: cls._WEB_SERVICE_ORDER.get(t, 9)))
 
     @classmethod
     def _wan_bind_attrs(cls, w):
@@ -718,23 +769,38 @@ class Engine:
             out["SSID{}Enable".format(n)] = "1" if "SSID{}".format(n) in chosen else "0"
         return out
 
-    @staticmethod
-    def _wan_web_attrs(w, svc):
+    @classmethod
+    def _wan_web_attrs(cls, w, svc):
         """The y-prefix WAN attributes — the modem's own WAN page field set
-        (FillSysForm, live-captured), filled from the canonical recipe."""
-        svc_list = str(w.get("ex_service") or svc or "").upper()
+        (FillSysForm, live-captured), filled from the canonical recipe.
+
+        v0.16.5 — X_HW_SERVICELIST is normalized to a firmware-valid web-UI
+        value (the profile's canonical TR069_VOIP_IPTV_INTERNET collapses to
+        TR069_VOIP_INTERNET — the owner's field law; the firmware otherwise
+        silently registers plain INTERNET). NATEnabled now follows the
+        recipe's nat flag (the reference Yara-provisioned modem carries
+        NATEnabled=1 on BOTH WANs; the old code wrongly posted nat_type
+        here, disabling NAT on the internet WAN)."""
+        svc_list = cls.normalize_service_list(
+            w.get("ex_service") or svc or "", svc or "")
         protocol = str(w.get("protocol") or "ipv4").lower()
         is_ppp = str(w.get("type", "")).lower() in ("ppp", "pppoe")
         vlan_on = str(w.get("vlan_enable", "1")) in ("1", "true", "True")
-        nat = str(w.get("nat_type", "") or "")
-        if nat not in ("0", "1"):
-            nat = "0" if any(s in svc_list for s in ("TR069", "VOIP")) and "INTERNET" not in svc_list else "1"
+        if "nat" in w:
+            nat = "0" if str(w.get("nat")).strip() in (
+                "0", "", "false", "False", "None") else "1"
+        else:
+            # legacy recipes without the nat flag: routed data/voice WANs
+            # are NAT'd (the UI's IPv4NatSwitch defaults to checked; live
+            # reference: NATEnabled=1 on both Yara WANs); management-only
+            # service lists stay off.
+            nat = "0" if svc_list in ("TR069", "OTHER", "IPTV") else "1"
         attrs = {
             "Enable": "1" if str(w.get("enable", "1")) in ("1", "true", "True") else "0",
             "X_HW_IPv4Enable": "0" if protocol == "ipv6" else "1",
             "X_HW_IPv6Enable": "1" if protocol in ("ipv6", "both") else "0",
             "X_HW_IPv6MultiCastVLAN": "4294967295",
-            "X_HW_SERVICELIST": svc_list or svc,
+            "X_HW_SERVICELIST": svc_list,
             "X_HW_VLAN": str(w.get("vlan") or "0") if vlan_on else "0",
             "X_HW_PRI": str(w.get("pri") or "0"),
             "X_HW_PriPolicy": "Specified",
@@ -967,11 +1033,58 @@ class Engine:
                     self.log("created WAN {} via addcfg{}".format(
                         label, " with all-port binding"
                         if entry.get("z_attrs") else ""))
+                    continue
                 except WebCfgError as e:
                     if "HTTP 404" in str(e):
                         raise EngineError("apply failed creating WAN {} after {} "
                                           "object(s): set.cgi family is gone — "
                                           "{}".format(label, done, WEB_LAYER_DOWN_MSG))
+                    # v0.16.5 — self-heal (field report: "the program errors
+                    # and does not apply"): 0xf7301050 = the VLAN is already
+                    # taken by an existing WAN (stale dedupe snapshot, an
+                    # ISP-provisioned WAN, or a previous partial run). Edit
+                    # that WAN in place instead of failing the whole apply.
+                    if "0xf7301050" in str(e) and entry.get("vlan") is not None:
+                        self.log("WAN {}: VLAN{} already taken — locating the "
+                                 "existing WAN to edit it in place".format(
+                                     label, entry.get("vlan")))
+                        try:
+                            live = web.read_wan_list()
+                        except WebCfgError as e2:
+                            raise EngineError(
+                                "apply failed creating WAN {}: {} (and the "
+                                "live WAN list is unreadable: {})".format(
+                                    label, e, e2))
+                        is_ppp = bool(entry.get("ppp"))
+                        vlan = str(entry.get("vlan") or "0")
+                        match = next(
+                            (x for x in live
+                             if (x.get("vlan") or "0") == vlan
+                             and bool(x.get("ppp")) == is_ppp), None)
+                        if match:
+                            groups = [("y", match["domain"],
+                                       entry.get("y_attrs") or {})]
+                            if entry.get("z_attrs"):
+                                groups.append(
+                                    ("z", match["domain"] + ".X_HW_LANBIND",
+                                     entry["z_attrs"]))
+                            web.set_objects(
+                                groups,
+                                request_file=entry.get("request_file")
+                                or "html/network/confirm_wan_cfg_info.html")
+                            done += 1
+                            self.log("edited existing {} instead (VLAN{} {} — "
+                                     "the verify step confirms the service "
+                                     "list)".format(
+                                         match.get("name") or match["domain"],
+                                         vlan, "PPPoE" if is_ppp else "IPoE"))
+                            continue
+                        raise EngineError(
+                            "apply failed creating WAN {}: the modem reports "
+                            "VLAN{} as taken but no matching {} WAN answers "
+                            "on the list — re-arm and retry".format(
+                                label, vlan,
+                                "PPPoE" if is_ppp else "IPoE"))
                     raise EngineError("apply failed creating WAN {}: {}".format(
                         label, e))
                 continue
@@ -1297,6 +1410,8 @@ class Engine:
                                "vlan": w.get("vlan")} for w in live_wans]
             for w in recipe_wans:
                 svc = str(w.get("ex_service") or w.get("service") or "").upper()
+                want_svc = self.normalize_service_list(
+                    w.get("ex_service") or w.get("service"), w.get("service"))
                 vlan_on = str(w.get("vlan_enable", "1")) in ("1", "true", "True")
                 vlan = str(w.get("vlan") or "0") if vlan_on else "0"
                 is_ppp = str(w.get("type", "")).lower() in ("ppp", "pppoe")
@@ -1311,6 +1426,18 @@ class Engine:
                     fail("WAN missing on the modem: {} VLAN{} ({})".format(
                         svc, vlan, "PPPoE" if is_ppp else "IPoE"))
                     continue
+                # v0.16.5 — the SERVICE LIST itself must match the owner's
+                # law (field report: the firmware silently registered plain
+                # INTERNET when the combined spelling was not a web-UI
+                # option — the WAN existed, the binding was fine, yet the
+                # connection was wrong). Normalize both sides and compare.
+                got_svc = self.normalize_service_list(
+                    hit.get("service"), hit.get("service"))
+                if got_svc != want_svc:
+                    fail("WAN {} (VLAN{}) has service list '{}' — expected "
+                         "'{}' (the service type must be corrected on the "
+                         "modem)".format(hit.get("name") or hit.get("domain") or "?",
+                                         vlan, got_svc, want_svc))
                 # binding check — the owner's field law (all LAN + SSID ticked)
                 if w.get("bind_all"):
                     name = hit.get("name") or ""

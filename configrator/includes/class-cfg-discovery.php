@@ -137,7 +137,7 @@ class Configrator_Discovery {
                         $fields = array(
                                 array( 'id' => 'enable', 'label' => 'این WAN فعال باشد', 'type' => 'bool', 'value' => ( '1' === (string) $w['enable'] ) ? '1' : '0' ),
                                 array( 'id' => 'type', 'label' => 'نوع اتصال', 'type' => 'select', 'options' => array( 'ppp', 'ip' ), 'value' => $is_ppp ? 'ppp' : 'ip' ),
-                                array( 'id' => 'ex_service', 'label' => 'سرویس‌های تکمیلی (X_HW_ExServiceList)', 'type' => 'text', 'value' => (string) ( $w['ex_service'] ?? '' ), 'hint' => 'مثلاً TR069_VOIP_IPTV_INTERNET برای WAN سرویس کامل یارا' ),
+                                array( 'id' => 'ex_service', 'label' => 'سرویس‌های تکمیلی (X_HW_ExServiceList)', 'type' => 'text', 'value' => (string) ( $w['ex_service'] ?? '' ), 'hint' => 'مثلاً TR069_VOIP_IPTV_INTERNET برای WAN سرویس کامل یارا — مسیر وب آن را به TR069_VOIP_INTERNET (تنها گزینهٔ معتبر UI) نرمال می‌کند' ),
                                 array( 'id' => 'protocol', 'label' => 'نوع پروتکل', 'type' => 'select', 'options' => array( 'ipv4', 'ipv6', 'dual' ), 'value' => 'ipv4' ),
                                 array( 'id' => 'vlan_enable', 'label' => 'VLAN فعال باشد', 'type' => 'bool', 'value' => '1' ),
                                 array( 'id' => 'vlan', 'label' => 'VLAN ID', 'type' => 'text', 'value' => (string) $w['vlan'] ),
