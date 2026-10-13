@@ -107,6 +107,11 @@ _STRINGS = {
     # v0.16.4 — authoritative verify (false-success fix) + web-set no-wait
     "webset_nowait": "Settings are live on the modem (web write path) — no reboot for this model, verifying now",
     "verify_failed_fmt": "APPLY NOT CONFIRMED by the modem ({n} check(s) failed): {first} — the settings were NOT accepted; see the ✗ lines above",
+    # v0.16.7 — persistent session log + install integrity self-check
+    "session_log_fmt": "Session log: {path} (written for every run — attach it when reporting any problem)",
+    "evidence_note": "Failure evidence written to the session log",
+    "integrity_fail_fmt": "⚠ INSTALLATION INTEGRITY CHECK FAILED ({n} file(s)): {files} — the app files are incomplete or mixed-version; results are not trustworthy until the app is re-deployed/reinstalled",
+    "integrity_missing_fmt": "⚠ integrity check could not read the app folder: {err}",
     # v0.16.4 — group backup deletion (app Backups window)
     "backups_delete_many_confirm": "Delete {n} selected backup bundles permanently?",
     "backups_deleted_many_fmt": "Deleted {n} backup bundle(s)",

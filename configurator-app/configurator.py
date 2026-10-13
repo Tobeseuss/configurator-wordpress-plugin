@@ -36,7 +36,7 @@ from cfglib import watcher as cfg_watcher
 from cfglib import __version__ as APP_VERSION
 from cfglib.lanip import is_ipv4, list_local_ips
 from cfglib.license import License
-from cfglib.storage import Storage
+from cfglib.storage import SessionLog, Storage, check_app_integrity
 
 
 def enable_clipboard(root):
@@ -200,6 +200,34 @@ class App:
         self.db = self.storage.load_db()
         self.engine = None
         self.busy = False
+        # v0.16.7 — persistent session log: every GUI line lands in
+        # ~/.configurator/logs/session-*.log and survives the window, so no
+        # failure is ever invisible again (field law: 'why do I have to remind
+        # you about the same problem every version?').
+        self._slog = None
+        self._slog_t0 = time.time()
+        try:
+            self._slog = SessionLog(self.storage.base / "logs")
+            self._slog.header([
+                "Configurator session — app v{}".format(APP_VERSION),
+                "python: {}".format(sys.version.split()[0]),
+                "host: {}".format(os.environ.get("COMPUTERNAME", "?")),
+            ])
+        except Exception:  # noqa: BLE001 — logging must never block startup
+            self._slog = None
+        # v0.16.7 — install integrity self-check: a partially-deployed app
+        # (new cfglib + old GUI, antivirus quarantine, interrupted copy) used
+        # to reproduce 'already-fixed' bugs forever; with app_manifest.json
+        # next to configurator.py every startup proves the file set.
+        self._integrity_problems = []
+        try:
+            _app_root = os.path.dirname(os.path.abspath(__file__))
+            self._integrity_problems, self._integrity_checked = check_app_integrity(_app_root)
+            if self._slog is not None:
+                self._slog.write("# integrity: {} file(s) checked, {} problem(s)".format(
+                    self._integrity_checked, len(self._integrity_problems)))
+        except Exception as e:  # noqa: BLE001 — never block startup
+            self._integrity_problems = ["check error: {}".format(e)]
         self.license = License(self.storage)
         # v0.16.1 — one-time backfill of the persistent auto-apply guard from
         # existing serial-keyed backup bundles (modems configured in past
@@ -223,6 +251,11 @@ class App:
         self.build_ui()
         self.set_status()
         self.notify_license_state()
+        # v0.16.7 — persistent-log location + integrity verdict, always visible
+        try:
+            self._log_startup_notes()
+        except Exception:  # noqa: BLE001 — notices must never block startup
+            pass
 
     # ---------- clipboard helpers ----------
     def paste_from_clipboard(self, entry):
@@ -862,10 +895,55 @@ class App:
 
     # ---------- helpers ----------
     def log(self, text):
+        # v0.16.7 — mirror every line into the persistent session log (the Tk
+        # part is deferred to the UI thread; the file write is thread-safe).
+        if getattr(self, "_slog", None) is not None:
+            try:
+                self._slog.write("[{:>7.1f}] {}".format(time.time() - self._slog_t0, text))
+            except Exception:  # noqa: BLE001
+                pass
+
         def append():
             self.log_box.insert("end", "{}\n".format(text))
             self.log_box.see("end")
         self.root.after(0, append)
+
+    def _log_startup_notes(self):
+        """v0.16.7 — one-time, always-visible notices: where the session log
+        lives + the install integrity verdict."""
+        if self._slog is not None:
+            self.log(cfg_i18n.I18n.t("session_log_fmt").format(path=str(self._slog.path)))
+        if self._integrity_problems:
+            self.log(cfg_i18n.I18n.t("integrity_fail_fmt").format(
+                n=len(self._integrity_problems),
+                files="; ".join(self._integrity_problems[:6])))
+
+    def _evidence(self, phase, exc):
+        """v0.16.7 — write the structured failure block to the session log so
+        any report is answerable from the file alone (no more blind diagnosis)."""
+        if getattr(self, "_slog", None) is None:
+            return
+        try:
+            model = ""
+            try:
+                model = (self.current_model() or {}).get("base_model", "")
+            except Exception:  # noqa: BLE001
+                pass
+            eng = getattr(self, "engine", None)
+            self._slog.evidence({
+                "phase": phase,
+                "error": str(exc)[:800],
+                "error_class": type(exc).__name__,
+                "app_version": APP_VERSION,
+                "model": model,
+                "modem_host": getattr(eng, "host", "") if eng else self.host_entry.get().strip(),
+                "detected_serial": getattr(eng, "last_detect", {}).get("serial", "") if eng else "",
+                "integrity_problems": len(self._integrity_problems),
+                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            })
+            self.log(cfg_i18n.I18n.t("evidence_note"))
+        except Exception:  # noqa: BLE001 — evidence must never crash the handler
+            pass
 
     def set_progress(self, pct):
         self.root.after(0, lambda: self.progress.configure(value=max(0, min(100, pct))))
@@ -1641,6 +1719,7 @@ class App:
             self._play("detect_ok")
         except Exception as e:
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._evidence("detect", e)
             self._play("detect_fail")
 
     def apply_profile(self):
@@ -1801,6 +1880,10 @@ class App:
             self.root.after(0, lambda: self._ask_install_info(info, profile_name))
         except Exception as e:
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            # v0.16.7 — known fatal states get their Persian recovery mirror
+            if cfg_engine.WEB_LAYER_DOWN_MSG in str(e):
+                self.log(cfg_engine.WEB_LAYER_DOWN_FA)
+            self._evidence("apply", e)
             self._play("apply_fail")
         # busy reset is centralized in run_threaded (v0.7.4)
 

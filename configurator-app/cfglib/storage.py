@@ -1,6 +1,112 @@
 """Local storage for the Configurator app: credentials, synced DB, backups."""
+import hashlib
 import json
+import time
 from pathlib import Path
+
+
+# ------------------------------------------------- v0.16.7 — session log ----
+# Field law (owner report, 2026-10-13: "why do I have to remind you about the
+# same failure every version?"): the GUI log box died with the window and every
+# failure was invisible afterwards — each diagnosis started from zero. From
+# v0.16.7 every run appends to a persistent session log under
+# ~/.configurator/logs/ — including a structured EVIDENCE block on failure
+# (versions, phase, error) so any future report is answerable from the file.
+
+SESSION_LOG_KEEP = 10
+
+
+class SessionLog:
+    """Append-only per-run log file, thread-safe line writes, kept newest 10."""
+
+    def __init__(self, logs_dir, stamp=None):
+        logs_dir = Path(logs_dir)
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        self.dir = logs_dir
+        stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+        self.path = logs_dir / "session-{}.log".format(stamp)
+        self._fh = open(self.path, "a", encoding="utf-8", buffering=1)
+        self._rotate()
+
+    def write(self, text):
+        try:
+            self._fh.write("{}\n".format(text))
+        except Exception:  # noqa: BLE001 — logging must never crash the app
+            pass
+
+    def header(self, lines):
+        self.write("=" * 62)
+        for ln in lines:
+            self.write("# " + str(ln))
+        self.write("=" * 62)
+
+    def evidence(self, payload):
+        """Structured failure block — grep-able and machine-readable."""
+        self.write("--- EVIDENCE BEGIN ---")
+        self.write(json.dumps(payload, ensure_ascii=False, default=str, indent=1))
+        self.write("--- EVIDENCE END ---")
+
+    def close(self):
+        try:
+            self._fh.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _rotate(self, keep=SESSION_LOG_KEEP):
+        try:
+            logs = sorted(self.dir.glob("session-*.log"))
+            for old in logs[:-keep] if len(logs) > keep else []:
+                old.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ------------------------------------ v0.16.7 — install integrity check ----
+# Field law: a partially-deployed app (new cfglib + old GUI, or a file lost to
+# an antivirus quarantine) reproduces 'fixed bugs' forever. If a deploy writes
+# app_manifest.json (relpath -> md5) next to configurator.py, every startup
+# proves the installation is complete and single-versioned.
+
+def md5_of(path):
+    h = hashlib.md5()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_app_integrity(root):
+    """Verify app_manifest.json (if present) against the real files.
+    Returns (problems, checked) — problems is a list of human-readable
+    strings; empty means the manifest is absent (manual install) or all
+    files match. Never raises."""
+    root = Path(root)
+    manifest = root / "app_manifest.json"
+    if not manifest.is_file():
+        return [], 0
+    try:
+        want = json.loads(manifest.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001 — a broken manifest must not crash startup
+        return ["app_manifest.json unreadable: {}".format(e)], 0
+    if not isinstance(want, dict):
+        return ["app_manifest.json has an unexpected shape"], 0
+    problems = []
+    checked = 0
+    for rel, expect_md5 in sorted(want.items()):
+        p = root / rel
+        if not p.is_file():
+            problems.append("{}: MISSING".format(rel))
+            continue
+        try:
+            got = md5_of(p)
+        except OSError as e:
+            problems.append("{}: unreadable ({})".format(rel, e))
+            continue
+        checked += 1
+        if got != expect_md5:
+            problems.append("{}: modified (expected {}, found {})".format(
+                rel, str(expect_md5)[:8], got[:8]))
+    return problems, checked
 
 
 class Storage:

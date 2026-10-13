@@ -580,23 +580,42 @@ Stage Summary:
 - دست کاربر: بستن/بازکردن اپ دسکتاپ؛ نصب zip پلاگین 0.16.4 روی tpptc.ir؛ برای باز-تدارک دستی مودم‌های قبلی Re-arm.
 
 ---
-Task ID: 30
+Task ID: 29
 Agent: main (Super Z)
-Task: دو پرسش مالک — (۱) «چرا username/password تنظیمات اینترنت وارد نشده؟ (yaraacs@acs/yaraacs)» (۲) «چرا با وجود تغییرات، نسخهٔ پلاگین ارتقا نیافته؟» — v0.16.6
+Task: گزارش کاربر — «WAN اینترنت HG8245H با service type اشتباه INTERNET خالی ثبت شده؛ باید TR069_VOIP_INTERNET باشد؛ حالا برنامه خطا می‌دهد» — ریشه‌یابی و حل کامل — v0.16.5
 
 Work Log:
-- پروب زندهٔ پل (stage-1): مودم HG8245H آزمایشی زنده (ریبوت سرد انجام شده بود)؛ app PC=0.16.5؛ اثبات خام گزارش مالک: wan_list.asp WanPPP arg[14]="" + arg[15]=d41d8cd98f00b204e9800998ecf8427e (=md5("")) + ERROR_ISP_TIME_OUT؛ فیکس 0.16.5 سر جایش بود (1_TR069_VOIP_INTERNET_R_VID_800).
-- کالبدشکافی سورس خود مودم (stage-2/3): wan_control.html → FillUserForm پست y.Username/y.Password plaintext (بدون md5) در هر دو مسیر add/edit؛ OnEditApply = set.cgi?y=<domain>&z=<domain>.X_HW_LANBIND (همان فرمت اپ)؛ GetAddWanUrl = addcfg.cgi.
-- ریشهٔ ۱: _wan_web_attrs مسیر وب کلیدهای user/pass را می‌خواند؛ canonical پروفایل ppp_user/ppp_pass است (seed یارا/ادیتور/بچ/XML همه) → Username/Password هرگز پست نمی‌شد. تست‌های قبلی هم در رسیپ آزمون از user استفاده می‌کردند (کوربود تست).
-- ریشهٔ ۲ (پرسش ۲): هدر configrator.php در v0.16.4 جا ماند و تا 0.16.5 روی Version: 0.16.3 بود (وردپرس همان را نشان می‌دهد)؛ ثابت/readme درست بودند.
-- فیکس اپ (0.16.6): نگاشت ppp_user/ppp_pass → y.Username/y.Password (fallback user/pass)؛ read_wan_list استخراج username/last_err از WanPPP؛ وریفای قطعی credentials (username زنده با ppp_user مقایسه؛ خالی/متفاوت = fail)؛ گزارش وریفای username/last_err هر WAN را نشان می‌دهد.
-- E2E میدانی دو دور: دور ۱ — پلن درست بود ولی پارسر username را از arg[13] می‌خواند؛ کپچر after حقیقت را گفت: arg[14]="yaraacs@acs" + arg[15]=2f529fa26d53bd5a66541ff2a5686d91 = دقیقاً md5("yaraacs") → نوشتن موفق، ایندکس پارسر یکی جابجا. دور ۲ پس از اصلاح به arg[14]: verify ok=true, problems=[] — username زنده yaraacs@acs، TR069_VOIP_INTERNET، بایندینگ wan1→LAN1..4+SSID1، lanmode 4/4، TR-069، WiFi، دو POTS. (ERROR_ISP_TIME_OUT پس از نوشتن درست = وضعیت نشست سمت ISP/خط.)
-- فیکس پلاگین (0.16.6): هدر Version: 0.16.6 + ثابت + readme.txt changelog.
-- تست‌ها: core 484/484 (بخش ۳۰ — ۹ چک جدید + اصلاح رسیپ‌های قدیمی به canonical)؛ agent 73/73؛ php -l سبز.
-- دیپلوی پل به PC کاربر (__init__/engine/webcfg) — DEPLOYED 0.16.6 (اجرای زندهٔ نگاشت روی خود PC).
-- انتشار: zips ساخته و راستی‌آزمایی شد (plugin 164KB / app 306KB / agent 47KB) → Release v0.16.6 + RELEASE-NOTES-0.16.6 + README + projecthistory فصل ۳۱ + SKILL.md §5 بند ۵ (قانون credentials: plaintext، چیدمان WanPPP، وریفای).
+- پروب زندهٔ پل (stage-1): مودم متصل همان HG8245H آزمایشی (485754435E05255F، V3R016C10S138)؛ لایهٔ وب یونیت در شروع کار مرده بود (همهٔ صفحات 404 — قانون ریبوت گرم V3R016)
+- ریشهٔ ۱ (تعیین‌شده از سه منبع مستقل): فرم وب این فریمور فقط یک فیلد X_HW_SERVICELIST با گزینه‌های سلکت خود wan_control.html می‌پذیرد (TR069/INTERNET/TR069_INTERNET/VOIP/TR069_VOIP/VOIP_INTERNET/TR069_VOIP_INTERNET/IPTV/OTHER — املاای TR069_VOIP_IPTV_INTERNET وجود ندارد)؛ اپ 0.16.4 املاای ترکیبی canonical یارا را مستقیم پست می‌کرد و فریمور بی‌صدا می‌انداخت و INTERNET خالی ثبت می‌کرد. مدرک: نام WAN ساخته‌شده در E2E 0.16.4 برابر 1_INTERNET_R_VID_800 بود. حقیقت مرجع (کانفیگ HG8120C ارائه‌شدهٔ ACS یارا): درخت TR-069 جفت SERVICELIST=INTERNET + ExServiceList=TR069_VOIP_IPTV_INTERNET + NATEnabled=1 روی هر دو WAN دارد → مقدار پروفایل دست‌نخورده، نرمال‌سازی فقط روی مسیر وب
+- ریشهٔ ۲: با VLAN اشغال‌شده (اسنپ‌شات قدیمی dedupe/WAN ارائه‌شدهٔ ISP/اجرای نیمه‌کاره)، addcfg با 0xf7301050 رد و کل اعمال با EngineError متوقف می‌شد («برنامه خطا می‌دهد و اعمال نمی‌کند»)
+- ریشهٔ ۳ (کشف حین بررسی): NATEnabled در _wan_web_attrs از nat_type پر می‌شد (نات=0 روی WAN اینترنت — مغایر مرجع یارا)
+- تلاش revival نرم‌افزاری لایهٔ وب از شل Dopra (su → shell → ps کامل ۵۱ خط): سرویس وب پروسهٔ مستقلی نیست (bbsp/ssmp/amp/omci/vspa_sip/clid) — هیچ httpd قابل ری‌استارت نیست؛ ریبوت سرد تنها راه (قانون حفظ شد). یافتهٔ جانبی: محدودیت نشست تلنت («too many users») — اتصال‌های پشت‌سرهم با فاصلهٔ ۴۰+ ثانیه
+- فیکس اپ (0.16.5): Engine.normalize_service_list (توکن‌های معتبر سلکت، OTHER تنها، IPTV هرگز ترکیبی، ترتیب canonical TR069_VOIP_INTERNET، بازگشت به سرویس پایه) در _wan_web_attrs + برچسب/لاگ پلن؛ NATEnabled از پرچم nat (legacy: TR069/OTHER/IPTV→0 بقیه→1)؛ خوددرمانی 0xf7301050 (read_wan_list → تطبیق VLAN+نوع → ویرایش درجا با y= سرویس نرمال + z= بایندینگ)؛ وریفای سرویس‌لیست دوطرفهٔ نرمال (WAN با سرویس اشتباه → ok=false با پیام «service list 'X' — expected 'Y'»)؛ ورودی add-wan حالا vlan حمل می‌کند
+- فیکس پلاگین (0.16.5): مستندسازی قانون در کامنت seed یارا + values_for_group + hint فیلد ex_service در ادیتور؛ bump 0.16.5 (مقدار پروفایل عمداً TR069_VOIP_IPTV_INTERNET ماند — مسیر XML مدل‌های دیگر با آن اثبات شده)؛ readme.txt changelog
+- تست‌ها: core 477/477 (بخش ۲۹ — ۱۴ چک جدید + اصلاح دو انتظار 0.16.4)؛ agent 73/73 (+فیکس انتظار قدیمی 0.16.3→0.16.4)؛ php -l سبز؛ harness 57/58 (فقط-محیطی)
+- دیپلوی پل به PC کاربر (engine.py + __init__.py) — DEPLOYED 0.16.5 با اجرای زندهٔ نرمال‌ساز روی خود PC (TR069_VOIP_INTERNET)
+- E2E میدانی: job #667 (منتظر-وب) به سقف ۱۸۰ ثانیه‌ای py.exec خورد → الگوی اتمی e2e_0165_once (#668): یک پراب aliveness؛ لایهٔ وب هنوز مرده (کاربر هنوز ریبوت سرد نکرده) — اسکریپت آمادهٔ اجرای مجدد است؛ به محض زنده‌شدن، prepare→تأیید قانون→اعمال→وریفای→اثبات internet_service_after در e2e-0165-result.json
+- انتشار: کامیت b135720 پوش → Release v0.16.5 (id 411180762) با سه zip (محتوا راستی‌آزمایی شد) + RELEASE-NOTES-0.16.5 + README + projecthistory فصل ۳۰ + SKILL.md §5 بند ۴ (قانون سرویس‌لیست) و بند ۶ (خوددرمانی) + یادداشت ps در بند ریبوت گرم
 
 Stage Summary:
-- دو ریشهٔ مستقل حل و روی سخت‌افزار واقعی اثبات شد: (۱) credentials خالی — مسیر وب حالا ppp_user/ppp_pass را به y.Username/y.Password می‌فرستد و وریفای، username زندهٔ مودم را مقایسه می‌کند (arg[14]، کالیبره‌شده با نوشتن میدانی)؛ (۲) ارتقای نسخهٔ پلاگین — هدر/ثابت/readme هم‌خوان 0.16.6.
-- دانش ماندگار: چیدمان WanPPP wan_list.asp (۳۱ آرگومان: [4]=LastConnectionError، [5]=Name، [9]=Mode، [14]=UserName، [15]=md5(Password)، [17]=VLAN، [20]=ServiceList)؛ فرم وب credentials را plaintext می‌پذیرد و edit هم می‌پذیرد؛ md5("")=d41d8cd… اثر انگشت «بدون credentials».
-- دست کاربر: اپ 0.16.6 از قبل روی PC دیپلوی شده (کافی است باز کند و اعمال کند)؛ نصب zip پلاگین 0.16.6 روی tpptc.ir (این‌بار وردپرس نسخهٔ درست را نشان می‌دهد)؛ ERROR_ISP_TIME_OUT = فعال‌سازی حساب yaraacs روی خط، سمت ISP.
+- دو ریشهٔ مستقل حل شد: (۱) سرویس‌لیست وب حالا نرمال می‌شود و WAN اینترنت HG8245H طبق قانون مالک TR069_VOIP_INTERNET ثبت می‌شود (نه INTERNET خالی)؛ (۲) 0xf7301050 دیگر خطا نیست — WAN موجود درجا ویرایش می‌شود. وریفای قطعی سرویس‌لیست واقعی را هم اثبات می‌کند؛ NAT اینترنت فیکس شد.
+- دانش ماندگار: سرویس وب V3R016 پروسهٔ جدا ندارد (revival نرم‌افزاری ناممکن — ریبوت سرد)؛ گزینه‌های مجاز سلکت ServiceList این خانواده؛ جفت canonical درخت TR-069 در برابر فیلد تکی فرم وب؛ محدودیت نشست تلنت.
+- دست کاربر: ریبوت سرد مودم (کشیدن برق ۱۰ ثانیه) → بازکردن اپ دسکتاپ (0.16.5 از قبل دیپلوی شده) → اعمال پروفایل یارا؛ verify خودش TR069_VOIP_INTERNET را اثبات می‌کند. نصب zip پلاگین 0.16.5 روی tpptc.ir (bump-only) اختیاری است.
+---
+Task ID: 31
+Agent: main (Super Z)
+Task: گزارش خشم‌بار کاربر — «باز هم در تکمیل کار شکست می‌خورد؛ چرا هربار باید تذکر بدهم و بازهم در نسخهٔ بعد همان مشکل باشد؟» — ریشه‌یابی زنده + سه فیکس ساختاری + اثبات میدانی با خود GUI — v0.16.7
+
+Work Log:
+- ۴ پروب زندهٔ پل (stage-1..4): پلاگین سرور 0.16.6؛ اپ PC **کاملاً به‌روز** (هر ۲۲ فایل MD5-یکسان با ریپو — فرضیهٔ GUI-کهنهٔ پروب‌های 0170 رد شد؛ دیپلوی کامل در نشستِ گم‌شده انجام شده بود)؛ مودم HG8245H آزمایشی (485754435E05255F) تازه بوت (UpTime ۵۳۳→۹۵۷s، بدون لوپ) با لایهٔ وب **مرده** (`/` و login.cgi → 200 ولی همهٔ .asp/set.cgi → 404 — امضای دقیق قانون V3R016 ریبوت گرم).
+- نتیجه: apply اپ درست توقف می‌کرد ولی (۱) پیام انگلیسی بود، (۲) با بستن پنجره هیچ ردپایی نمی‌ماند — ریشهٔ حسِ «هر بار همان مشکل».
+- فیکس اپ 0.16.7: SessionLog ماندگار (~/.configurator/logs/session-*.log، هدر نسخه، چرخش ۱۰ نشست) + بلوک EVIDENCE ساختاریافته در شکست apply/detect (فاز/خطا/مدل/سریال با Engine.last_detect/زمان) + check_app_integrity با app_manifest.json (MD5 ۲۲ فایل؛ خودآزمایی استارت‌اپ) + WEB_LAYER_DOWN_FA (آینهٔ فارسی ریبوت سرد زیر پیام انگلیسی) + i18n keys.
+- دیپلوی **اتمی** جدید (deploy_0167): ۲۲ فایل + baselineهای باینری base64 + نوشتن مانیفست + وریفای ریموت (py_compile همه + integrity روی خود PC) → «DEPLOYED 0.16.7 integrity_checked 22 problems []».
+- اثبات میدانی با **خودِ GUI واقعی** روی PC مالک (درس: apply در 4s ثابت رد شد چون سینک خودکار busy بود → درایور به انتظار-صف اصلاح شد): PROOF-RESULT ok:true با هر ۵ نشانگر — پیام قانون + آینهٔ فارسی + integrity 22/0 + EVIDENCE (HG8245H/485754435E05255F/apply) + فارسی در فایل ماندگار (session-20261013-081531.log).
+- فیکس پلاگین 0.16.7: bump هدر/ثابت/readme (bump-only) + changelog.
+- تست‌ها: core **494/494** (بخش ۳۱ — ۱۰ چک جدید)؛ agent 73/73؛ php -l و py_compile سبز؛ ZIP SANITY OK.
+- انتشار: RELEASE-NOTES-0.16.7 + README + projecthistory فصل ۳۲ + سه zip → Release v0.16.7.
+
+Stage Summary:
+- سه فیکس ساختاری پایان حلقهٔ تکرار: لاگ نشست ماندگار + شواهد شکست (هر گزارش از روی فایل پاسخ می‌گیرد)، خودآزمایی نصب (پایان کلاس نیمه‌دیپلوی)، و آینهٔ فارسی راهنما. قانون جدید: اثبات فقط از مسیر GUI واقعی؛ دیپلوی فقط اتمی+مانیفست‌دار.
+- دست کاربر: بستن/بازکردن اپ (0.16.7 دیپلوی‌شده)؛ مودم فعلی یک ریبوت سرد می‌خواهد (برق ۱۰ ثانیه) سپس اعمال؛ نصب zip پلاگین 0.16.7 روی tpptc.ir (bump-only).

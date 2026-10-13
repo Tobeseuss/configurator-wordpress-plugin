@@ -1,3 +1,3 @@
 """Configurator app library."""
 
-__version__ = "0.16.6"
+__version__ = "0.16.7"

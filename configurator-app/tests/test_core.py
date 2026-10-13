@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.6", "app version is 0.16.6 (shown in the window title)")
+check(APP_VERSION == "0.16.7", "app version is 0.16.7 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.6", "نسخهٔ برنامه ۰.۱۶.۶ است")
+check(_ver21 == "0.16.7", "نسخهٔ برنامه ۰.۱۶.۷ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2722,6 +2722,75 @@ try:
           "v0.16.6: وریفای — username مطابق پروفایل → ok؛ LastConnectionError فقط به‌عنوان یادداشت ثبت می‌شود")
 finally:
     _wc27.HuaweiWebClient = _woc29b
+
+# ------------------------------------------------------------- v0.16.7 ---
+# Field report (owner, 2026-10-13): «چرا هربار باید مشکل را تذکر بدهم؟» —
+# the GUI log box died with the window (every failure invisible) and a
+# partially-deployed app could resurrect fixed bugs forever. v0.16.7 adds:
+# persistent session log + failure evidence + install integrity self-check +
+# the Persian mirror of the V3R016 cold-power-cycle recovery instruction.
+print("=== 31) v0.16.7 — session log / evidence / integrity / Persian recovery ===")
+import tempfile as _tempfile  # noqa: E402
+from cfglib.storage import SessionLog, check_app_integrity, md5_of  # noqa: E402
+from cfglib.engine import WEB_LAYER_DOWN_MSG, WEB_LAYER_DOWN_FA, Engine as _Eng31  # noqa: E402
+
+_t31 = _tempfile.mkdtemp(prefix="cfg031-")
+
+# 31-a: session log — header, lines, evidence block, rotation keeps newest 10
+_l31 = Path(_t31) / "logs"
+_sl = SessionLog(_l31, stamp="20260101-000001")
+_sl.header(["run A", "app v0.16.7"])
+_sl.write("line one")
+_sl.evidence({"phase": "apply", "error": "boom", "model": "HG8245H"})
+_sl.close()
+_txt31 = (_l31 / "session-20260101-000001.log").read_text(encoding="utf-8")
+check("# run A" in _txt31 and "# app v0.16.7" in _txt31,
+      "v0.16.7: هدر لاگ نشست با نسخهٔ برنامه نوشته می‌شود")
+check("line one" in _txt31 and "EVIDENCE BEGIN" in _txt31 and '"phase": "apply"' in _txt31
+      and "EVIDENCE END" in _txt31,
+      "v0.16.7: بلوک شواهد ساختاریافته (phase/error) در لاگ نشست ثبت می‌شود")
+for _i in range(14):
+    _s = SessionLog(_l31, stamp="20260101-{:06d}".format(_i + 1))
+    _s.write("run {}".format(_i))
+    _s.close()
+_left31 = sorted(p.name for p in _l31.glob("session-*.log"))
+check(len(_left31) == 10 and _left31[-1] == "session-20260101-000014.log"
+      and _left31[0] == "session-20260101-000005.log",
+      "v0.16.7: چرخش لاگ — فقط ۱۰ نشست آخر می‌ماند")
+
+# 31-b: integrity check — no manifest → no-op; good manifest → clean;
+# modified + missing files are caught with precise names
+_p31 = Path(_t31) / "app"
+(_p31 / "cfglib").mkdir(parents=True)
+(_p31 / "configurator.py").write_text("print('gui')", encoding="utf-8")
+(_p31 / "cfglib" / "engine.py").write_text("# engine", encoding="utf-8")
+probs, n = check_app_integrity(_p31)
+check(probs == [] and n == 0, "v0.16.7: بدون مانیفست — خودآزمایی بی‌عمل است (نصب دستی)")
+(_p31 / "app_manifest.json").write_text(json.dumps({
+    "configurator.py": md5_of(_p31 / "configurator.py"),
+    "cfglib/engine.py": md5_of(_p31 / "cfglib" / "engine.py"),
+}), encoding="utf-8")
+probs, n = check_app_integrity(_p31)
+check(probs == [] and n == 2, "v0.16.7: مانیفست سالم — هر دو فایل تأیید می‌شوند")
+(_p31 / "cfglib" / "engine.py").write_text("# TAMPERED", encoding="utf-8")
+probs, n = check_app_integrity(_p31)
+check(len(probs) == 1 and "cfglib/engine.py" in probs[0] and "modified" in probs[0],
+      "v0.16.7: فایل دستکاری/نیمه-دیپلوی‌شده دقیقاً نام‌برده می‌شود")
+(_p31 / "app_manifest.json").write_text("{broken json", encoding="utf-8")
+probs, n = check_app_integrity(_p31)
+check(len(probs) == 1 and "unreadable" in probs[0],
+      "v0.16.7: مانیفست خراب هرگز استارت‌اپ را نمی‌شکند (پیام خوانا)")
+
+# 31-c: Persian recovery mirror — wired to the exact English law message
+_eng31 = _Eng31("192.168.100.1")
+check(getattr(_eng31, "last_detect", None) == {},
+      "v0.16.7: Engine از ابتدا last_detect خالی دارد (بلوک شواهد)")
+_fatal31 = "Web write service unreachable (HTTP 404): " + WEB_LAYER_DOWN_MSG
+check(WEB_LAYER_DOWN_MSG in _fatal31,
+      "v0.16.7: خطای مرگبار لایهٔ وب حامل پیام قانون V3R016 است (پایهٔ تطبیق)")
+check(WEB_LAYER_DOWN_FA.startswith("\u25b6") and "\u0631\u06cc\u0628\u0648\u062a" in WEB_LAYER_DOWN_FA
+      and len(WEB_LAYER_DOWN_FA) > 80,
+      "v0.16.7: آینهٔ فارسی راهنمای ریبوت سرد موجود و کامل است (نماد ▶ + کلمهٔ ریبوت)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

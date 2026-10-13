@@ -52,6 +52,17 @@ WEB_LAYER_DOWN_MSG = (
     "back in, wait about 60 seconds for the boot to finish, then run the "
     "apply again — the writes will go through.")
 
+# v0.16.7 — the SAME recovery instruction in Persian, mirrored into the GUI log
+# whenever the English message appears (owner field report: the recovery step
+# was invisible to a Persian-speaking operator, so the apply 'failed again').
+# Kept as \u escapes so this source file stays ASCII (v0.8.3 policy).
+WEB_LAYER_DOWN_FA = (
+    "\u25b6 \u0631\u0627\u0647\u200c\u062d\u0644: \u0622\u062f\u0627\u067e\u062a\u0648\u0631 \u0628\u0631\u0642 \u0645\u0648\u062f\u0645 \u0631\u0627 \u0628\u06a9\u0634\u06cc\u062f\u060c "
+    "\u06f1\u06f0 \u062b\u0627\u0646\u06cc\u0647 \u0635\u0628\u0631 \u06a9\u0646\u06cc\u062f\u060c \u062f\u0648\u0628\u0627\u0631\u0647 \u0648\u0635\u0644 \u06a9\u0646\u06cc\u062f\u061b \u062d\u062f\u0648\u062f \u06f6\u06f0 "
+    "\u062b\u0627\u0646\u06cc\u0647 \u0628\u0631\u0627\u06cc \u0628\u0627\u0644\u0627 \u0622\u0645\u062f\u0646 \u0645\u0648\u062f\u0645 \u0635\u0628\u0631 \u06a9\u0646\u06cc\u062f \u0648 \u0633\u067e\u0633 \u062f\u06a9\u0645\u0647\u0654 \u0627\u0639\u0645\u0627\u0644 \u0631\u0627 "
+    "\u062f\u0648\u0628\u0627\u0631\u0647 \u0628\u0632\u0646\u06cc\u062f \u2014 \u062a\u0646\u0638\u06cc\u0645\u0627\u062a \u0627\u06cc\u0646\u200c\u0628\u0627\u0631 \u06a9\u0627\u0645\u0644 \u0645\u06cc\u200c\u0646\u0634\u06cc\u0646\u062f. "
+    "(\u0631\u06cc\u0628\u0648\u062a \u0646\u0631\u0645 \u06a9\u0627\u0641\u06cc \u0646\u06cc\u0633\u062a\u061b \u0628\u0627\u06cc\u062f \u0628\u0631\u0642 \u0628\u0631\u0648\u062f)")
+
 from .lanip import is_ipv4, resolve_lan_ip
 from .telnet import TelnetClient, TelnetError
 from .tftp import TftpServer
@@ -92,6 +103,8 @@ class Engine:
         self.tftp_port = int(self.creds.get("tftp_port", 1069) or 1069)
         self.tftp_timeout = float(self.creds.get("tftp_timeout", 60) or 60)
         self.telnet_port = int(self.creds.get("telnet_port", 23) or 23)
+        # v0.16.7 — last successful detect() result (failure-evidence block)
+        self.last_detect = {}
         # v0.12.0 — reboot-ladder timings (injectable for tests)
         self.reboot_confirm_s = 35
         self.reboot_poll_s = 3
@@ -173,8 +186,10 @@ class Engine:
             model = m.group(1)
         hw = re.search(r"hardware version\s*=\s*(\S+)", info, re.I)
         sw = re.search(r"main software version\s*=\s*(\S+)", info, re.I)
-        return {"model": model, "hw": hw.group(1) if hw else "", "sw": sw.group(1) if sw else "",
-                "serial": self.parse_serial(info), "raw": info}
+        # v0.16.7 — remember the last detection for the failure-evidence block
+        self.last_detect = {"model": model, "hw": hw.group(1) if hw else "", "sw": sw.group(1) if sw else "",
+                            "serial": self.parse_serial(info), "raw": info}
+        return dict(self.last_detect)
 
     # ---------- config transfer ----------
     def _tftp_round(self, telnet, mode, local_path, wp_ip, what, cmd_builder, attempts=2):
