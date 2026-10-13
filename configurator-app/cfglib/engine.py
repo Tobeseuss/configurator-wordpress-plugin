@@ -439,28 +439,41 @@ class Engine:
         try:
             probe.login(*self._web_creds(recipe))
             state, detail = probe.aliveness()
+            # v0.16.4 — snapshot the modem's live WAN/LAN-mode state so the
+            # plan can dedupe (edit an existing WAN instead of duplicating it)
+            try:
+                self.web_existing_wans = probe.read_wan_list()
+                self.web_lanmode = probe.read_lanmode()
+            except Exception:  # noqa: BLE001 — plan-time snapshot is best-effort
+                self.web_existing_wans = None
+                self.web_lanmode = None
         except WebCfgError as e:
             state, detail = "dead", str(e)[:160]
         if state == "dead":
             raise EngineError("Web write service unreachable ({}): {}".format(
                 detail, WEB_LAYER_DOWN_MSG))
         steps.append("Web write service (set.cgi): alive — object-write apply path ready")
+        if getattr(self, "web_existing_wans", None) is not None:
+            steps.append("Live WAN list: {} connection(s) on the modem{}".format(
+                len(self.web_existing_wans),
+                " ({})".format(", ".join(w.get("name") or "?" for w in self.web_existing_wans))
+                if self.web_existing_wans else " — none yet"))
 
         mod = XmlMod().load(base)
+        self._verify_mod = mod  # v0.16.4 — kept for the WiFi verify read-back
         changes = mod.set_management_server(recipe)
         steps.extend(changes)
         wans = recipe.get("wans") or []
         if wans:
             steps.extend(mod.apply_wan_recipe(wans))
-            # v0.16.3 — set expectations for the WAN groups up front: on the
-            # ISP builds of this family the WANConnectionDevice branch is
-            # write-locked for web sessions (live-calibrated 0xf710e028); the
-            # modem's own UI cannot write it either. The Yara ACS owns WANs.
-            steps.append("WAN objects are written best-effort in the modem's own "
-                         "web format (y=<WAN> + z=<WAN>.X_HW_LANBIND); on "
-                         "ACS-managed builds the firmware rejects them and the "
-                         "Yara ACS provisions the WANs and the all-port binding "
-                         "after this apply registers it via TR-069")
+            # v0.16.4 — new field law (live-calibrated on the real unit):
+            # WANs are CREATED through the modem's own addcfg.cgi endpoint
+            # (set.cgi only EDITS existing objects) and the port binding only
+            # lands after the LAN ports are bound to Layer3 (layer3.asp).
+            # Both steps are executed verbatim like the modem's own web UI.
+            steps.append("WAN plan: LAN ports bound to Layer3 first, then each "
+                         "WAN created via addcfg.cgi with the all-port binding "
+                         "(existing WANs are edited in place, never duplicated)")
         for grp in ("voice", "lan", "time", "system"):
             if isinstance(recipe.get(grp), dict) and recipe[grp]:
                 ch = getattr(mod, "set_" + grp)(recipe[grp])
@@ -603,37 +616,75 @@ class Engine:
                     plan.append(("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1",
                                  {"PreSharedKey": psk}))
 
-        # WANs — credentials/enable on EXISTING connection objects (best-effort:
-        # instance numbering from the recipe; topology changes still need the
-        # family tree apply and are not offered for this model).
+        # WANs — v0.16.4 field-proven procedure (live HG8245H, 2026-10-13):
+        #   1. FIRST bind every LAN port to Layer3 (the modem's own
+        #      html/network/layer3.asp write). Until this lands the firmware
+        #      silently drops port bindings (IsL3Mode()=="0" disables the
+        #      binding checkboxes in the modem's own WAN page too — the
+        #      owner's field law for this family).
+        #   2. CREATE each new WAN through addcfg.cgi (the modem's own
+        #      OnAddApply endpoint — set.cgi answers 0xf710e028 for WAN
+        #      creation), with the binding child z=y.X_HW_LANBIND in the
+        #      SAME request when the service takes bindings.
+        #   3. EXISTING WANs (same service+VLAN+type) are EDITED in place
+        #      (set.cgi y/z — the OnEditApply format) instead of duplicated.
+        existing = getattr(self, "web_existing_wans", None) or []
+        wan_plans = []
         for i, w in enumerate(recipe.get("wans") or [], start=1):
-            inst = str(w.get("instance") or i)
             svc = str(w.get("service") or "").upper()
             if svc not in ("INTERNET", "VOIP", "TR069", "OTHER"):
                 continue
-            ctype = "WANPPPConnection" if str(w.get("type", "")).lower() in ("ppp", "pppoe") else "WANIPConnection"
-            obj = ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}"
-                   ".{}"
-                   ".1".format(inst, ctype))
+            is_ppp = str(w.get("type", "")).lower() in ("ppp", "pppoe")
+            vlan_on = str(w.get("vlan_enable", "1")) in ("1", "true", "True")
+            vlan = str(w.get("vlan") or "0") if vlan_on else "0"
+            svc_list = str(w.get("ex_service") or svc).upper()
             attrs = self._wan_web_attrs(w, svc)
-            # v0.16.3 — field-proven wire format (live HG8245H web UI,
-            # html/common/wan_control.html FillSysForm + wan.asp OnEditApply):
-            # the modem's own page posts the WAN as  y=<object>  TOGETHER with
-            # the port-binding child  z=<object>.X_HW_LANBIND  (fields
-            # Lan1..4Enable + SSID1..4Enable) in ONE set.cgi request against
-            # RequestFile=confirm_wan_cfg_info.html. The old single-object
-            # x.<attr> form is rejected for WAN objects (ErrCode 0xf710e028 /
-            # 0xf710e029 — live-calibrated), which silently dropped the
-            # all-ports binding the owner requires on this 4-LAN + WiFi unit.
-            # The binding applies to INTERNET/IPTV/OTHER service lists — the
-            # same rule the modem's own page implements.
-            groups = [("y", obj, attrs)]
-            svc_list = str(w.get("ex_service") or svc or "").upper()
+            bind = {}
             if any(s in svc_list for s in ("INTERNET", "IPTV", "OTHER")):
-                bind_attrs = self._wan_bind_attrs(w)
-                if bind_attrs:
-                    groups.append(("z", obj + ".X_HW_LANBIND", bind_attrs))
-            plan.append((obj, groups, False, "html/network/confirm_wan_cfg_info.html"))
+                bind = self._wan_bind_attrs(w)
+            # dedupe — v0.16.4 field fix (live E2E): match on VLAN + PPP/IP
+            # kind, NOT the service string. The Yara profile ships WAN1 with
+            # the COMBINED service list (TR069_VOIP_IPTV_INTERNET) while the
+            # modem's existing WAN renders "INTERNET" — same physical
+            # connection, and the edit carries the new service list anyway.
+            # Matching by service re-created the WAN and the firmware answered
+            # 0xf7301050 (VLAN already in use).
+            match = None
+            for e in existing:
+                if ((e.get("vlan") or "0") == vlan
+                        and bool(e.get("ppp")) == is_ppp):
+                    match = e
+                    break
+            if match:
+                groups = [("y", match["domain"], attrs)]
+                if bind:
+                    groups.append(("z", match["domain"] + ".X_HW_LANBIND", bind))
+                wan_plans.append((match["domain"], groups, False,
+                                  "html/network/confirm_wan_cfg_info.html"))
+                self.log("WAN plan: edit existing {} ({} VLAN{})".format(
+                    match.get("name") or match["domain"], svc_list, vlan))
+            else:
+                wan_plans.append({
+                    "op": "add-wan",
+                    "label": "{} VLAN{}".format(svc_list, vlan),
+                    "ppp": is_ppp,
+                    "y_attrs": attrs,
+                    "z_attrs": bind or None,
+                    "request_file": "html/network/confirm_wan_cfg_info.html",
+                })
+                self.log("WAN plan: create {} via addcfg{} ({})".format(
+                    "PPPoE" if is_ppp else "IPoE", "" if is_ppp else "",
+                    "with all-port binding" if bind else "no binding"))
+        if wan_plans:
+            layer3_groups = [
+                ("LAN{}".format(n),
+                 "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.{}".format(n),
+                 {"X_HW_L3Enable": "1"})
+                for n in range(1, self.WAN_BIND_ETH_NUM + 1)]
+            plan.append(("InternetGatewayDevice.LANDevice.1"
+                         ".LANEthernetInterfaceConfig (Layer3)",
+                         layer3_groups, False, "html/network/layer3.asp"))
+            plan.extend(wan_plans)
         return plan
 
     # the live unit's topology (html/common/topo_info.asp): 4 ethernet ports
@@ -886,7 +937,13 @@ class Engine:
           * ManagementServer writes are MANDATORY — a rejection aborts.
           * every other object is best-effort: a rejection is logged as a
             clear warning, counted, and the plan continues. The verify step
-            (CLI + web reads) shows the operator what actually landed."""
+            (CLI + web reads) shows the operator what actually landed.
+
+        v0.16.4 — plan entries may be dicts {"op": "add-wan", ...}: WAN
+        creation goes through the modem's OWN addcfg.cgi endpoint (field-
+        proven live; set.cgi cannot create WANs) and is MANDATORY — a failed
+        creation fails the apply, because the verify step now checks the
+        live WAN list against the recipe."""
         from .webcfg import HuaweiWebClient, WebCfgError
         web = HuaweiWebClient(self.host, logger=self.log)
         web_user, web_pass = self._web_creds(getattr(self, "last_recipe", {}) or {})
@@ -898,12 +955,33 @@ class Engine:
         done = 0
         skipped = 0
         for entry in plan:
+            # ---- v0.16.4 — WAN creation via addcfg.cgi (mandatory) ----
+            if isinstance(entry, dict) and entry.get("op") == "add-wan":
+                label = entry.get("label") or "WAN"
+                try:
+                    web.add_wan(bool(entry.get("ppp")), entry.get("y_attrs") or {},
+                                entry.get("z_attrs"),
+                                request_file=entry.get("request_file")
+                                or "html/network/confirm_wan_cfg_info.html")
+                    done += 1
+                    self.log("created WAN {} via addcfg{}".format(
+                        label, " with all-port binding"
+                        if entry.get("z_attrs") else ""))
+                except WebCfgError as e:
+                    if "HTTP 404" in str(e):
+                        raise EngineError("apply failed creating WAN {} after {} "
+                                          "object(s): set.cgi family is gone — "
+                                          "{}".format(label, done, WEB_LAYER_DOWN_MSG))
+                    raise EngineError("apply failed creating WAN {}: {}".format(
+                        label, e))
+                continue
             optional = False
             request_file = "html/management/reset.asp"
             if len(entry) >= 4 and isinstance(entry[1], (list, tuple)):
                 # v0.16.3 — group entry: (label, [(prefix, obj, attrs)…],
                 # optional, request_file) — the modem web UI's multi-object
-                # WAN flow (y=WAN + z=WAN.X_HW_LANBIND binding child).
+                # WAN flow (y=WAN + z=WAN.X_HW_LANBIND binding child) and the
+                # v0.16.4 Layer3 write (LAN1..4 = the four port objects).
                 obj, groups, optional, request_file = entry[0], entry[1], bool(entry[2]), entry[3]
             else:
                 obj, attrs = entry[0], entry[1]
@@ -913,9 +991,11 @@ class Engine:
                 web.set_objects(groups, request_file=request_file)
                 done += 1
                 bound = sum(1 for p, _, _ in groups if p == "z")
-                self.log("set {} ({} object(s){})".format(
+                l3 = sum(1 for p, _, _ in groups if p.startswith("LAN"))
+                self.log("set {} ({} object(s){}{})".format(
                     obj, len(groups),
-                    " + all-port binding (4 LAN + SSIDs)" if bound else ""))
+                    " + all-port binding (4 LAN + SSIDs)" if bound else "",
+                    " + Layer3 for {} port(s)".format(l3) if l3 else ""))
             except WebCfgError as e:
                 # v0.16.2 — HTTP 404 = the whole write service is gone (warm
                 # reboot dropped the dynamic layer). One actionable message
@@ -924,27 +1004,16 @@ class Engine:
                     raise EngineError("apply failed at {} after {} object(s): "
                                       "set.cgi is gone — {}".format(
                                           obj, done, WEB_LAYER_DOWN_MSG))
-                if optional or "ManagementServer" not in obj:
+                if optional or "ManagementServer" not in str(obj):
                     skipped += 1
-                    # v0.16.3 — live calibration on the HG8245H (2026-10-13):
-                    # 0xf710e028 = the firmware write-locks the WHOLE
-                    # WANConnectionDevice.* branch for web sessions (every WAN
-                    # path — existing or not — answers e028; malformed paths
-                    # answer e029). The operator ships these units ACS-managed:
-                    # the WANs and the all-port binding are provisioned by the
-                    # Yara ACS on the next inform, exactly as the factory
-                    # intends. Say it plainly instead of a bare skip.
-                    if "0xf710e028" in str(e):
-                        self.log("⚠ {} is write-locked on this firmware (ErrCode "
-                                 "0xf710e028) — WAN values and the all-port binding "
-                                 "are provisioned by the Yara ACS over TR-069 "
-                                 "(the modem's own management channel); the TR-069 "
-                                 "credentials were just written by this apply, so "
-                                 "the ACS takes over from here".format(obj))
-                    else:
-                        self.log("⚠ {} not accepted by this unit — skipped (best-effort "
-                                 "write; {}the verify step / the Yara ACS covers it)".format(
-                                     obj, "optional, " if optional else ""))
+                    # v0.16.4 — the WANConnectionDevice "locked" wording is
+                    # retired: live calibration proved the branch accepts
+                    # writes through the right endpoints (addcfg for create,
+                    # set.cgi y/z for edit AFTER the Layer3 write). A residual
+                    # rejection here is a real per-unit quirk — say it plain.
+                    self.log("⚠ {} not accepted by this unit — skipped (best-effort "
+                             "write; {}the verify step / the Yara ACS covers it)".format(
+                                 obj, "optional, " if optional else ""))
                     continue
                 raise EngineError("apply failed at {} after {} object(s): {}".format(
                     obj, done, e))
@@ -1093,57 +1162,86 @@ class Engine:
 
     # ---------- verify ----------
     def _verify_web_set(self, recipe=None):
-        """v0.15.0 — HG8245H verification WITHOUT a readable config file.
+        """v0.16.4 — AUTHORITATIVE verification (the false-success fix).
 
-        CLI reads (WAP> level): WLAN basic + PSK (masked), vspa voice state.
-        Web reads (when the dynamic layer is alive): TR-069 page values."""
+        The owner's field report: 'the app announces success but NOTHING was
+        applied'. The old verify always returned ok=True and the GUI never
+        checked it. Now every critical recipe expectation is proven against
+        the LIVE modem and ok=False carries the concrete failures:
+
+          * TR-069 URL       — web page read (as before)
+          * WAN list         — html/common/wan_list.asp: every recipe WAN
+                               (service+VLAN+type) must exist on the modem
+          * port binding     — html/common/policyroute_list.asp: a bind_all
+                               WAN must carry LAN1..4 (+SSID) in its ports
+          * LAN Layer3       — html/common/lanmode_list.asp: all ports = 1
+                               when a WAN was planned
+          * WiFi SSID/PSK    — CLI reads (independent of the web layer)"""
+        recipe = recipe or getattr(self, "last_recipe", {}) or {}
         report = {"ok": True, "mode": "web-set", "tr069": {}, "wans": [],
-                  "wifi": None, "voice": {}, "native_read": True}
-        t = self._open(shell=False)
+                  "wifi": None, "voice": {}, "native_read": True,
+                  "checks": {}, "problems": []}
+        problems = report["problems"]
+
+        def fail(msg):
+            problems.append(msg)
+
+        # ---- CLI reads (WiFi + voice) — independent of the web layer ----
         try:
-            wlan = t.run("get wlan basic laninst 1 wlaninst 1")
-            m = re.search(r"SSID\s*:\s*(\S+)", wlan)
-            ch = re.search(r"Channel\s*:\s*(\S+)", wlan)
-            std = re.search(r"Standard\s*:\s*(\S+)", wlan)
-            en = re.search(r"Enable\s*:\s*(\S+)", wlan)
-            if m:
-                report["wifi"] = {"ssid": m.group(1), "channel": ch.group(1) if ch else "",
-                                  "standard": std.group(1) if std else "",
-                                  "enable": en.group(1) if en else ""}
-            # v0.15.1 — `get wlan psk` answers "Command is not existed" at the
-            # WAP> prompt; it lives at SU_WAP> (field-proven). Climb the su
-            # ladder (challenge-response) just for the masked PSK read.
+            t = self._open(shell=False)
             try:
-                if t.enter_su(self.creds.get("su_pass", "")):
-                    psk = t.run("get wlan psk laninst 1 wlaninst 1 pskinst 1")
-                    pm = re.search(r"PSK\s*:\s*(\S+)", psk) or \
-                        re.search(r"PreSharedKey\s*[:=]\s*(\S+)", psk)
-                    if pm and report.get("wifi"):
-                        report["wifi"]["psk_masked"] = pm.group(1)
-            except Exception:  # noqa: BLE001 — masked PSK is cosmetic
-                pass
-            try:
-                mg = t.run("vspa display mg info")
-                # v0.16.0 — the V3R016 vspa render keeps the CONFIGURED proxy in
-                # `Home DomainName : <ip>` (PriProxy IP shows the runtime
-                # registration state — 255.255.255.255 when the fiber is down).
-                pm2 = re.search(r"Home DomainName\s*:\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg) or \
-                    re.search(r"MediaGatewayAddress|MGCAddress[^\n]*?([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg)
-                if pm2:
-                    report["voice"]["proxy"] = pm2.group(1)
-                # v0.16.0 — physical POTS ports (HG8245H = 2: TEL1+TEL2)
-                report["voice"]["pots_ports"] = len(re.findall(r"Port Number\s*:", mg))
-                report["voice"]["ports"] = re.findall(
-                    r"Port Number\s*:\s*(\d+)", mg)
-            except Exception:  # noqa: BLE001
-                pass
-        finally:
-            t.close()
-        # web-level TR-069 read (best-effort)
+                wlan = t.run("get wlan basic laninst 1 wlaninst 1")
+                m = re.search(r"SSID\s*:\s*(\S+)", wlan)
+                ch = re.search(r"Channel\s*:\s*(\S+)", wlan)
+                std = re.search(r"Standard\s*:\s*(\S+)", wlan)
+                en = re.search(r"Enable\s*:\s*(\S+)", wlan)
+                if m:
+                    report["wifi"] = {"ssid": m.group(1), "channel": ch.group(1) if ch else "",
+                                      "standard": std.group(1) if std else "",
+                                      "enable": en.group(1) if en else ""}
+                # v0.15.1 — `get wlan psk` answers "Command is not existed" at the
+                # WAP> prompt; it lives at SU_WAP> (field-proven). Climb the su
+                # ladder (challenge-response) just for the masked PSK read.
+                try:
+                    if t.enter_su(self.creds.get("su_pass", "")):
+                        psk = t.run("get wlan psk laninst 1 wlaninst 1 pskinst 1")
+                        pm = re.search(r"PSK\s*:\s*(\S+)", psk) or \
+                            re.search(r"PreSharedKey\s*[:=]\s*(\S+)", psk)
+                        if pm and report.get("wifi"):
+                            report["wifi"]["psk_masked"] = pm.group(1)
+                except Exception:  # noqa: BLE001 — masked PSK is cosmetic
+                    pass
+                try:
+                    mg = t.run("vspa display mg info")
+                    # v0.16.0 — the V3R016 vspa render keeps the CONFIGURED proxy in
+                    # `Home DomainName : <ip>` (PriProxy IP shows the runtime
+                    # registration state — 255.255.255.255 when the fiber is down).
+                    pm2 = re.search(r"Home DomainName\s*:\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg) or \
+                        re.search(r"MediaGatewayAddress|MGCAddress[^\n]*?([0-9]{1,3}(?:\.[0-9]{1,3}){3})", mg)
+                    if pm2:
+                        report["voice"]["proxy"] = pm2.group(1)
+                    # v0.16.0 — physical POTS ports (HG8245H = 2: TEL1+TEL2)
+                    report["voice"]["pots_ports"] = len(re.findall(r"Port Number\s*:", mg))
+                    report["voice"]["ports"] = re.findall(
+                        r"Port Number\s*:\s*(\d+)", mg)
+                except Exception:  # noqa: BLE001
+                    pass
+            finally:
+                t.close()
+        except Exception as e:  # noqa: BLE001 — CLI dead: only fatal when WiFi was planned
+            report["cli_error"] = str(e)[:120]
+            if recipe.get("wifi_apply"):
+                fail("WiFi cannot be verified (telnet read failed: {})".format(
+                    str(e)[:80]))
+
+        # ---- web reads: TR-069 page + WAN list + binding + Layer3 ----
+        from .webcfg import HuaweiWebClient, WebCfgError
+        live_wans = None
+        binds = None
+        lanmode = None
         try:
-            from .webcfg import HuaweiWebClient, WebCfgError
             web = HuaweiWebClient(self.host, logger=self.log)
-            web_user, web_pass = self._web_creds(getattr(self, "last_recipe", {}) or {})
+            web_user, web_pass = self._web_creds(recipe)
             web.login(web_user, web_pass)
             tr = web.page("/html/network/e8c_tr069.asp")
             mu, mi = None, None
@@ -1169,13 +1267,103 @@ class Engine:
                 report["tr069"]["URL"] = mu
             if mi:
                 report["tr069"]["PeriodicInformInterval"] = mi
-        except Exception as e:  # noqa: BLE001 — web may be down; CLI proof stands
-            report["tr069"]["note"] = "web read unavailable: {}".format(str(e)[:80])
-        if recipe and recipe.get("acs_url") and report["tr069"].get("URL"):
-            report["url_ok"] = report["tr069"]["URL"] == recipe.get("acs_url")
+            # v0.16.4 — the decisive reads
+            live_wans = web.read_wan_list()
+            binds = web.read_bind_list()
+            lanmode = web.read_lanmode()
+        except Exception as e:  # noqa: BLE001 — web dead: fatal for WAN checks
+            report["tr069"]["note"] = "web read unavailable: {}".format(str(e)[:100])
+            if recipe.get("wans"):
+                fail("WAN verification impossible — the modem's web layer did "
+                     "not answer ({})".format(str(e)[:80]))
+
+        # ---- TR-069 check ----
+        url = report["tr069"].get("URL") or ""
+        if recipe.get("acs_url"):
+            report["url_ok"] = (url == recipe.get("acs_url"))
+            if not report["url_ok"]:
+                fail("TR-069 URL mismatch — expected {}, modem has {}".format(
+                    recipe.get("acs_url"), url or "(empty)"))
         else:
             report["url_ok"] = None
+
+        # ---- WAN checks ----
+        recipe_wans = [w for w in (recipe.get("wans") or [])
+                       if str(w.get("service") or "").upper() in
+                       ("INTERNET", "VOIP", "TR069", "OTHER")]
+        report["checks"]["wans_expected"] = len(recipe_wans)
+        if live_wans is not None:
+            report["wans"] = [{"name": w.get("name"), "service": w.get("service"),
+                               "vlan": w.get("vlan")} for w in live_wans]
+            for w in recipe_wans:
+                svc = str(w.get("ex_service") or w.get("service") or "").upper()
+                vlan_on = str(w.get("vlan_enable", "1")) in ("1", "true", "True")
+                vlan = str(w.get("vlan") or "0") if vlan_on else "0"
+                is_ppp = str(w.get("type", "")).lower() in ("ppp", "pppoe")
+                # v0.16.4 — match on VLAN + kind (same rule as the plan
+                # dedupe): the Yara profile's COMBINED service list
+                # (TR069_VOIP_IPTV_INTERNET) renders as "INTERNET"/"VOIP" on
+                # the modem; the physical connection is the same.
+                hit = next((e for e in live_wans
+                            if (e.get("vlan") or "0") == vlan
+                            and bool(e.get("ppp")) == is_ppp), None)
+                if not hit:
+                    fail("WAN missing on the modem: {} VLAN{} ({})".format(
+                        svc, vlan, "PPPoE" if is_ppp else "IPoE"))
+                    continue
+                # binding check — the owner's field law (all LAN + SSID ticked)
+                if w.get("bind_all"):
+                    name = hit.get("name") or ""
+                    # the policy-route render keys the bind table by wan<N>
+                    # (N = the WANConnectionDevice instance in the domain)
+                    m = re.search(r"WANConnectionDevice\.(\d+)", hit.get("domain") or "")
+                    key = "wan{}".format(m.group(1)) if m else ""
+                    bind_entry = next((b for b in (binds or [])
+                                       if b.get("wan") == key), None)
+                    ports = set(bind_entry.get("ports") or []) if bind_entry else set()
+                    need = {"LAN{}".format(n) for n in range(1, self.WAN_BIND_ETH_NUM + 1)}
+                    missing = sorted(need - ports)
+                    if missing:
+                        fail("WAN {} is not bound to port(s): {} — the Layer3 "
+                             "bind must land first".format(name or key,
+                                                           ", ".join(missing)))
+                    else:
+                        report["checks"]["binding"] = {"wan": key,
+                                                       "ports": sorted(ports)}
+        elif recipe_wans:
+            pass  # already failed above (web read unavailable)
+
+        # ---- Layer3 check ----
+        if recipe_wans and lanmode is not None:
+            report["checks"]["lanmode"] = lanmode
+            bad = [n for n, v in lanmode.items() if v != "1"]
+            if bad:
+                fail("LAN port(s) {} are still in Layer2 mode — the WAN binding "
+                     "cannot take".format(", ".join(str(b) for b in bad)))
+
+        # ---- WiFi check ----
+        if recipe.get("wifi_apply"):
+            planned = None
+            try:
+                for inst in self._last_mod().root.iter("WLANConfigurationInstance"):
+                    if "SSID" in inst.attrib:
+                        planned = inst.get("SSID")
+                        break
+            except Exception:  # noqa: BLE001
+                planned = None
+            live_ssid = (report.get("wifi") or {}).get("ssid")
+            if planned and live_ssid and planned != live_ssid:
+                fail("WiFi SSID mismatch — expected {}, modem has {}".format(
+                    planned, live_ssid))
+            elif not live_ssid:
+                fail("WiFi state could not be read back")
+
+        report["ok"] = not problems
         return report
+
+    def _last_mod(self):
+        """The baseline tree copy prepared by the last prepare() call."""
+        return getattr(self, "_verify_mod", None) or XmlMod()
 
     def verify(self, wp_ip=None, work_dir=None, recipe=None):
         wp_ip = self.resolve_wp_ip(wp_ip, announce=False)

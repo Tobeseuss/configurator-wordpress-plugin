@@ -104,6 +104,13 @@ _STRINGS = {
     # v0.16.3 — profile-aware guard + web-set cold-cycle note
     "auto_reapply_fmt": "↺ {serial}: the profile changed since its last configuration — re-provisioning with the updated profile",
     "webset_cold_cycle_fmt": "ℹ Settings were applied through this model's web service — before the NEXT auto-configure of this modem, power-cycle it once (unplug 10s) so its web layer is up",
+    # v0.16.4 — authoritative verify (false-success fix) + web-set no-wait
+    "webset_nowait": "Settings are live on the modem (web write path) — no reboot for this model, verifying now",
+    "verify_failed_fmt": "APPLY NOT CONFIRMED by the modem ({n} check(s) failed): {first} — the settings were NOT accepted; see the ✗ lines above",
+    # v0.16.4 — group backup deletion (app Backups window)
+    "backups_delete_many_confirm": "Delete {n} selected backup bundles permanently?",
+    "backups_deleted_many_fmt": "Deleted {n} backup bundle(s)",
+    "backups_select_all": "Select all",
     "watcher_down": "Modem disconnected — auto-apply re-armed for the next connection",
     "serial_fmt": "Serial: {serial}",
     "install_form_title": "Modem installation info",

@@ -68,6 +68,7 @@ class Configrator_DB {
                         id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                         user_id BIGINT UNSIGNED NOT NULL,
                         key_hash VARCHAR(64) NOT NULL,
+                        key_raw VARCHAR(191) NOT NULL DEFAULT '',
                         key_prefix VARCHAR(20) NOT NULL DEFAULT '',
                         note VARCHAR(191) NOT NULL DEFAULT '',
                         status VARCHAR(20) NOT NULL DEFAULT 'active',
@@ -272,11 +273,13 @@ class Configrator_DB {
         }
 
         /**
-         * ساخت کلید جدید برای کاربر. کلید کامل فقط یک‌بار برگردانده می‌شود.
+         * ساخت کلید جدید برای کاربر. کلید کامل برگردانده می‌شود و — طبق درخواست
+         * مالک (v0.16.4) — برای مشاهده/کپی مجدد در پنل هم ذخیره می‌شود
+         * (کلید پل قبلاً هم خام در wp-options ذخیره می‌شد؛ اینجا هم‌سياست).
          *
          * @param int    $user_id شناسه کاربر.
          * @param string $note    توضیح دلخواه.
-         * @return array ['id'=>, 'key'=>(فقط همین بار), 'prefix'=>]
+         * @return array ['id'=>, 'key'=>, 'prefix'=>]
          */
         public static function create_api_key( $user_id, $note = '' ) {
                 global $wpdb;
@@ -286,6 +289,7 @@ class Configrator_DB {
                 $wpdb->insert( $t, array(
                         'user_id'    => (int) $user_id,
                         'key_hash'   => hash( 'sha256', $raw ),
+                        'key_raw'    => $raw,
                         'key_prefix' => substr( $raw, 0, 12 ) . '…',
                         'note'       => sanitize_text_field( $note ),
                         'status'     => 'active',
@@ -297,7 +301,7 @@ class Configrator_DB {
         public static function list_api_keys() {
                 global $wpdb;
                 $t = self::keys_table();
-                return $wpdb->get_results( "SELECT k.id, k.user_id, u.user_login, k.key_prefix, k.note, k.status, k.created_at, k.last_used_at, k.last_ip
+                return $wpdb->get_results( "SELECT k.id, k.user_id, u.user_login, k.key_raw, k.key_prefix, k.note, k.status, k.created_at, k.last_used_at, k.last_ip
                         FROM {$t} k LEFT JOIN {$wpdb->users} u ON u.ID = k.user_id ORDER BY k.id DESC", ARRAY_A );
         }
 

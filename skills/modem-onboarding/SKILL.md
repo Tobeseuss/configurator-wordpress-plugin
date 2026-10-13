@@ -167,11 +167,36 @@ GUI itself is the subject. Every stage below has a real example in
   serial (persistent store + backfill from backup names) and the auto-apply
   watcher SKIPS already-configured serials (GUI message + log). Never remove
   this guard; `Re-arm` is the operator's explicit escape hatch.
-- WAN objects on the web path: write `Enable/Username/Password` and the
-  **binding**: `bind_all=1` → `X_HW_ConnectionControl=4294967295` (0xFFFFFFFF
-  mask = every LAN port + WiFi SSID checked — exactly what the HG8245H's
-  4-LAN + 2.4GHz-SSID hardware needs); explicit port lists go verbatim into
-  `X_HW_BindPhyPortInfo` (e.g. `LAN1,LAN2,LAN3,LAN4,SSID1`).
+- **The HG8245H WAN law (v0.16.4, live-calibrated — REPLICATE EXACTLY):**
+  1. **Layer3 FIRST.** Until every LAN port is bound to Layer3 the firmware
+     silently drops port bindings (the modem's own WAN page DISABLES the
+     binding checkbox for L2 ports: `IsL3Mode(i)=="0"` in
+     `html/common/wan_control.html`). Write it like the modem's own
+     `html/network/layer3.asp` `ChangeLanState()`:
+     `set.cgi?LAN1=<InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1>&…LAN4=…&RequestFile=html/network/layer3.asp`
+     with `LAN<i>.X_HW_L3Enable=1`. Verify via `html/common/lanmode_list.asp`
+     (all flags must render `"1"`).
+  2. **CREATE WANs through `addcfg.cgi`, never set.cgi.** set.cgi answers
+     `0xf710e028` for every WANConnectionDevice path (it only EDITS existing
+     objects — e028 is NOT an operator lock). The UI's OnAddApply posts:
+     `addcfg.cgi?x=InternetGatewayDevice.WANDevice.1.WANConnectionDevice&y=x.WANPPPConnection|WANIPConnection&z=y.X_HW_LANBIND&RequestFile=html/network/confirm_wan_cfg_info.html`
+     with `y.<attr>` fields (FillSysForm set) + `z.Lan1..4Enable`/`z.SSID1..4Enable`
+     + `x.X_HW_Token`. The server assigns the instance. Reply `ErrCode 0x1`
+     = WAN created but the binding half dropped (LANs were L2) — bind after
+     the Layer3 write instead; `0xf7301050` = VLAN already taken → EDIT the
+     existing WAN, never duplicate.
+  3. **EDIT existing WANs with the OnEditApply format**: `set.cgi?y=<WAN
+     domain>&z=<WAN domain>.X_HW_LANBIND&RequestFile=…confirm_wan_cfg_info.html`.
+     Dedupe rule: match by **VLAN + PPP/IP kind**, never by the service
+     string (the Yara profile's combined `TR069_VOIP_IPTV_INTERNET` and the
+     modem's rendered `INTERNET` are the same physical connection).
+  4. **The binding truth lives in `html/common/policyroute_list.asp`**
+     (`SourcePhyPort` entries, e.g. `"wan1","","LAN1,LAN2,LAN3,LAN4,SSID1"`)
+     — read it back to prove the binding landed. Verify everything
+     (`wan_list.asp` + policyroute + lanmode + TR-069 page + CLI WiFi) and
+     let `ok=false` FAIL the apply (v0.16.4 authoritative verify) — the
+     field report 'app says success but nothing was applied' is forbidden
+     to ever reproduce.
 - set.cgi write semantics (V3R016): POST `set.cgi?x=<TR-069 path>&RequestFile=<page>`
   with urlencoded `x.<attr>=<value>` + `x.X_HW_Token=<onttoken>`. The write is
   validated against the RequestFile page's form: unknown attr →

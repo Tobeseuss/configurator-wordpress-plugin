@@ -551,6 +551,7 @@
                 var sel = $('#cfg-log-select');
                 var box = $('#cfg-log-content');
                 if (!sel) return;
+                var T = function (k) { return (window.ConfigratorAdminCfg.i18n && window.ConfigratorAdminCfg.i18n[k]) || k; };
                 async function load() {
                         var res = await api('/logs');
                         sel.innerHTML = '';
@@ -571,6 +572,25 @@
                         var res = await api('/logs?id=' + encodeURIComponent(id));
                         box.textContent = res.content || '—';
                 }
+                // v0.16.4 — حذف لاگ جاری / همهٔ لاگ‌ها (درخواست مالک).
+                var delOne = el('button', 'cfg-btn cfg-danger', T('log_delete_one'));
+                delOne.type = 'button';
+                delOne.addEventListener('click', async function () {
+                        var id = sel.value;
+                        if (!id) return;
+                        if (!confirm(T('log_delete_one_confirm').replace('%s', id))) return;
+                        await api('/logs/delete', { id: id }, 'POST');
+                        load();
+                });
+                var delAll = el('button', 'cfg-btn cfg-danger', T('log_delete_all'));
+                delAll.type = 'button'; delAll.style.marginInlineStart = '6px';
+                delAll.addEventListener('click', async function () {
+                        if (!confirm(T('log_delete_all_confirm'))) return;
+                        await api('/logs/delete', {}, 'POST');
+                        load();
+                });
+                sel.parentNode.appendChild(delOne);
+                sel.parentNode.appendChild(delAll);
                 sel.addEventListener('change', function () { show(sel.value); });
                 $('#cfg-log-refresh').addEventListener('click', load);
                 load();
@@ -605,11 +625,17 @@
                                         listBox.appendChild(el('p', 'cfg-hint', 'هنوز باندلی ساخته نشده است. با اولین عملیات پیکربندی، باندل بکاپ ساخته می‌شود.'));
                                 } else {
                                         var t = el('table', 'widefat striped');
-                                        t.innerHTML = '<thead><tr><th>شناسه</th><th>میزبان</th><th>مدل</th><th>عملیات</th><th>تاریخ</th><th>حجم</th><th>عملیات</th></tr></thead>';
+                                        t.innerHTML = '<thead><tr><th>انتخاب</th><th>شناسه</th><th>میزبان</th><th>مدل</th><th>عملیات</th><th>تاریخ</th><th>حجم</th><th>عملیات</th></tr></thead>';
                                         var tb = el('tbody');
                                         res.bundles.forEach(function (b) {
                                                 var m = b.meta || {};
                                                 var tr = el('tr');
+                                                // v0.16.4 — چک‌باکس انتخاب برای حذف گروهی (درخواست مالک).
+                                                var tdChk = el('td');
+                                                var chk = document.createElement('input');
+                                                chk.type = 'checkbox'; chk.className = 'cfg-bk-chk'; chk.value = b.id;
+                                                tdChk.appendChild(chk);
+                                                tr.appendChild(tdChk);
                                                 [b.id, m.host || '—', m.model || '—', m.op || '—', m.created || '—', Math.round(b.size / 1024) + 'KB'].forEach(function (v) {
                                                         tr.appendChild(el('td', null, String(v)));
                                                 });
@@ -636,6 +662,25 @@
                                         });
                                         t.appendChild(tb);
                                         listBox.appendChild(t);
+                                        // v0.16.4 — نوار حذف گروهی (درخواست مالک).
+                                        var bar = el('div'); bar.style.marginTop = '8px'; bar.style.display = 'flex'; bar.style.gap = '6px'; bar.style.alignItems = 'center';
+                                        var selAll = el('button', 'cfg-btn', 'انتخاب همه');
+                                        selAll.type = 'button';
+                                        selAll.addEventListener('click', function () {
+                                                listBox.querySelectorAll('.cfg-bk-chk').forEach(function (c) { c.checked = true; });
+                                        });
+                                        var delSel = el('button', 'cfg-btn cfg-danger', 'حذف موارد انتخاب‌شده');
+                                        delSel.type = 'button';
+                                        delSel.addEventListener('click', async function () {
+                                                var ids = [];
+                                                listBox.querySelectorAll('.cfg-bk-chk:checked').forEach(function (c) { ids.push(c.value); });
+                                                if (!ids.length) { alert('اول باندل‌ها را انتخاب کنید.'); return; }
+                                                if (!confirm('حذف ' + ids.length + ' باندل انتخاب‌شده؟')) return;
+                                                await api('/backups/delete-batch', { ids: ids }, 'POST');
+                                                load();
+                                        });
+                                        bar.appendChild(selAll); bar.appendChild(delSel);
+                                        listBox.appendChild(bar);
                                 }
                                 // فریمورها.
                                 fwBox.innerHTML = '';
@@ -712,10 +757,16 @@
                                         return;
                                 }
                                 var rt = el('table', 'widefat striped');
-                                rt.innerHTML = '<thead><tr><th>فایل</th><th>سریال مودم</th><th>مدل</th><th>کاربر</th><th>تاریخ</th><th>حجم</th><th>عملیات</th></tr></thead>';
+                                rt.innerHTML = '<thead><tr><th>انتخاب</th><th>فایل</th><th>سریال مودم</th><th>مدل</th><th>کاربر</th><th>تاریخ</th><th>حجم</th><th>عملیات</th></tr></thead>';
                                 var rtb = el('tbody');
                                 items.forEach(function (r) {
                                         var tr = el('tr');
+                                        // v0.16.4 — چک‌باکس برای حذف گروهی بکاپ‌های آپلودی.
+                                        var tdChk = el('td');
+                                        var chk = document.createElement('input');
+                                        chk.type = 'checkbox'; chk.className = 'cfg-bkr-chk'; chk.value = r.file;
+                                        tdChk.appendChild(chk);
+                                        tr.appendChild(tdChk);
                                         [r.file, r.serial || '—', r.model || '—', r.user || '—', r.created || '—', Math.round(r.size / 1024) + 'KB'].forEach(function (v) {
                                                 tr.appendChild(el('td', null, String(v)));
                                         });
@@ -737,6 +788,25 @@
                                 });
                                 rt.appendChild(rtb);
                                 remoteBox.appendChild(rt);
+                                // v0.16.4 — نوار حذف گروهی بکاپ‌های آپلودی.
+                                var rbar = el('div'); rbar.style.marginTop = '8px'; rbar.style.display = 'flex'; rbar.style.gap = '6px'; rbar.style.alignItems = 'center';
+                                var rSelAll = el('button', 'cfg-btn', 'انتخاب همه');
+                                rSelAll.type = 'button';
+                                rSelAll.addEventListener('click', function () {
+                                        remoteBox.querySelectorAll('.cfg-bkr-chk').forEach(function (c) { c.checked = true; });
+                                });
+                                var rDelSel = el('button', 'cfg-btn cfg-danger', 'حذف موارد انتخاب‌شده');
+                                rDelSel.type = 'button';
+                                rDelSel.addEventListener('click', async function () {
+                                        var files = [];
+                                        remoteBox.querySelectorAll('.cfg-bkr-chk:checked').forEach(function (c) { files.push(c.value); });
+                                        if (!files.length) { alert('اول بکاپ‌ها را انتخاب کنید.'); return; }
+                                        if (!confirm('حذف ' + files.length + ' بکاپ انتخاب‌شده؟')) return;
+                                        await api('/backups/delete-batch', { remote_files: files }, 'POST');
+                                        renderRemote();
+                                });
+                                rbar.appendChild(rSelAll); rbar.appendChild(rDelSel);
+                                remoteBox.appendChild(rbar);
                         }).catch(function () {
                                 remoteBox.innerHTML = '';
                                 remoteBox.appendChild(el('p', 'cfg-hint', 'خطا در خواندن بکاپ‌های آپلودی.'));
@@ -771,13 +841,53 @@
                         box.innerHTML = '';
                         if (!res.keys.length) { box.appendChild(el('p', 'cfg-hint', T('no_data'))); return; }
                         var t = el('table', 'widefat striped');
-                        t.innerHTML = '<thead><tr><th>ID</th><th>' + T('select_user') + '</th><th>' + T('key_prefix') + '</th><th>' + T('key_status') + '</th><th>' + T('key_created_at') + '</th><th>' + T('key_last_used') + '</th><th></th></tr></thead>';
+                        t.innerHTML = '<thead><tr><th>ID</th><th>' + T('select_user') + '</th><th>' + T('key_full') + '</th><th>' + T('key_status') + '</th><th>' + T('key_created_at') + '</th><th>' + T('key_last_used') + '</th><th></th></tr></thead>';
                         var tb = el('tbody');
                         res.keys.forEach(function (k) {
                                 var tr = el('tr');
-                                [k.id, k.user_login || k.user_id, k.key_prefix, k.status, k.created_at, (k.last_used_at || '—') + (k.last_ip ? ' @' + k.last_ip : '')].forEach(function (v) {
-                                        tr.appendChild(el('td', null, String(v || '—')));
-                                });
+                                // v0.16.4 — ستون کلید کامل: نمایش/پنهان + کپی (درخواست مالک).
+                                var tdId = el('td', null, String(k.id));
+                                var tdUser = el('td', null, String(k.user_login || k.user_id || '—'));
+                                var tdKey = el('td');
+                                var hasRaw = k.key_raw && String(k.key_raw).indexOf('cfgk_') === 0;
+                                if (hasRaw) {
+                                        var wrap = el('div'); wrap.style.display = 'flex'; wrap.style.gap = '6px'; wrap.style.alignItems = 'center';
+                                        var inp = el('input', 'cfg-input');
+                                        inp.type = 'password'; inp.readOnly = true; inp.value = k.key_raw;
+                                        inp.style.direction = 'ltr'; inp.style.fontFamily = 'monospace'; inp.style.minWidth = '300px';
+                                        var eye = el('button', 'cfg-btn', T('key_show'));
+                                        eye.type = 'button';
+                                        eye.addEventListener('click', function () {
+                                                var hidden = (inp.type === 'password');
+                                                inp.type = hidden ? 'text' : 'password';
+                                                eye.textContent = hidden ? T('key_hide') : T('key_show');
+                                        });
+                                        var cp = makeCopyBtn(inp, T);
+                                        wrap.appendChild(inp); wrap.appendChild(eye); wrap.appendChild(cp);
+                                        // کد اتصال کامل (API base + کلید) برای کپی یک‌بریه
+                                        var codeWrap = el('div'); codeWrap.style.marginTop = '4px';
+                                        var codeInp = el('input', 'cfg-input');
+                                        codeInp.type = 'password'; codeInp.readOnly = true;
+                                        codeInp.value = (window.ConfigratorAdminCfg.api_base || '') + '#' + k.key_raw;
+                                        codeInp.style.direction = 'ltr'; codeInp.style.fontFamily = 'monospace'; codeInp.style.minWidth = '300px';
+                                        var codeEye = el('button', 'cfg-btn', T('key_show'));
+                                        codeEye.type = 'button';
+                                        codeEye.addEventListener('click', function () {
+                                                var hidden = (codeInp.type === 'password');
+                                                codeInp.type = hidden ? 'text' : 'password';
+                                                codeEye.textContent = hidden ? T('key_hide') : T('key_show');
+                                        });
+                                        codeWrap.appendChild(codeInp); codeWrap.appendChild(codeEye); codeWrap.appendChild(makeCopyBtn(codeInp, T));
+                                        tdKey.appendChild(wrap);
+                                        tdKey.appendChild(codeWrap);
+                                } else {
+                                        // کلیدهای قدیمی: فقط هش ذخیره شده بود — قابل نمایش نیستند.
+                                        tdKey.appendChild(el('span', 'cfg-hint', k.key_prefix + ' — ' + T('key_legacy_hint')));
+                                }
+                                tr.appendChild(tdId); tr.appendChild(tdUser); tr.appendChild(tdKey);
+                                tr.appendChild(el('td', null, String(k.status || '—')));
+                                tr.appendChild(el('td', null, String(k.created_at || '—')));
+                                tr.appendChild(el('td', null, (k.last_used_at || '—') + (k.last_ip ? ' @' + k.last_ip : '')));
                                 var td = el('td');
                                 if (k.status === 'active') {
                                         var rv = el('button', 'cfg-btn', T('revoke'));

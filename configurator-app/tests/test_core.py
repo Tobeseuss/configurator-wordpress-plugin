@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.3", "app version is 0.16.3 (shown in the window title)")
+check(APP_VERSION == "0.16.4", "app version is 0.16.4 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.3", "نسخهٔ برنامه 0.16.3 است")
+check(_ver21 == "0.16.4", "نسخهٔ برنامه ۰.۱۶.۴ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1706,7 +1706,12 @@ _rec23 = {
               "user": "user@x", "pass": "pw", "enable": 1}],
 }
 _plan23 = _eng23._web_plan_from_recipe(_rec23, _mod23)
-_objs23 = [e[0] for e in _plan23]  # v0.16.3: plan entries may be 4-tuples (group shape)
+def _plan_label28(e):
+    """v0.16.4: plan entries are tuples (label, …) OR dicts (add-wan)."""
+    if isinstance(e, dict):
+        return "add-wan:" + (e.get("label") or "")
+    return e[0]
+_objs23 = [_plan_label28(e) for e in _plan23]
 check("InternetGatewayDevice.ManagementServer" in _objs23, "وب-پلن: TR-069 → ManagementServer")
 _trattr23 = _plan23[_objs23.index("InternetGatewayDevice.ManagementServer")][1] if "InternetGatewayDevice.ManagementServer" in _objs23 else {}
 check(_trattr23.get("URL") == "http://yaraacs.tci.ir:7547" and _trattr23.get("PeriodicInformInterval") == "30",
@@ -1717,10 +1722,16 @@ check("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1" in _objs23,
       "وب-پلن: وایفای → WLANConfiguration.1")
 check("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1" in _objs23,
       "وب-پلن: رمز وایفای → PreSharedKey.1")
-_wanobjs23 = [o for o in _objs23 if "WANPPPConnection" in o]
-check(len(_wanobjs23) == 1 and "WANConnectionDevice.1." in _wanobjs23[0],
-      "وب-پلن: WAN PPPoE → WANConnectionDevice.<inst>.WANPPPConnection.1")
-check(any("InternetGatewayDevice." == o.split(".")[0] + "." + o.split(".")[1][:0] + "InternetGatewayDevice." and o.startswith("InternetGatewayDevice.") for o in _objs23) or _objs23,
+_addwans23 = [e for e in _plan23 if isinstance(e, dict) and e.get("op") == "add-wan"]
+check(len(_addwans23) == 1 and _addwans23[0]["ppp"] is True
+      and _addwans23[0]["y_attrs"].get("Username") == "user@x",
+      "v0.16.4: WAN PPPoE → ورودی add-wan (addcfg.cgi؛ سرور خودش instance می‌سازد)")
+_layer3_23 = [e for e in _plan23 if isinstance(e, tuple) and "Layer3" in str(e[0])]
+check(len(_layer3_23) == 1 and _layer3_23[0][3] == "html/network/layer3.asp"
+      and all(g[2].get("X_HW_L3Enable") == "1" for g in _layer3_23[0][1])
+      and len(_layer3_23[0][1]) == 4,
+      "v0.16.4: پلن شامل نوشتن Layer3 هر ۴ پورت (فرمت layer3.asp خود مودم)")
+check(all(o.startswith("InternetGatewayDevice.") or o.startswith("add-wan:") for o in _objs23),
       "همهٔ مسیرهای وب-پلن با InternetGatewayDevice شروع می‌شوند")
 # empty values keep current settings (same rule as the whole app)
 _rec23b = {"acs_url": "http://yaraacs.tci.ir:7547"}
@@ -2020,9 +2031,9 @@ check(_captured26["body"].strip() == "x.X_HW_Token=" + ("0" * 32) or
       "Username" not in _captured26["body"] and "URL" not in _captured26["body"],
       "v0.16.2: پراب aliveness فقط توکن جای‌نگه‌دار دارد (هیچ فیلد نوشتنی نیست)")
 
-# 26-c/27-f: WAN writes on the web plan — v0.16.3 UI-wire format
-# (live-calibrated: the modem's own page posts y=<WAN> + z=<WAN>.X_HW_LANBIND;
-# the old x.<attr> single-object form is rejected 0xf710e028 for WAN objects)
+# 26-c/28: WAN writes on the web plan — v0.16.4 addcfg/Layer3 procedure
+# (live-calibrated on the real unit: WAN creation goes through addcfg.cgi,
+# set.cgi only EDITS; binding lands only after the Layer3 write)
 _eng26 = Engine("192.168.100.1", {"base_model": "HG8245H", "access": {}})
 _bl26 = _eng26._load_baseline("HG8245H")
 _mod26 = XmlMod().load(_bl26)
@@ -2033,39 +2044,75 @@ _rec26 = {"wans": [
      "addressing": "DHCP", "mtu": "1500"},
 ]}
 _plan26 = _eng26._web_plan_from_recipe(_rec26, _mod26)
-_byobj26 = {e[0]: e for e in _plan26}
-_wan1_26 = _byobj26["InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1"]
-_groups1 = _wan1_26[1]
-_y1 = dict(_groups1[0][2])
-_z1 = dict(_groups1[1][2]) if len(_groups1) > 1 else {}
-check(_groups1[0][0] == "y" and _y1.get("Username") == "u@acs" and _y1.get("Enable") == "1"
-      and _y1.get("X_HW_SERVICELIST") == "INTERNET" and _y1.get("X_HW_VLAN") == "800"
-      and _y1.get("MaxMRUSize") == "1492" and _y1.get("ConnectionType") == "IP_Routed",
-      "v0.16.3: WAN y-group با فرمت صفحهٔ وب خود مودم (FillSysForm) ساخته می‌شود")
-check(_groups1[1][0] == "z" and _groups1[1][1].endswith(".X_HW_LANBIND")
-      and all(_z1.get("Lan{}Enable".format(n)) == "1" for n in (1, 2, 3, 4))
-      and all(_z1.get("SSID{}Enable".format(n)) == "1" for n in (1, 2, 3, 4)),
-      "v0.16.3: bind_all → گروه z با Lan1..4Enable=1 و SSID1..4Enable=1 (بایندینگ همهٔ پورت‌ها)")
-check(_wan1_26[3] == "html/network/confirm_wan_cfg_info.html",
-      "v0.16.3: RequestFile صفحهٔ confirm خودِ UI است")
-_wan2_26 = _byobj26["InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANIPConnection.1"]
-_groups2 = _wan2_26[1]
-check(len(_groups2) == 1 and _groups2[0][0] == "y"
-      and dict(_groups2[0][2]).get("AddressingType") == "DHCP"
-      and dict(_groups2[0][2]).get("NATEnabled") == "0",
-      "v0.16.3: WAN وویک — بدون گروه z (قانون خود UI) و NATEnabled=0")
+_layer3_26 = [e for e in _plan26 if isinstance(e, tuple) and "Layer3" in str(e[0])]
+_l3groups26 = _layer3_26[0][1] if _layer3_26 else []
+check(len(_l3groups26) == 4 and _layer3_26[0][3] == "html/network/layer3.asp"
+      and all(g[0] == "LAN{}".format(i + 1) and g[2] == {"X_HW_L3Enable": "1"}
+              for i, g in enumerate(_l3groups26)),
+      "v0.16.4: پلن WAN با نوشتن Layer3 هر ۴ پورت شروع می‌شود (قانون میدانی مالک)")
+_addwans26 = [e for e in _plan26 if isinstance(e, dict) and e.get("op") == "add-wan"]
+check(len(_addwans26) == 2, "v0.16.4: هر دو WAN دستور → ورودی add-wan (بدون WAN موجود)")
+_aw1_26 = _addwans26[0]
+check(_aw1_26["ppp"] is True and _aw1_26["label"] == "INTERNET VLAN800"
+      and _aw1_26["y_attrs"].get("Username") == "u@acs"
+      and _aw1_26["y_attrs"].get("X_HW_SERVICELIST") == "INTERNET"
+      and _aw1_26["y_attrs"].get("X_HW_VLAN") == "800"
+      and _aw1_26["y_attrs"].get("MaxMRUSize") == "1492"
+      and _aw1_26["y_attrs"].get("ConnectionType") == "IP_Routed",
+      "v0.16.4: y_attrs با فرمت FillSysForm خود مودم (VLAN/سرویس/MRU)")
+_z1_26 = _aw1_26["z_attrs"] or {}
+check(all(_z1_26.get("Lan{}Enable".format(n)) == "1" for n in (1, 2, 3, 4))
+      and all(_z1_26.get("SSID{}Enable".format(n)) == "1" for n in (1, 2, 3, 4)),
+      "v0.16.4: bind_all → z_attrs با Lan1..4Enable=1 و SSID1..4Enable=1")
+_aw2_26 = _addwans26[1]
+check(_aw2_26["ppp"] is False and _aw2_26["y_attrs"].get("AddressingType") == "DHCP"
+      and _aw2_26["y_attrs"].get("NATEnabled") == "0" and not _aw2_26["z_attrs"],
+      "v0.16.4: WAN وویک — بدون بایندینگ (قانون خود UI) و NATEnabled=0")
 _rec26b = {"wans": [{"instance": "1", "type": "ppp", "service": "INTERNET",
                      "user": "u@acs", "enable": 1}]}
 _plan26b = _eng26._web_plan_from_recipe(_rec26b, _mod26)
-_groups26b = _plan26b[0][1]
-check(len(_groups26b) == 1 and "X_HW_ConnectionControl" not in dict(_groups26b[0][2]),
-      "v0.16.3: بدون bind در دستور، گروه z ساخته نمی‌شود (رفتار فعلی سالم)")
+_awb26 = [e for e in _plan26b if isinstance(e, dict) and e.get("op") == "add-wan"]
+check(len(_awb26) == 1 and not _awb26[0]["z_attrs"],
+      "v0.16.4: بدون bind در دستور، z_attrs خالی می‌ماند (رفتار فعلی سالم)")
 _rec26c = {"wans": [{"instance": "1", "type": "ppp", "service": "INTERNET",
                      "user": "u", "bind": "LAN1,SSID1"}]}
-_z26c = dict(_eng26._web_plan_from_recipe(_rec26c, _mod26)[0][1][1][2])
+_awc26 = [e for e in _eng26._web_plan_from_recipe(_rec26c, _mod26)
+          if isinstance(e, dict) and e.get("op") == "add-wan"][0]
+_z26c = _awc26["z_attrs"] or {}
 check(_z26c.get("Lan1Enable") == "1" and _z26c.get("Lan2Enable") == "0"
       and _z26c.get("SSID1Enable") == "1" and _z26c.get("SSID2Enable") == "0",
-      "v0.16.3: بایندینگ پورت-به-پورت از لیست صریح")
+      "v0.16.4: بایندینگ پورت-به-پورت از لیست صریح")
+# 28-b: dedupe — an existing WAN with the same service+VLAN+kind is EDITED
+_eng26.web_existing_wans = [
+    {"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1",
+     "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800",
+     "ppp": True, "enable": "1", "mode": "IP_Routed"},
+]
+_rec26e = {"wans": [{"type": "ppp", "service": "INTERNET", "user": "u@acs",
+                     "enable": 1, "vlan": "800", "vlan_enable": "1"}]}
+_plan26d = _eng26._web_plan_from_recipe(_rec26e, _mod26)
+_edit26d = [e for e in _plan26d if isinstance(e, tuple) and "WANPPPConnection.1" in str(e[0])]
+check(len(_edit26d) == 1
+      and _edit26d[0][1][0][0] == "y"
+      and _edit26d[0][1][0][1] == "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANPPPConnection.1"
+      and dict(_edit26d[0][1][0][2]).get("Username") == "u@acs",
+      "v0.16.4: WAN موجود (همان سرویس+VLAN+نوع) ویرایش می‌شود نه تکراری (مسیر y= set.cgi)")
+_noadd26d = [e for e in _plan26d if isinstance(e, dict) and e.get("op") == "add-wan"]
+check(len(_noadd26d) == 0, "v0.16.4: با تطبیق WAN موجود، addcfg دیگری ساخته نمی‌شود (ضد تکرار)")
+# 28-b2: dedupe by VLAN+kind — the Yara COMBINED service list edits the same WAN
+_eng26.web_existing_wans = [
+    {"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+     "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800",
+     "ppp": True, "enable": "1", "mode": "IP_Routed"},
+]
+_rec26f = {"wans": [{"type": "ppp", "service": "INTERNET",
+                     "ex_service": "TR069_VOIP_IPTV_INTERNET", "user": "yaraacs@acs",
+                     "enable": 1, "vlan": "800", "vlan_enable": "1", "bind_all": 1}]}
+_plan26f = _eng26._web_plan_from_recipe(_rec26f, _mod26)
+_edit26f = [e for e in _plan26f if isinstance(e, tuple) and "WANPPPConnection.1" in str(e[0])]
+check(len(_edit26f) == 1
+      and dict(_edit26f[0][1][0][2]).get("X_HW_SERVICELIST") == "TR069_VOIP_IPTV_INTERNET",
+      "v0.16.4: سرویس ترکیبی یارا روی WAN موجود با همان VLAN ویرایش می‌شود (E2E زنده: 0xf7301050)")
 
 # 27-g: webcfg.set_objects — multi-prefix POST wire format (mocked _post)
 import cfglib.webcfg as _wc27
@@ -2142,13 +2189,181 @@ try:
            {"Lan1Enable": "1"})], False, "html/network/confirm_wan_cfg_info.html"),
     ])
     _joined27 = " ".join(_logs27)
-    check(any("write-locked" in l and "0xf710e028" in l for l in _logs27)
-          and "Yara ACS" in _joined27,
-          "v0.16.3: قفل انشعاب WAN (e028) → پیام شفاف ACS به‌جای skip خام")
+    check(any("not accepted by this unit" in l for l in _logs27)
+          and "0xf710e028" not in _joined27,
+          "v0.16.4: ردِ اختیاری یک شیء → پیام سادهٔ best-effort (واژه‌نامهٔ «قفل اپراتوری» بازنشسته شد)")
 except EngineError as _e27:
-    check(False, "v0.16.3: قفل WAN نباید apply را قطع کند ({})".format(str(_e27)[:80]))
+    check(False, "v0.16.4: ردِ اختیاری نباید apply را قطع کند ({})".format(str(_e27)[:80]))
 finally:
     _wc26.HuaweiWebClient = _orig26
+
+# === 28) v0.16.4 — addcfg WAN creation + Layer3 + authoritative verify ===
+print("=== 28) v0.16.4 — addcfg.cgi + layer3.asp + authoritative verify ===")
+
+# 28-c: webcfg.add_wan — the modem's own OnAddApply wire format (mocked _post)
+_posted28 = {}
+class _FakeWebPost28(_FakeWebPost27):
+    def _post(self, url, body, ctype):
+        _posted28["url"] = url
+        _posted28["body"] = body.decode()
+        return 200, "<html>ok</html>"
+_fw28 = _FakeWebPost28()
+_fw28.add_wan(True, {"Enable": "1", "Username": "yaraacs@acs", "X_HW_VLAN": "800"},
+              {"Lan1Enable": "1", "Lan2Enable": "1", "Lan3Enable": "1", "Lan4Enable": "1",
+               "SSID1Enable": "1", "SSID2Enable": "1", "SSID3Enable": "1", "SSID4Enable": "1"})
+check(_posted28["url"].startswith("/addcfg.cgi?x=InternetGatewayDevice.WANDevice.1.WANConnectionDevice")
+      and "y=x.WANPPPConnection" in _posted28["url"]
+      and "z=y.X_HW_LANBIND" in _posted28["url"]
+      and "RequestFile=html/network/confirm_wan_cfg_info.html" in _posted28["url"],
+      "v0.16.4: add_wan → addcfg.cgi?x=WANConnectionDevice&y=x.WANPPPConnection&z=y.X_HW_LANBIND")
+check("y.Enable=1" in _posted28["body"] and "y.Username=yaraacs%40acs" in _posted28["body"]
+      and "y.X_HW_VLAN=800" in _posted28["body"] and "z.Lan1Enable=1" in _posted28["body"]
+      and "z.SSID4Enable=1" in _posted28["body"] and "x.X_HW_Token=TOK123" in _posted28["body"],
+      "v0.16.4: بدنهٔ addcfg فیلدهای y.*/z.* + توکن دارد")
+_fw28.add_wan(False, {"Enable": "1", "AddressingType": "DHCP"}, None)
+check("y=x.WANIPConnection" in _posted28["url"],
+      "v0.16.4: add_wan IPoE → y=x.WANIPConnection")
+# ErrCode 0x1 tolerated (live finding: WAN created, binding half dropped), others raise
+class _FakeWebPartial28(_FakeWebPost27):
+    def _post(self, url, body, ctype):
+        return 200, '<html>var ErrCode = "0x1";</html>'
+_fw28p = _FakeWebPartial28()
+_fw28p._ont_token = "TOK"
+_fw28p.add_wan(True, {"Enable": "1"}, None)  # must NOT raise
+class _FakeWebReject28(_FakeWebPost27):
+    def _post(self, url, body, ctype):
+        return 200, '<html>var ErrCode = "0xf710e028";</html>'
+_fw28r = _FakeWebReject28()
+_fw28r._ont_token = "TOK"
+try:
+    _fw28r.add_wan(True, {"Enable": "1"}, None)
+    check(False, "v0.16.4: ErrCode غیر از 0x1 باید WebCfgError بدهد")
+except _wc27.WebCfgError:
+    check(True, "v0.16.4: ErrCode غیر از 0x1 باید WebCfgError بدهد")
+
+# 28-d: webcfg.set_layer3 — the layer3.asp ChangeLanState wire format
+_fw28.set_layer3(4)
+check(_posted28["url"].startswith("/set.cgi?LAN1=InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1")
+      and "LAN4=InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.4" in _posted28["url"]
+      and "RequestFile=html/network/layer3.asp" in _posted28["url"],
+      "v0.16.4: set_layer3 → set.cgi?LAN1..4=<obj>&RequestFile=layer3.asp (فرمت خود مودم)")
+check("LAN1.X_HW_L3Enable=1" in _posted28["body"] and "LAN4.X_HW_L3Enable=1" in _posted28["body"],
+      "v0.16.4: بدنهٔ Layer3 فیلد X_HW_L3Enable هر ۴ پورت را دارد")
+
+# 28-e: webcfg reads — wan_list / lanmode / policyroute parsers
+class _FakeWebRead28(_FakeWebPost27):
+    def _get(self, path):
+        if path.endswith("wan_list.asp"):
+            return 200, ('var PPPWanList = new Array(new WanPPP("InternetGatewayDevice.WANDevice.1'
+                         '.WANConnectionDevice.1.WANPPPConnection.1","AlwaysOn","AA:BB","Unconfigured",'
+                         '"ERR","1_INTERNET_R_VID_800","1","1","Unconfigured","IP_Routed","0.0.0.0",'
+                         '"0.0.0.0","1","","u@x","md5","AlwaysOn","800","4294967295","0","INTERNET",'
+                         '"0","180","1","0","2147483647","Specified","0","1492","","0"),null);')
+        if path.endswith("lanmode_list.asp"):
+            return 200, ('new stLayer3Enable("InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1","1"),'
+                         'new stLayer3Enable("InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.2","1"),'
+                         'new stLayer3Enable("InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.3","0"),'
+                         'new stLayer3Enable("InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.4","0"),null')
+        if path.endswith("policyroute_list.asp"):
+            return 200, ('new PolicyRouteItem("...policy_route.1","SourcePhyPort","","wan2","",""),'
+                         'new PolicyRouteItem("...policy_route.2","SourcePhyPort","","wan1","","LAN1,LAN2,LAN3,LAN4,SSID1"),null')
+        return 404, ""
+_fwr28 = _FakeWebRead28()
+_wans28 = _fwr28.read_wan_list()
+check(len(_wans28) == 1 and _wans28[0]["name"] == "1_INTERNET_R_VID_800"
+      and _wans28[0]["service"] == "INTERNET" and _wans28[0]["vlan"] == "800"
+      and _wans28[0]["ppp"] is True
+      and _wans28[0]["domain"].endswith("WANConnectionDevice.1.WANPPPConnection.1"),
+      "v0.16.4: read_wan_list → دامنه/نام/سرویس/VLAN از رندر زندهٔ مودم")
+_lm28 = _fwr28.read_lanmode()
+check(_lm28 == {1: "1", 2: "1", 3: "0", 4: "0"},
+      "v0.16.4: read_lanmode → پرچم L3 هر پورت")
+_bl28 = _fwr28.read_bind_list()
+check(len(_bl28) == 1 and _bl28[0]["wan"] == "wan1"
+      and _bl28[0]["ports"] == ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"],
+      "v0.16.4: read_bind_list → فقط ورودی‌های SourcePhyPort دارای پورت (فیلتر خود صفحه)")
+
+# 28-f: _verify_web_set — authoritative ok/problems (fake CLI + fake web)
+class _FakeTelnet28(object):
+    def __init__(self, *a, **k):
+        pass
+    def run(self, cmd):
+        if "wlan basic" in cmd:
+            return "SSID : WiFi-TEST\nEnable : 1\nChannel : 11\nStandard : 11ng"
+        if "wlan psk" in cmd:
+            return "PSK : ********"
+        if "vspa" in cmd:
+            return "Port Number :0\nPort Number :1\nHome DomainName : 10.123.101.84"
+        return ""
+    def enter_su(self, pw):
+        return True
+    def close(self):
+        pass
+class _VerifyEng28(Engine):
+    def __init__(self, wans, binds, lanmode, tr069_url):
+        Engine.__init__(self, "192.168.100.1", {"base_model": "HG8245H", "access": {}})
+        self._w28, self._b28, self._lm28, self._u28 = wans, binds, lanmode, tr069_url
+    def _open(self, shell=False, attempts=1):
+        return _FakeTelnet28()
+_ver28 = _VerifyEng28(
+    [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+      "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800", "ppp": True}],
+    [{"wan": "wan1", "ports": ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"]}],
+    {1: "1", 2: "1", 3: "1", 4: "1"},
+    "http://yaraacs.tci.ir:7547")
+class _FakeWebVerify28(_FakeWebPost27):
+    def __init__(self, host=None, timeout=20, logger=None):
+        self._eng = _verify_target28[0]
+        self.log = logger or (lambda s: None)
+        self.host = host or "192.168.100.1"
+    def login(self, user, password):
+        return True
+    def page(self, path):
+        return 'new stCWMP("InternetGatewayDevice.ManagementServer","1","30","","' + self._eng._u28 + '","yaraacs")'
+    def read_wan_list(self):
+        return self._eng._w28
+    def read_bind_list(self):
+        return self._eng._b28
+    def read_lanmode(self):
+        return self._eng._lm28
+_verify_target28 = [_ver28]
+_origwc28 = _wc27.HuaweiWebClient
+_wc27.HuaweiWebClient = _FakeWebVerify28
+_rec28 = {"acs_url": "http://yaraacs.tci.ir:7547",
+          "wans": [{"type": "ppp", "service": "INTERNET", "vlan": "800",
+                    "vlan_enable": "1", "bind_all": 1, "user": "yaraacs@acs"}]}
+_r28 = _ver28._verify_web_set(_rec28)
+check(_r28["ok"] is True and not _r28["problems"] and _r28["url_ok"] is True
+      and (_r28.get("checks", {}).get("binding", {}).get("ports") or [])[:4] == ["LAN1", "LAN2", "LAN3", "LAN4"],
+      "v0.16.4: وریفای قطعی — همهٔ انتظارات اثبات‌شده → ok=True")
+_ver28b = _VerifyEng28([], [], {1: "0", 2: "0", 3: "0", 4: "0"}, "http://wrong.url")
+_verify_target28[0] = _ver28b
+_r28b = _ver28b._verify_web_set(_rec28)
+check(_r28b["ok"] is False
+      and any("TR-069 URL mismatch" in p for p in _r28b["problems"])
+      and any("WAN missing" in p for p in _r28b["problems"]),
+      "v0.16.4: وریفای قطعی — TR-069 اشتباه و WAN غایب → ok=False با مشکلات مشخص")
+
+_ver28c = _VerifyEng28(
+    [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+      "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800", "ppp": True}],
+    [{"wan": "wan1", "ports": ["LAN1"]}],
+    {1: "1", 2: "0", 3: "0", 4: "0"},
+    "http://yaraacs.tci.ir:7547")
+
+_verify_target28[0] = _ver28c
+_r28c = _ver28c._verify_web_set(_rec28)
+check(_r28c["ok"] is False
+      and any("LAN2, LAN3, LAN4" in p for p in _r28c["problems"])
+      and any("Layer2" in p for p in _r28c["problems"]),
+      "v0.16.4: وریفای قطعی — بایندینگ ناقص و L2 ماندن پورت‌ها → ok=False")
+_wc27.HuaweiWebClient = _origwc28
+
+# 28-g: i18n keys for the new GUI flow
+import cfglib.i18n as _i18n28
+check(all(_i18n28.I18n.t(k) != k for k in ("webset_nowait", "verify_failed_fmt",
+                                           "backups_delete_many_confirm", "backups_select_all")),
+      "v0.16.4: کلیدهای i18n جریان جدید (وریفای قطعی + حذف گروهی بکاپ) موجودند")
 
 # 26-e: prepare-time probe — dead web aborts prepare with the SAME guidance
 class _FakeWebDead26(_FakeWeb26):

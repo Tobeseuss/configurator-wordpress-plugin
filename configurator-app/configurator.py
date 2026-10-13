@@ -1202,7 +1202,10 @@ class App:
         frm.pack(fill="both", expand=True)
         cols = ("file", "serial", "model", "created", "size")
         widths = {"file": 300, "serial": 140, "model": 110, "created": 160, "size": 90}
-        tree = ttk.Treeview(frm, columns=cols, show="headings", height=14)
+        # v0.16.4 — multi-select (extended) so the operator can delete a whole
+        # group of bundles in one confirmation (field request).
+        tree = ttk.Treeview(frm, columns=cols, show="headings", height=14,
+                            selectmode="extended")
         for c in cols:
             tree.heading(c, text=t("backups_col_" + c))
             tree.column(c, width=widths[c], anchor="w")
@@ -1218,19 +1221,29 @@ class App:
             if not data:
                 tree.insert("", "end", values=(t("backups_empty"), "", "", "", ""))
 
-        def by_file():
+        def selected_files():
             sel = tree.selection()
-            return sel[0] if sel else None
+            return [s for s in sel if s.endswith(".zip")]
+
+        def select_all():
+            tree.selection_set(tree.get_children())
 
         def do_delete():
-            f = by_file()
-            if not f:
+            files = selected_files()
+            if not files:
                 return
-            if not messagebox.askyesno("", t("backups_delete_confirm").format(file=f)):
-                return
-            self.storage.delete_backup(f)
+            if len(files) == 1:
+                if not messagebox.askyesno("", t("backups_delete_confirm").format(file=files[0])):
+                    return
+            else:
+                if not messagebox.askyesno("", t("backups_delete_many_confirm").format(n=len(files))):
+                    return
+            n = 0
+            for f in files:
+                if self.storage.delete_backup(f):
+                    n += 1
             items()
-            self.log("🗑 " + t("backups_deleted_fmt").format(file=f))
+            self.log("🗑 " + t("backups_deleted_many_fmt").format(n=n))
 
         def do_open():
             try:
@@ -1244,7 +1257,8 @@ class App:
                 messagebox.showerror("", str(e))
 
         def do_restore():
-            f = by_file()
+            files = selected_files()
+            f = files[0] if files else None
             if not f:
                 return
             for b in self.storage.list_backups():
@@ -1261,6 +1275,7 @@ class App:
         btns.pack(fill="x", pady=(6, 0))
         ttk.Button(btns, text=t("backups_restore"), command=do_restore).pack(side="left")
         ttk.Button(btns, text=t("backups_delete"), command=do_delete).pack(side="left", padx=6)
+        ttk.Button(btns, text=t("backups_select_all"), command=select_all).pack(side="left", padx=6)
         ttk.Button(btns, text=t("backups_open"), command=do_open).pack(side="left", padx=6)
         ttk.Button(btns, text=t("profiles_refresh"), command=items).pack(side="left", padx=6)
         items()
@@ -1703,24 +1718,48 @@ class App:
             self.log("▶ " + cfg_i18n.I18n.t("flashing"))
             self.set_progress(55)
             self.engine.flash()
-            self.set_progress(62)
-            self.log("⏳ " + cfg_i18n.I18n.t("waiting"))
-            # v0.7.4 — smarter reboot wait: TCP probe + live feedback + 420s budget.
-            # The old loop (240s, silent 8s sleeps, full telnet login as the probe)
-            # looked 'stuck midway' and timed out on slower GPON re-syncs.
-            back = self.engine.wait_for_reboot(
-                deadline_s=420, poll_s=10,
-                log_cb=lambda m: self.log(cfg_i18n.I18n.t("waiting_reboot_fmt").format(elapsed=m)),
-                progress_cb=self.set_progress)
-            if back is None:
-                raise RuntimeError(cfg_i18n.I18n.t("no_reboot_back"))
-            self.log("✓ " + cfg_i18n.I18n.t("modem_back_fmt").format(elapsed=back))
-            self._play("reboot_back")
+            if (result or {}).get("apply_mode") == "web-set":
+                # v0.16.4 — web-set writes are LIVE and persisted without a
+                # reboot (v0.15.1 field law); there is nothing to wait for.
+                # The old unconditional wait just burned ~10s of dead polling.
+                self.set_progress(88)
+                self.log("ℹ " + cfg_i18n.I18n.t("webset_nowait"))
+            else:
+                self.set_progress(62)
+                self.log("⏳ " + cfg_i18n.I18n.t("waiting"))
+                # v0.7.4 — smarter reboot wait: TCP probe + live feedback + 420s budget.
+                # The old loop (240s, silent 8s sleeps, full telnet login as the probe)
+                # looked 'stuck midway' and timed out on slower GPON re-syncs.
+                back = self.engine.wait_for_reboot(
+                    deadline_s=420, poll_s=10,
+                    log_cb=lambda m: self.log(cfg_i18n.I18n.t("waiting_reboot_fmt").format(elapsed=m)),
+                    progress_cb=self.set_progress)
+                if back is None:
+                    raise RuntimeError(cfg_i18n.I18n.t("no_reboot_back"))
+                self.log("✓ " + cfg_i18n.I18n.t("modem_back_fmt").format(elapsed=back))
+                self._play("reboot_back")
             self.set_progress(92)
             self.log("▶ " + cfg_i18n.I18n.t("verifying"))
             ver = self.engine.verify(self._selected_wp_ip(), work_dir, recipe)
             self.log("✓ TR-069 URL: {}".format(ver.get("tr069", {}).get("URL", "—")))
             self.log("✓ WANs: {}".format(len(ver.get("wans", []))))
+            # v0.16.4 — THE FALSE-SUCCESS FIX (field report: 'the app announces
+            # success but nothing is applied'). The verify report is now
+            # AUTHORITATIVE: every critical expectation (TR-069 URL, each
+            # recipe WAN on the modem, the all-port binding, LAN Layer3, WiFi)
+            # must be proven against the live modem, or the apply FAILS here.
+            if not ver.get("ok"):
+                for p in ver.get("problems") or []:
+                    self.log("  ✗ " + p)
+                raise RuntimeError(cfg_i18n.I18n.t("verify_failed_fmt").format(
+                    n=len(ver.get("problems") or []),
+                    first=(ver.get("problems") or ["verification failed"])[0]))
+            for p in ver.get("problems") or []:
+                self.log("  ⚠ " + p)
+            if (ver.get("checks") or {}).get("binding"):
+                b = ver["checks"]["binding"]
+                self.log("✓ binding: {} → {}".format(
+                    b.get("wan"), ", ".join(b.get("ports") or [])))
             self.set_progress(100)
             self.log("✔ " + cfg_i18n.I18n.t("done"))
             self._play("apply_success")

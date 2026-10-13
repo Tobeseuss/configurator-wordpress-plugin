@@ -455,65 +455,126 @@ Work Log (فاز پژوهش میدانی — کامل شد):
 - وب (V3R016): لاگین `tid=md5(cnt)+md5(user+cnt)+md5(md5(pwd)+cnt):Language:english:id=-1` cookie → login.cgi → sid. **telecomadmin/admintelecom** (AdminInfo=md5('telecomadmin')). صفحات: wan/wlan/voipinterface/e8c_tr069/cfgfile. آپلود: `cfgfileupload.cgi?...FileType=config&RequestToken=` multipart field `browse`. منو: asp/getMenuArray.asp. WLAN پارامتر-درخت کامل از wlan.asp استخراج شد (SSID WirelessNet، PSK eeeeeeee، channel 6، 11bgn...).
 - **یافتهٔ بحرانی ایمنی**: آپلود roundtrip فایل cfgfiledownload (hw_ctree.xml) باعث شد وب داینامیک (همهٔ .asp به‌جز login/index) بعد از ریبوت 404 شود — بخش‌های DB-only وب در فایل hw_ctree نیست. ۴ ریبوت گرم + system rollback (→mini area) وب را برنگرداند؛ `cfgfileupload` هم‌خودش 404 شد. **نتیجهٔ طراحی: مسیر نوشتن این مدل باید set.cgi شیء-به-شیء باشد (همان API وب خودش)، نه آپلود فایل.** فیبر به OLT وصل نیست (LinkStatus: nok) → ACS نمی‌تواند بازپروویژن کند. بازیابی نهایی: قطع/وصل برق یا ریبوت فیزیکی (10s) یا وصل فیبر (بازپروویژن ACS) — دستگاه کاملاً کار می‌کند (وایفای/تلنت/کانفیگ سالم xmlcfgerrorcode=0).
 - baseline ساخته شد: cfglib/baselines/hg8245h_v3r016.xml.gz (خانوادهٔ nzt8120c + X_HW_WlanEnable=1 + بلوک کامل WLANConfiguration با مقادیر زندهٔ دستگاه).
+
+Work Log (فاز پیاده‌سازی و انتشار v0.15.0 — تکمیل):
+- تلنت اپ/ایجنت: `_huawei_su_response` (الگوریتم چالش-پاسخ) + split `enter_su/enter_shell` — پاسخ با مقدار زندهٔ میدانی تست شد.
+- اپ: baseline `hg8245h_v3r016.xml.gz` (اولین baseline با بلوک WLAN واقعی: ath0 + PreSharedKey + X_HW_WlanEnable=1) + `Engine.BASELINES["HG8245H"]` + ماژول جدید `cfglib/webcfg.py` (HuaweiWebClient: لاگین tid→sid، onttoken، set_object، reboot) + مسیر apply وب-محور (`_prepare_web_set`/`_apply_web_plan`/`_web_plan_from_recipe`) + بکاپ بومی TFTP/69 (`_cli_backup_tftp69`) + verify بدون درخت (`_verify_web_set`).
+- پلاگین: درایور `Configrator_Driver_HG8245H` (wifi=true) + Factory (HG8245/HG8245H) + require + `upsert_hg8245h_model` (wifi=1، مهاجرت idempotent، پروفایل یارا) + پروفایل یارای مدل‌های WiFiدار حالا wifi.apply=1 دارد + کتابچهٔ `hg8245h.html` + readme/changelog.
+- تست‌ها: core 365/365 (بخش ۲۳ — ۲۷ چک)، agent 73/73، e2e سندباکس HG8245H 36/36، رگرسیون v0120 55/55 + NZT 29/29 + HG8585L 32/32، smoke GUI 0150 9/9، php -l سبز.
+- دیپلوی از طریق پل به PC کاربر: engine.py + __init__.py + webcfg.py + telnet.py + baseline (b64) + telnet.py/__init__.py ایجنت — تأیید ریموت: version=0.15.0، پنج baseline، HG8245H-LOAD: OK، WEBSET-DETECT: True.
+- انتشار: کامیت 5f9ea2d + docs 0f9831b پوش → **Release v0.15.0 (id 407228224) با سه zip** — محتوای هر سه راستی‌آزمایی شد (درایور+کتابچه در پلاگین؛ webcfg+baseline در اپ؛ چالش-su در ایجنت).
+- مستندات: research/HG8245H-RESEARCH.md (۱۰ بخش) + آرتیفکت‌های research/hg8245h/ + RELEASE-NOTES-0.15.0 + README + project.md + projecthistory فصل ۲۴.
+
+Stage Summary:
+- مدل پنجم (HG8245H — اولین مدل WiFiدار) به هر سه جزء اضافه شد: تشخیص/پروفایل کامل شامل وایفای/بکاپ بومی/مسیر apply وب/batch/سینک/کتابچه/پل. تلنت همهٔ اجزا «su چالش-پاسخ» را خودکار حل می‌کند.
+- دانش ایمنی ماندگار: روی این فریمور آپلود فایل کانفیگ ممنوع (لایهٔ وب 404 می‌شود — تست زنده)؛ نوشتن فقط با set.cgi؛ بکاپ فقط TFTP/69.
+- باقی‌ماندهٔ دست کاربر: بازیابی وب واحد آزمایش (برق/ریست فیزیکی/فیبر)، ری‌استارت ایجنت (برای تلنت جدید)، نصب پلاگین 0.15.0 روی tpptc.ir، بستن/بازکردن اپ دسکتاپ، یک Sync برای دیدن مدل جدید.
 ---
 Task ID: 24
 Agent: main (Super Z)
-Task: درخواست کاربر — تأیید و پیاده‌سازی «دو پورت POT (خروجی تلفن)» ZG1200-E1 در پروفایل‌ها/فایل‌های نمونه + اجرای E2E نهایی تمیز — v0.16.0
+Task: پیاده‌سازی دو پورت POTS (TEL2) برای ZG1200-E1/HG8245H + بازیابی کار نیمه‌کارهٔ v0.16.0 + E2E نهایی تمیز روی مودم واقعی
 
 Work Log:
-- بازیابی کار نیمه‌کارهٔ جلسهٔ قطع‌شده: engine/xmlmod/webcfg 0.16.0 روی PC کاربر دیپلوی شده بود ولی کامیت نشده بود؛ فایل‌ها با b64 chunked از پل واکشی و با 0.15.0 محلی تلفیق شد (+ فیکس‌های میدانی v0.15.1: کوکی Cookie=sid، tolerant-read، apply بدون ریبوت گرم، stCWMP، Home DomainName). e2e-0151 (ok:false در verify وب‌مرده) هم پیدا شد.
-- وضعیت زنده: مودم متصل فعلی کاربر **HG8245H** (سریال 485754435E05255F) است؛ `vspa display mg info` دو پورت فیزیکی صوت (Port 0/1) را زنده اثبات کرد — ادعای کاربر دربارهٔ ZG1200-E1 هم ملاک طراحی بود.
-- baseline دوخطی ZG1200-E1 (scripts/build_zg1200e1_baseline_pots2.py): LineInstance(2) با PhyReferenceList=2 + PhyInterface دوم (NumberOfInstances=2، PhyPort 0/1).
-- پلاگین: static_groups($voice_ports) با ۹ فیلد line2_*؛ build_schema(..., voice_ports)؛ seedهای ZG1200-E1/HG8245H دوپورت؛ migrate_v016_voice2 (نصب‌های موجود — گروه صوت عمودی جایگزین، یارا خط ۲=خاموش، حفظ ویرایش)؛ Configrator_XmlMod::real_line_instances + بلاک TEL2؛ Yara line2 defaults؛ bump 0.16.0 + readme changelog.
-- اپ: xmlmod.set_voice TEL2 (کلیدهای line2_enable/phone_number2/auth_user2/auth_pass2/uri2/caller_id2/call_waiting2/hotline_enable2/hotline_number2)؛ detect/verify → pots_ports/ports از vspa؛ وب‌پلن با Line.2/Line.2.SIP اختیاری؛ set_object regex خطای عمومی؛ _apply_web_plan با معنای جدید (فقط ManagementServer الزامی — بقیه best-effort با هشدار).
-- کالیبراسیون ErrCode روی واحد واقعی: set.cgi نوشتن را با فرم صفحهٔ RequestFile اعتبارسنجی می‌کند؛ با لایهٔ رندر مرده WAN/Line/WLAN → 0x1/0xf710e028 (حتی با RequestFile=wan.asp همه 0x1)؛ ManagementServer/VoiceProfile.SIP با reset.asp پذیرفته شدند.
-- E2E نهایی تمیز روی HG8245H واقعی از طریق پل (e2e_0160_runner + deploy_e2e_0160.py): detect ✓ → **اثبات دو پورت vspa** ✓ → بکاپ بومی TFTP/69 (۱۶۰۴۰B) + باندل سریالی ✓ → prepare(یارا+TEL2) ✓ → apply (ManagementServer ✓ / SIP ✓ / Line.2+WAN skip با هشدار) → verify (proxy=10.123.101.84 ✓، WiFi ✓، **url_ok=true**) → ریبوت گرم ۲۶s → **ماندگاری proxy+دو پورت ✓** → e2e-0160-result.json **ok:true**.
-- تست‌ها: core 391/391 (بخش ۲۴ — ۲۸ چک TEL2)، agent 73/73 (bump 0.16.0)، e2e_v0160.php 26/26، رگرسیون v0120 55/55 + NZT 29/29 + HG8585L 32/32 + HG8245H 36/36، smoke GUI 9/9، php -l سبز.
-- فایل نمونهٔ اکسل بازتولید شد (download/Configurator-Batch-Template-Sample.xlsx — ۱۲۵ ستون؛ ردیف ZG1200-E1/HG8245H با مقادیر TEL2؛ تک‌پورت‌ها «(not used by this model)»).
-- انتشار: کامیت 6614fd6 پوش → **Release v0.16.0 (id 407651164) با سه zip** — محتوای هر سه راستی‌آزمایی شد (فیلدهای TEL2 در discovery، baseline دوخطی در اپ zip، agent 0.16.0). مستندات: RELEASE-NOTES-0.16.0، README (بلاک 0.16.0)، project.md، projecthistory فصل ۲۵، راهنمای جامع (۳.۰.۱)، ZG1200-E1-RESEARCH §۹.۴، HG8245H-RESEARCH §۱۱.
+- بازیابی فایل‌های 0.16.0 دیپلوی‌نشده از PC کاربر (chunked b64 از پل) و تلفیق با ریپوی محلی
+- اثبات زندهٔ دو پورت صوت HG8245H با vspa (Port 0/1)؛ مودم متصل فعلی کاربر HG8245H است
+- baseline دوخطی ZG1200-E1 + ۹ فیلد line2_* در اسکیما/seed/مهاجرت/یارا/XmlMod (PHP) + هم‌رفتار Python + وب‌پلن اختیاری Line.2
+- کالیبراسیون set.cgi: اعتبارسنجی فرم RequestFile؛ معنای جدید apply (ManagementServer الزامی، بقیه best-effort)
+- E2E نهایی تمیز روی HG8245H: ok:true (اثبات دو پورت، بکاپ سریالی، apply، verify voice/WiFi/url_ok، ریبوت ۲۶s، ماندگاری)
+- تست‌ها: core 391/391، agent 73/73، e2e v0160 26/26 + رگرسیون‌ها، smoke 9/9
+- Release v0.16.0 (id 407651164) با سه zip + مستندات کامل
 
 Stage Summary:
-- پرسش کاربر پاسخ داده شد و پیاده شد: هر دو مدل دوپورت (ZG1200-E1 با تأیید کاربر، HG8245H با اثبات vspa) اکنون در پروفایل‌ها، اسکیما، مهاجرت، XmlMod (PHP+Python)، baseline، وب‌پلن و قالب اکسل، خط دوم تلفن را کامل پشتیبانی می‌کنند — و E2E نهایی تمیز روی مودم واقعی سبز شد (اثبات دو پورت + ماندگاری بعد از ریبوت).
-- یادآوری به کاربر: نصب پلاگین 0.16.0 روی tpptc.ir (الان 0.14.0 است)، یک Sync و ساخت مجدد قالب اکسل در برنامه؛ برای برگشتن لایهٔ وب واحد HG8245H یک قطع/وصل برق (ریبوت سرد) کافی است.
+- v0.16.0 منتشر شد؛ E2E نهایی تمیز روی مودم واقعی سبز؛ پرسش دو پورت POT کاربر به‌طور کامل در پروفایل‌ها/فایل نمونه/هر سه جزء پیاده شد.
+
+---
+Task ID: 24-b
+Agent: main (Super Z)
+Task: ادامهٔ جلسهٔ قطع‌شده — راستی‌آزمایی پس از بازیابی: E2E نهایی تمیز و پیاده‌سازی دو پورت POT (بدون تغییر کد، فقط وریفای)
+
+Work Log:
+- وضعیت واقعی دیسک بررسی شد: v0.16.0 در جلسهٔ قبل کامل شده بود (کامیت 6614fd6 + worklog 6e2fe27) — خلاصهٔ دستی session قدیمی بود.
+- ریلیز GitHub تأیید شد: v0.16.0 (id 407651164) با سه zip (plugin 159337B / agent 46602B / app 268851B).
+- نمونهٔ اکسل تأیید شد: ۱۲۵ ستون؛ ستون‌های voice.line2_enable/phone_number2/auth_user2/auth_pass2/uri2؛ ردیف ZG1200-E1 و HG8245H دوپورت (line2_enable=0 پیش‌فرض یارا) و تک‌پورت‌ها «(not used by this model)».
+- فیلدهای line2_ در پلاگین (discovery 7 / xmlmod 2 / yara 1) و اپ (xmlmod.py) تأیید شد.
+- پل زنده — job #464 روی PC کاربر: cfglib_version=0.16.0، پنج baseline (شامل zg1200e1_v3r017 دوخطی)؛ **e2e-0160-result.json واکشی شد: ok:true، مدل HG8245H (سریال 485754435E05255F، V3R016C10S138)، pots_ports=2 [0,1]، بکاپ بومی 16040B + باندل سریالی، apply با ۵ شیء شامل Line.2، verify وب-ست: voice proxy=10.123.101.84 ✓ WiFi 11ng/2.4GHz ✓ url_ok=true، ریبوت گرم ۲۶s، ماندگاری proxy+دو پورت ✓ dual_pots=true**.
+- نسخهٔ پلاگین روی tpptc.ir هنوز 0.14.0 است (handshake) — کاربر باید zip پلاگین 0.16.0 را نصب کند.
+- اسکریپت وریفای: scripts/verify_0160_live.py (فقط-خواندنی).
+
+Stage Summary:
+- هر دو خواستهٔ آخر کاربر (E2E نهایی تمیز + دو پورت POT) در v0.16.0 انجام و اکنون با شواهد زندهٔ پل راستی‌آزمایی شد؛ تنها کار باقی‌مانده با کاربر: نصب پلاگین 0.16.0 روی tpptc.ir، یک Sync و ساخت مجدد قالب اکسل.
 
 ---
 Task ID: 25
 Agent: main (Super Z)
-Task: درخواست کاربر — سه اشکال: (۱) پروفایل پیش‌فرض یارا نباید voice را تنظیم کند و ویرایش پلاگین اثر نکرد؛ (۲) اعمال پروفایل‌ها روی هیچ مودمی کامل نمی‌شود؛ (۳) تنظیم خودکار نباید مودم قبلاً-تنظیم‌شده را دوباره تنظیم کند. مودم متصل: NZT-120C (همان NZT-8120C) — خودم بررسی و حل کنم — v0.16.1
+Task: درخواست کاربر — سه اشکال میدانی (یارای صوتی/ویرایش بی‌اثر، اعمال ناقص روی همهٔ مودم‌ها، جلوگیری از اعمال مجدد خودکار) + مودم متصل NZT-120C — بررسی و حل کامل — v0.16.1
 
 Work Log:
-- وضعیت زنده: پل سبز (پلاگین سرور هنوز 0.14.0)، اپ PC روی cfglib 0.16.0؛ مودم متصل = همان NZT-8120C (سریال 48575443308EF8AD).
-- کالبدشکافی ۷ پروب از طریق پل: سینک REST واقعی → پروفایل‌های یارای سرور برای ۴ مدل از ۵ هنوز voice.enable=1 + proxy=10.123.101.84 (فقط پروفایل NZT ویرایش کاربر: enable=0/proxy خالی) + کلیدهای lan/time/system در رِسپی (seedهای اشتباه 0.12–0.16).
-- بازتولید کامل مسیر اپ روی مودم واقعی (recipe از پروفایل واقعی سرور → prepare) سبز؛ سپس GUI واقعی روی PC کاربر هم «Profile applied successfully» ولی با مقادیر صوت قدیمی. ریشه: db.json محلی ۴ روز قدیمی (۳ مدل از ۵؛ بدون HG8245H/HG8585L) — اپ سینک خودکار نداشت.
-- باگ واقعی چهارم کشف‌شده در تست: model_matches برای «NZT-8120C» و «NZT 8120C» false می‌داد — تنظیم خودکار روی این مدل اصلاً مسلح نمی‌شد.
-- پلاگین 0.16.1: values_for_group voice/lan/time/system → خالی؛ purge_non_core_groups در ensure_default_profile (نصب تازه/مهاجرت/cron/بازنشانی)؛ مهاجرت migrate_v017_yara_purge (پالایش + ترمیم drift اسکیمای تک‌پورت‌ها)؛ فیکس static_groups (کلیدهای map خط دوم فقط دوپورت)؛ بازنشانی به یارا + wifi.apply برای مدل WiFiدار.
-- اپ 0.16.1: سینک خودکار استارتاپ (+۱.۲s پس‌زمینه)؛ group_is_cleared (گروه کاملاً خالی = دست‌نخورده؛ "0" صریح) در prepare؛ گارد دائمی ضد-اعمال-مجدد (settings.json + بک‌فیل یک‌باره از bundleهای بکاپ + skip_serial_fn/on_skip در watcher + پیام ⏭ + Re-arm در منوی ⚙؛ Apply دستی همیشه آزاد)؛ فیکس نرمال‌سازی model_matches؛ مقاوم‌سازی دانلود کتاب در _refresh_db؛ i18n (auto_skip_fmt/rearm_auto/rearm_done_fmt)؛ ایجنت bump.
-- تست‌ها: core 414/414 (بخش ۲۵ — ۲۵ چک)، agent 73/73، e2e PHP: v0161 25/25 (مهاجرت روی DB واقعی سندباکس)، v0160 40/40 (به‌روز)، NZT 29/29، HG8585L 32/32، v0120 51/51 (بازنویسی انتظارات کهنهٔ یارا-صوتی)، harness 57/58 (فقط تلنت زنده — محیطی)، smoke GUI 0161 OK + رگرسیون 0150 9/9.
-- دیپلوی از طریق پل به PC کاربر (۶ فایل) — compile + verify: DEPLOYED 0.16.1.
-- اثبات میدانی A (NZT واقعی): اعمال یارای پالایش‌شده → voice steps: []، lan/time/system steps: [] → flash → بازگشت ۵۵s → verify: TR-069=yaraacs ✓ ۲WAN ✓ voice (proxy=10.123.101.84، Enabled) دست‌نخورده — e2e-0161-result.json ok:true.
-- اثبات میدانی B (GUI واقعی PC کاربر): استارتاپ → سینک خودکار (db تازه، ۵ مدل) → ثبت سریال → چرخهٔ watcher → «⏭ NZT-8120C (serial ...) is already configured — auto-apply skipped» و on_match صدا نشد.
-- نمونهٔ اکسل بازتولید شد (یارا بدون voice، ۵ مدل)؛ انتشار: کامیت c906b7e پوش → Release v0.16.1 (id 410173298) با سه zip — محتوای هر سه راستی‌آزمایی شد (purge/migration/sg-fix در پلاگین؛ auto-sync/guard/cleared/norm در اپ؛ نسخه در ایجنت).
-- مستندات: RELEASE-NOTES-0.16.1، README (بلاک 0.16.1)، project.md، projecthistory فصل ۲۶، worklog ریپو.
+- شروع از دست‌پاچگی: sandbox دوباره راه‌اندازی شد؛ وضعیت زنده خوانده شد (پل سبز، پلاگین سرور 0.14.0، اپ PC با cfglib 0.16.0).
+- شناسایی مودم متصل از طریق پل: همان NZT-8120C (سریال 48575443308EF8AD) — مدل جدیدی نبود.
+- ۷ پروب ریموت: سینک واقعی سرور، بازتولید prepare روی مودم، اجرای GUI واقعی روی PC کاربر (درایور ابزارشده)، واکشی db.json محلی → ریشه‌ها: (۱) seed صوت در یارا (0.12–0.16)، (۲) کش db.json چهار روز قدیمی بدون سینک خودکار (۳ مدل از ۵)، (۳) گارد سریال فقط session، (۴) باگ model_matches برای NZT (خط‌تیره/فاصله).
+- فیکس پلاگین (0.16.1): values_for_group خالی برای voice/lan/time/system؛ purge_non_core_groups؛ مهاجرت v0161 (پالایش + ترمیم drift اسکیما)؛ فیکس static_groups voice_ports؛ reset-default + wifi.apply.
+- فیکس اپ (0.16.1): سینک خودکار استارتاپ؛ group_is_cleared (پاک‌شده = دست‌نخورده)؛ گارد دائمی سریال + بک‌فیل + Re-arm؛ فیکس model_matches؛ مقاوم‌سازی sync.
+- تست‌ها: core 414/414، agent 73/73، پنج suite PHP سبز (v0161/v0160/NZT/HG8585L/v0120)، harness 57/58 (محیطی)، smoke GUI 0161 + 0150.
+- دیپلوی پل به PC (۶ فایل، 0.16.1)؛ اثبات میدانی A روی NZT (اعمال بدون هیچ گام voice/lan/time/system؛ voice دست‌نخورده؛ e2e-0161 ok:true)؛ اثبات B روی GUI واقعی (سینک خودکار + پیام skip گارد).
+- نمونهٔ اکسل با یارای بدون voice بازتولید شد (download/Configurator-Batch-Template-Sample.xlsx).
+- انتشار: کامیت c906b7e + worklog 69c342f → Release v0.16.1 (id 410173298) با سه zip؛ محتوای هر سه راستی‌آزمایی شد.
 
 Stage Summary:
-- هر سه اشکال کاربر (و یک باگ چهارم کشف‌شده) رفع و روی مودم واقعی + GUI واقعی اثبات شد: یارای پیش‌فرض دیگر هرگز صوت/LAN/زمان/سرویس‌ها را تنظیم نمی‌کند و پالایش خودکار داده‌های قبلی را هم انجام می‌دهد؛ اپ با سینک خودکار استارتاپ دیگر روی کش کهنه کار نمی‌کند؛ تنظیم خودکار مودم‌های تنظیم‌شده را با پیام واضح رد می‌کند (Re-arm هم دارد).
-- باقی‌ماندهٔ دست کاربر: نصب پلاگین 0.16.1 روی tpptc.ir (مهاجرت پالایش خودکار است)؛ بستن/بازکردن اپ دسکتاپ (0.16.1 دیپلوی شده)؛ یک بار مشاهدهٔ سینک خودکار در لاگ.
+- سه اشکال کاربر + یک باگ کشفی رفع و میدانی اثبات شد. دست کاربر: نصب zip پلاگین 0.16.1 روی tpptc.ir (مهاجرت پالایش خودکار است)، بستن/بازکردن اپ دسکتاپ (0.16.1)، و در صورت نیاز Re-arm از منوی ⚙ اپ.
 
 ---
 Task ID: 26
 Agent: main (Super Z)
-Task: درخواست کاربر — (۱) تبدیل مهارت شناسایی/پیکربندی/افزودن مودم به یک Skill هوش مصنوعی در ریپو + اعلام در README؛ (۲) ریشه‌یابی خطای «apply failed at …ManagementServer… HTTP 404» روی HG8245H متصل؛ (۳) بایندینگ WAN: هر ۴ پورت LAN + SSID وایفای 2.4GHz — v0.16.2
+Task: درخواست کاربر — Skill هوش مصنوعی در ریپو + README؛ ریشه‌یابی 404 اعمال پروفایل روی HG8245H؛ بایندینگ WAN (۴ LAN + SSID) — v0.16.2
 
 Work Log:
-- کالبدشکافی زنده از طریق پل (پروب stage-1): مودم متصل همان HG8245H (سریال 485754435E05255F، V3R016C10S138) با وب «مردهٔ عمیق» — همهٔ .asp و خود set.cgi با HTTP 404؛ فقط /، index.asp، login.cgi و استاتیک‌ها زنده؛ لاگین وب سالم. ریشه: قانون فریمور V3R016 — ریبوت گرم لایهٔ داینامیک وب را تا ریبوت سرد می‌اندازد (E2E قبلی ریبوت کرده بود). تلنت/کانفیگ سالم؛ ریبوت سرد راه نرم‌افزاری ندارد.
-- فیکس اپ (0.16.2): webcfg.aliveness() پراب غیرمخرب (فرم خالی → 0xf720003a زنده / 404 مرده)؛ _prepare_web_set پراب زودهنگام + توقف با پیام واحد عملی WEB_LAYER_DOWN_MSG؛ _apply_web_plan روی 404 همان پیام؛ بایندینگ WAN مسیر وب (bind_all → X_HW_ConnectionControl=4294967295؛ bind خاص → X_HW_BindPhyPortInfo).
-- Skill هوش مصنوعی: skills/modem-onboarding/SKILL.md (معماری/پل/جدول ۵ مدل/نردبان su/درخت مسیر نوشتن/پلی‌بوک ۱۱ مرحله‌ای/۱۰ قانون ایمنی) + اعلان دوزبانه README.
-- پلاگین: هشدار ریبوت گرم/سرد در telnet-books/hg8245h.html بخش ۷؛ bump 0.16.2.
-- تست‌ها: core 426/426 (بخش ۲۶ — ۱۲ چک)، agent 73/73، php -l سبز.
-- دیپلوی پل به PC کاربر (engine/webcfg/version) — DEPLOYED 0.16.2.
-- اثبات میدانی روی همان مودم مردهٔ‌وب: prepare با پیام راهنما متوقف شد — e2e-0162-result.json ok:true, guidance_ok:true (سناریوی دقیق گزارش کاربر، این بار با پیام قابل‌اقدام).
-- انتشار: کامیت b9fd237 → Release v0.16.2 (id 410210767) با سه zip؛ مستندات: RELEASE-NOTES-0.16.2 + README + projecthistory فصل ۲۷.
+- پروب زندهٔ پل (stage-1): HG8245H همان واحد آزمایشی (485754435E05255F) با وب مردهٔ عمیق (همهٔ .asp + set.cgi → 404؛ لاگین/استاتیک زنده) — ریشه: ریبوت گرم E2E قبلی؛ قانون V3R016: ریبوت گرم = مرگ لایهٔ وب تا ریبوت سرد.
+- اپ 0.16.2: webcfg.aliveness() (پراب غیرمخرب فرم-خالی)؛ پراب زودهنگام در _prepare_web_set + توقف با WEB_LAYER_DOWN_MSG واحد؛ نگاشت 404 در _apply_web_plan؛ بایندینگ WAN مسیر وب (X_HW_ConnectionControl=4294967295 / X_HW_BindPhyPortInfo).
+- skills/modem-onboarding/SKILL.md در ریپو + اعلان دوزبانه README (درخواست صریح کاربر).
+- تست‌ها: core 426/426 (بخش ۲۶)، agent 73/73، php -l سبز؛ کتابچهٔ تلنت hg8245h به‌روز.
+- دیپلوی پل (DEPLOYED 0.16.2)؛ اثبات میدانی فاز C روی مودم واقعی: guidance_ok:true (e2e-0162-result.json).
+- Release v0.16.2 (id 410210767) با سه zip؛ کامیت b9fd237؛ اسکریپت‌ها: probe_0162_stage1/run_field_e2e_0162/deploy_0162/build_zips_0162/release_0162.
 
 Stage Summary:
-- 404 ریشه‌یابی و به یک پیام قابل‌اقدام تبدیل شد؛ بایندینگ WAN در مسیر وب وصل شد؛ Skill هوش مصنوعی در ریپو + README اعلام شد.
-- دست کاربر: یک ریبوت سرد مودم HG8245H (برق ۱۰ ثانیه) → پس از آن اعمال با بایندینگ کامل می‌شود (اثبات فاز B پس از ریبوت سرد ادامه می‌یابد)؛ نصب zip پلاگین 0.16.2 روی tpptc.ir؛ بستن/بازکردن اپ دسکتاپ.
+- سه خواستهٔ کاربر انجام و دو مورد روی سخت‌افزار واقعی اثبات شد؛ مرحلهٔ نهایی (اعمال کامل با بایندینگ) منوط به یک ریبوت سرد از کاربر است — پس از آن فاز B e2e اجرا می‌شود.
+
+---
+Task ID: 27
+Agent: main (Super Z)
+Task: گزارش کاربر — «HG8245H تنظیم نشد؛ مدل‌های دیگر هم دیگر کامل تنظیم نمی‌شوند» — ریشه‌یابی از طریق پل و حل کامل — v0.16.3
+
+Work Log:
+- ۴ پروب فقط-خواندنی از طریق پل (stage-1..4): اپ PC = 0.16.2، پلاگین سرور = 0.16.2، سینک db تازه؛ لایهٔ وب HG8245H پس از ریبوت سردِ کاربر **زنده** (aliveness ok)؛ تنظیمات سرور سالم (پروفایل‌های یارا پالایش‌شده، bind_all=1).
+- ریشهٔ ۱: `applied_serials` هر ۴ سریال آزمایشی را داشت (48575443308EF8AD / …5E05255F / …C15FFC65 / …FF361763 — یکی با backfill) → گارد 0.16.1 همه را بی‌صدا skip می‌کرد؛ آخرین اعمال واقعی کاربر ۳ روز قبل بود. دقیقاً بعد از تغییر پروفایل‌ها (پالایش صوت 0.16.1 + بایندینگ 0.16.2) → انتظار باز-تدارک، اما گارد «کور به پروفایل» بود.
+- فیکس اپ (0.16.3): گارد **آگاه-از-پروفایل** — storage: `applied_marks()` ({serial:{fp,at}}، مهاجرت هر سه شکل قدیمی)، `remember_applied_serial(serial, fp)`، backfill با fp خالی؛ configurator: `_profile_fp` (SHA-1 مدل+نام+داده)، `_default_profile_fp` (بدون Tk، از db)، `_refresh_default_fp` (کش UI-thread؛ هوک در reload_models/_on_model_pick)، `_auto_should_skip` (ناشناس→اجرا؛ fp==→skip؛ بی‌اثرنگشت→یک بار اجرا؛ تغییر→اجرا+پیام ↺)، ذخیرهٔ fp در موفقیت اعمال، پیام i18n `auto_reapply_fmt`؛ پس از اعمال وب-محور، نکتهٔ ریبوت سرد (`webset_cold_cycle_fmt`).
+- ریشهٔ ۲ (کالیبراسیون زندهٔ WAN وب — ۱۲ پروب stage-5..17): فرمت واقعی UI از JS استخراج و بایگانی شد (research/hg8245h/: wan_control/wan_pageparse/wan_databind + util.js + wan.asp + topo: EthNum=4/SSIDNum=4): `set.cgi?y=<WAN>&z=<WAN>.X_HW_LANBIND` با `Lan1..4Enable`+`SSID1..4Enable`، `RequestFile=confirm_wan_cfg_info.html`. خطاها: `0xf720003a` (X_HW_LanDhcpEnable — حذف شد)، `0xf710e028` برای هر مسیر زیر WANConnectionDevice (حتی .9 ناموجود)، `0xf710e029` مسیر بد؛ توکن/Referer/Origin/شکل فیلدها/حساب admin همه تست شد. **قطعی: انشعاب WAN در این بیلد اپراتور برای وب قفل است** (لیست WAN سمت سرور خالی رندر می‌شود؛ SU_WAP> هیچ فرمان WAN/DB نوشتنی ندارد). WAN+بایندینگ این مدل طبق طراحی اپراتور از ACS یارا (TR-069) پرووژن می‌شود.
+- فیکس اپ: webcfg.`set_objects` (پست چند-پیشوندی y=/z= با توکن x.X_HW_Token؛ set_object سازگار رو به عقب)؛ engine: `_web_plan_from_recipe` حالا گروه‌های UI-فرمت WAN (y + z بایندینگ بر اساس bind_all/bind، فقط برای سرویس‌های INTERNET/IPTV/OTHER — قانون خود UI) با RequestFile confirm می‌سازد؛ `_apply_web_plan` هر دو شکل ورودی را می‌فهمد؛ روی e028 پیام شفاف «write-locked → provisioned by the Yara ACS over TR-069»؛ `_wan_web_attrs` (فرمت FillSysForm بدون LanDhcpEnable)؛ گام انتظار WAN در prepare.
+- تست‌ها: هسته **450/450** (بخش ۲۷ — ۱۵ چک + 27-h قفل e028)، ایجنت 73/73، smoke GUI 0163 (۱۷ چک) + 0161/0150 رگرسیون، PHP: v0161 25 + v0160 40 + NZT 29 + HG8585L 32 + v0120 51 همگی سبز؛ php -l/py_compile سبز.
+- دیپلوی پل به PC کاربر (storage/i18n/__init__/configurator/engine/webcfg) — DEPLOYED 0.16.3.
+- اثبات میدانی نهایی روی HG8245H واقعی (485754435E05255F): prepare (تشخیص + بکاپ بومی TFTP/69 + پراب زنده) → apply بدون ریبوت: ManagementServer ✓ WLAN+PSK ✓ → verify: TR-069=yaraacs ✓ WiFi up (11ng) ✓ دو پورت POTS ✓ → گارد: fp ذخیره + تصمیم same→skip ✓ (e2e-0163-result.json ok:true، wancal/wanwrite آرتیفکت‌ها).
+- انتشار: کامیت 07f7768 پوش → Release v0.16.3 (id 410873708) با سه zip (محتوا راستی‌آزمایی شد)؛ RELEASE-NOTES-0.16.3 + README + projecthistory فصل ۲۸ + changelog پلاگین.
+
+Stage Summary:
+- دو ریشهٔ مستقل حل و روی سخت‌افزار واقعی اثبات شد: (۱) گارد ضد-اعمال-مجدد حالا ویرایش پروفایل را می‌فهمد و باز-تدارک خودکار می‌کند (مشکل «هیچ مودمی تنظیم نمی‌شود»)؛ (۲) مسیر وب WAN/HG8245H با فرمت واقعی UI بازنویسی شد و قفل انشعاب WAN بیلد اپراتور به‌صورت زنده کالیبره و با پیام شفاف ACS گزارش می‌شود — TR-069/WiFi/صوت مستقیم نوشته می‌شوند.
+- دانش ماندگار: 0xf710e028 = قفل انشعاب WANConnectionDevice در بیلدهای اپراتوری؛ فرمت y/z صفحهٔ WAN؛ X_HW_LanDhcpEnable روی این بیلد نامعتبر.
+- دست کاربر: بستن/بازکردن اپ دسکتاپ (0.16.3 از قبل دیپلوی شده)؛ نصب zip پلاگین 0.16.3 روی tpptc.ir (bump-only)؛ برای باز-تدارک دستی همهٔ مودم‌ها: Re-arm از منوی ⚙.
+---
+Task ID: 28
+Agent: main (Super Z)
+Task: درخواست کاربر (۶ بند) — کلیدهای API قابل مشاهده/کپی در پلاگین، حذف لاگ‌ها، حذف گروهی بکاپ‌ها (اپ+پلاگین)، شفاف‌سازی «مودم‌های دیگر»، بررسی زندهٔ HG8245H (اعلام موفقیت بدون اعمال)، و قانون web-UI بایندینگ Layer3 قبل از WAN — v0.16.4
+
+Work Log:
+- پروب‌های زندهٔ پل (stage-1..6، ۱۲+ جاب): اپ PC=0.16.3، پلاگین سرور=0.16.2؛ مودم متصل همان HG8245H آزمایشی (485754435E05255F)؛ TR-069 (yaraacs) و WiFi واقعاً روی مودم بودند → مشکل واقعی = ساخت WAN + بایندینگ پورت‌ها که هرگز نمی‌نشست.
+- کشف ۱: `lanmode_list.asp` — هر ۴ پورت LAN `L3Enable="0"`؛ `wan_control.html` برای پورت L2 چک‌باکس بایندینگ را disable می‌کند → قانون دستی کاربر (بند ۶) اثبات شد.
+- کشف ۲: صفحهٔ `html/network/layer3.asp` (پس از جاروی ~۶۰ مسیر کاندید + فایل زبان bbspdes 93KB): `set.cgi?LAN1..4=<obj>&RequestFile=layer3.asp` با `LAN<i>.X_HW_L3Enable` — زنده اجرا شد: lanmode همه 0→1.
+- کشف ۳ (تعیین‌کننده): ساخت WAN فقط از **addcfg.cgi** (`x=WANConnectionDevice&y=x.WANPPPConnection|WANIPConnection&z=y.X_HW_LANBIND`) — e028 قبلی «قفل اپراتوری» نبود؛ set.cgi فقط ویرایش می‌کند. هر دو WAN یارا زنده ساخته شدند (1_INTERNET_R_VID_800، 2_VOIP_R_VID_700) و بایندینگ wan1→LAN1..4+SSID1 در policyroute ثبت شد.
+- فیکس اپ (0.16.4): webcfg.set_layer3/add_wan/read_wan_list/read_lanmode/read_bind_list؛ پلن: Layer3 → addcfg/ویرایش (dedupe بر اساس VLAN+نوع — یافتهٔ زندهٔ E2E: سرویس ترکیبی یارا روی WAN موجود سوار می‌شود، 0xf7301050=VLAN تکراری با پیام شفاف)؛ **وریفای قطعی** (TR-069/WANها/بایندینگ policyroute/Layer3 lanmode/WiFi) با ok=false → شکست صریح GUI (فیکس «اعلام موفقیت دروغین»)؛ انتظار ریبوت web-set حذف؛ حذف گروهی بکاپ در Backups (multi-select + select-all).
+- فیکس پلاگین (0.16.4): ستون «کلید کامل + کد اتصال» با نمایش/پنهان + کپی (مهاجرت dbDelta ستون key_raw؛ کلیدهای قدیمی فقط-هش راهنما)؛ حذف لاگ (تکی/همه + /logs/delete)؛ حذف گروهی بکاپ (چک‌باکس + /backups/delete-batch، ضد path-traversal)؛ نسخه 0.16.4.
+- تست‌ها: core 468/468 (بخش ۲۸ — ۱۹ چک + بازنویسی بخش‌های ۲۳/۲۶/۲۷-h)، agent 73/73، smoke GUI 0164 OK، php -l ×4 سبز، node --check سبز.
+- دیپلوی پل به PC (۵ فایل، DEPLOYED 0.16.4) + E2E میدانی نهایی روی مودم واقعی از مسیر کد خود اپ: verify ok=true — binding wan1→LAN1..4+SSID1، lanmode 4/4، TR-069=yaraacs، دو WAN، WiFi-7M8Y، دو پورت POTS، گارد skip.
+- انتشار: RELEASE-NOTES-0.16.4 + README + readme.txt + projecthistory فصل ۲۹ + SKILL.md §5 (قانون addcfg/Layer3 برای AIها) → زیپ‌ها (plugin 163KB / app 300KB / agent 47KB) → Release v0.16.4.
+
+Stage Summary:
+- شش خواستهٔ کاربر کامل شد؛ دو ریشهٔ واقعی «اعمال نمی‌شود» (addcfg.cgi برای ساخت WAN + Layer3 قبل از بایندینگ) کشف، پیاده و روی سخت‌افزار واقعی اثبات شد؛ وریفای قطعی دیگر اجازهٔ «موفقیت دروغین» نمی‌دهد.
+- دانش ماندگار: e028=مسیر اشتباه برای ساخت (نه قفل)، e029=فرم نامربوط، 0xf7301050=VLAN تکراری، binding-truth=policyroute_list.asp، Layer3=layer3.asp با X_HW_L3Enable.
+- دست کاربر: بستن/بازکردن اپ دسکتاپ؛ نصب zip پلاگین 0.16.4 روی tpptc.ir؛ برای باز-تدارک دستی مودم‌های قبلی Re-arm.

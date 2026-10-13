@@ -187,6 +187,10 @@ class HuaweiWebClient(object):
         (the port-binding child) in a single request, with fields named
         "<prefix>.<attr>" and the token as x.X_HW_Token (live-captured from
         html/common/wan_control.html FillSysForm + wan.asp OnEditApply).
+        v0.16.4 — also carries the LAN Layer3 write: the modem's own
+        html/network/layer3.asp ChangeLanState() posts ALL FOUR ports in ONE
+        request as LAN1..4=<LANEthernetInterfaceConfig.N> with fields
+        LAN<i>.X_HW_L3Enable — the same multi-prefix mechanism.
         Returns the HTTP status; V3R016 answers 200 with a small result page
         (errors are reported inside the page text — we surface it)."""
         if not groups:
@@ -228,6 +232,145 @@ class HuaweiWebClient(object):
         form — kept for the management/WLAN/voice writes that are field-proven
         on this firmware)."""
         return self.set_objects([("x", object_path, attrs)], request_file=request_file)
+
+    # ------------------------------------------------------- add / delete --
+    def add_wan(self, is_ppp, y_attrs, z_attrs=None,
+                request_file="html/network/confirm_wan_cfg_info.html"):
+        """CREATE a new WAN connection — v0.16.4, field-proven live.
+
+        The modem's own UI never creates WANs through set.cgi (every
+        WANConnectionDevice path answers 0xf710e028 there — the branch only
+        accepts the dedicated ADD endpoint). wan.asp OnAddApply posts:
+            addcfg.cgi?x=InternetGatewayDevice.WANDevice.1.WANConnectionDevice
+                      &y=x.WANPPPConnection   (or x.WANIPConnection)
+                      &z=y.X_HW_LANBIND
+                      &RequestFile=html/network/confirm_wan_cfg_info.html
+        with  y.<attr>=<value>  form fields, the port binding as
+        z.Lan1..4Enable / z.SSID1..4Enable, and the token as x.X_HW_Token.
+        The server assigns the new WANConnectionDevice instance itself.
+
+        Field-proven live (2026-10-13, HG8245H V3R016C10S138): created
+        1_INTERNET_R_VID_800 (PPPoE) and 2_VOIP_R_VID_700 (IPoE)."""
+        self._ensure_token()
+        y_type = "WANPPPConnection" if is_ppp else "WANIPConnection"
+        fields = {}
+        for k, v in (y_attrs or {}).items():
+            if v is not None:
+                fields["y.{}".format(k)] = str(v)
+        for k, v in (z_attrs or {}).items():
+            if v is not None:
+                fields["z.{}".format(k)] = str(v)
+        fields["x.X_HW_Token"] = self._ont_token
+        url = ("/addcfg.cgi?x=InternetGatewayDevice.WANDevice.1.WANConnectionDevice"
+               "&y=x.{}&z=y.X_HW_LANBIND&RequestFile={}".format(y_type, request_file))
+        body = urllib.parse.urlencode(fields).encode()
+        st, txt = self._post(url, body, "application/x-www-form-urlencoded")
+        if st != 200:
+            raise WebCfgError("add WAN failed: HTTP {}".format(st))
+        # NOTE (live-calibrated): when the LAN ports are still in Layer2 mode
+        # the binding half is rejected with the generic ErrCode 0x1 while the
+        # WAN object itself IS created. Callers therefore bind AFTER the
+        # Layer3 write (see set_layer3) and verify via the policy-route list.
+        # 0xf7301050 = the VLAN is already taken by an existing WAN (live
+        # E2E finding) — the caller's dedupe should have edited it instead.
+        err = re.search(r'ErrCode\s*=\s*"([^"]*)"', txt)
+        if err and err.group(1) == "0xf7301050":
+            raise WebCfgError(
+                "add WAN rejected: this VLAN already exists on the modem "
+                "(ErrCode 0xf7301050) — the existing WAN must be edited, "
+                "not duplicated")
+        if err and err.group(1) != "0x1":
+            raise WebCfgError("add WAN rejected (ErrCode {}): {}".format(
+                err.group(1), txt[:140].replace("\n", " ")))
+        if "proerrorcode" in txt and not err:
+            raise WebCfgError("add WAN rejected: {}".format(txt[:140]))
+        m = re.search(r'onttoken"[^>]*value="([0-9a-fA-F]+)"', txt)
+        if m:
+            self._ont_token = m.group(1)
+        return st
+
+    def set_layer3(self, eth_num=4, enable="1",
+                   request_file="html/network/layer3.asp"):
+        """Bind ALL ethernet ports to Layer3 — v0.16.4, field-proven live.
+
+        The owner's field law for this family: before a WAN can take port
+        bindings, the LAN ports must be bound to Layer3 in the LAN section.
+        The modem's own html/network/layer3.asp ChangeLanState() posts all
+        ports in ONE request: set.cgi?LAN1=<obj>&...&RequestFile=layer3.asp
+        with LAN<i>.X_HW_L3Enable=1. Until this lands, the WAN page's
+        binding checkboxes are DISABLED for L2 ports (IsL3Mode(i)=="0" in
+        html/common/wan_control.html) and the binding write is dropped.
+        Field-proven live: lanmode_list.asp flipped 0→1 for all 4 ports."""
+        groups = [("LAN{}".format(n),
+                   "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.{}".format(n),
+                   {"X_HW_L3Enable": enable})
+                  for n in range(1, eth_num + 1)]
+        return self.set_objects(groups, request_file=request_file)
+
+    # ------------------------------------------------------------- reads ---
+    def read_wan_list(self):
+        """v0.16.4 — parse the live WAN list from html/common/wan_list.asp.
+
+        Returns a list of dicts: {domain, name, service, vlan, ppp, mode}.
+        The page renders one `new WanIP(...)` / `new WanPPP(...)` entry per
+        connection (empty Array when the modem has no WANs at all)."""
+        st, body = self._get("/html/common/wan_list.asp")
+        if st != 200:
+            raise WebCfgError("wan list read failed: HTTP {}".format(st))
+        out = []
+        for kind, args in (("ppp", re.findall(r"new WanPPP\(([^)]*)\)", body)),
+                           ("ip", re.findall(r"new WanIP\(([^)]*)\)", body))):
+            for raw in args:
+                f = [x.strip() for x in raw.split(",")]
+                # WanPPP(domain, ConnectionTrigger, MAC, Status, LastConnErr,
+                #        Name, Enable, EnableLanDhcp, ConnectionStatus, Mode,
+                #        IPMode/IPAddress, ..., VlanID, MultiVlanID, Pri8021,
+                #        VenderClassID/ServiceList, ...)
+                def pick(idx):
+                    s = f[idx] if idx < len(f) else ""
+                    return s.strip('"')
+                if kind == "ppp":
+                    svc_i, vlan_i = 20, 17
+                else:
+                    svc_i, vlan_i = 20, 16
+                out.append({
+                    "domain": pick(0),
+                    "name": pick(5),
+                    "enable": pick(6),
+                    "mode": pick(9),
+                    "ppp": kind == "ppp",
+                    "service": pick(svc_i).upper(),
+                    "vlan": pick(vlan_i),
+                })
+        return out
+
+    def read_lanmode(self, eth_num=4):
+        """v0.16.4 — L3Enable flag per LAN port (html/common/lanmode_list.asp).
+        Returns {1: "0"|"1", ...}."""
+        st, body = self._get("/html/common/lanmode_list.asp")
+        if st != 200:
+            raise WebCfgError("lanmode read failed: HTTP {}".format(st))
+        pairs = re.findall(r'LANEthernetInterfaceConfig\.(\d+)","(\d)"', body)
+        return {int(n): v for n, v in pairs[:eth_num]}
+
+    def read_bind_list(self):
+        """v0.16.4 — LAN↔WAN binding table (html/common/policyroute_list.asp).
+
+        The modem renders each SourcePhyPort policy-route entry as
+        (domain, "SourcePhyPort", vendor, "wan<N>", ether, "LAN1,LAN2,...").
+        Returns [{"wan": "wan1", "ports": ["LAN1", ...]}, ...] — only the
+        entries that actually carry ports (the same filter the page's own
+        GetLanWanBindList applies)."""
+        st, body = self._get("/html/common/policyroute_list.asp")
+        if st != 200:
+            raise WebCfgError("bind list read failed: HTTP {}".format(st))
+        out = []
+        for m in re.finditer(r'new PolicyRouteItem\("([^"]*)","([^"]*)","([^"]*)",'
+                             r'"([^"]*)","([^"]*)","([^"]*)"\)', body):
+            typ, wan, ports = m.group(2), m.group(4), m.group(6)
+            if typ in ("SourcePhyPort", "SourcePhyPortV6") and ports:
+                out.append({"wan": wan, "ports": [p for p in ports.split(",") if p]})
+        return out
 
     # ----------------------------------------------------------- reboot ---
     def reboot(self):

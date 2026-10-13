@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         exit;
 }
 
-define( 'CONFIGRATOR_VERSION', '0.16.2' );
+define( 'CONFIGRATOR_VERSION', '0.16.4' );
 define( 'CONFIGRATOR_FILE', __FILE__ );
 define( 'CONFIGRATOR_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CONFIGRATOR_URL', plugin_dir_url( __FILE__ ) );

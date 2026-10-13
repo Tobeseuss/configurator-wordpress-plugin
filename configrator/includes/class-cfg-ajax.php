@@ -95,6 +95,10 @@ class Configrator_Ajax {
                         'methods'  => 'GET',
                         'callback' => array( __CLASS__, 'route_logs' ),
                 ) ) );
+                register_rest_route( 'configrator/v1', '/logs/delete', array_merge( $admin, array(
+                        'methods'  => 'POST',
+                        'callback' => array( __CLASS__, 'route_logs_delete' ),
+                ) ) );
                 register_rest_route( 'configrator/v1', '/backups', array_merge( $admin, array(
                         'methods'  => 'GET',
                         'callback' => array( __CLASS__, 'route_backups' ),
@@ -103,6 +107,10 @@ class Configrator_Ajax {
                         'methods'  => 'POST',
                         'callback' => array( __CLASS__, 'route_backup_delete' ),
                         'args'     => array( 'id' => array( 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ) ),
+                ) ) );
+                register_rest_route( 'configrator/v1', '/backups/delete-batch', array_merge( $admin, array(
+                        'methods'  => 'POST',
+                        'callback' => array( __CLASS__, 'route_backup_delete_batch' ),
                 ) ) );
                 register_rest_route( 'configrator/v1', '/backups/remote-delete', array_merge( $admin, array(
                         'methods'  => 'POST',
@@ -619,6 +627,21 @@ class Configrator_Ajax {
                 return rest_ensure_response( array( 'ok' => true, 'logs' => $logs, 'content' => $content, 'selected' => $id ) );
         }
 
+        /**
+         * حذف لاگ‌ها (v0.16.4 — درخواست مالک). با id = حذف همان لاگ، بدون id = حذف همه.
+         */
+        public static function route_logs_delete( WP_REST_Request $req ) {
+                $id = preg_replace( '/[^a-z0-9\-]/i', '', (string) $req->get_param( 'id' ) );
+                if ( '' !== $id ) {
+                        $ok = Configrator_Logger::delete( $id );
+                        Configrator_Plugin::log( "log deleted: {$id}" );
+                        return rest_ensure_response( array( 'ok' => true, 'deleted' => $ok ? 1 : 0 ) );
+                }
+                $n = Configrator_Logger::delete_all();
+                Configrator_Plugin::log( "all logs deleted: {$n} file(s)" );
+                return rest_ensure_response( array( 'ok' => true, 'deleted' => $n ) );
+        }
+
         /* ---------------- کلیدهای API و پروفایل کاربران ---------------- */
 
         public static function route_api_keys( WP_REST_Request $req ) {
@@ -741,6 +764,42 @@ class Configrator_Ajax {
                 Configrator_Backup::delete( $id );
                 Configrator_Plugin::log( "backup deleted: {$id}" );
                 return rest_ensure_response( array( 'ok' => true ) );
+        }
+
+        /**
+         * حذف گروهی بکاپ‌ها (v0.16.4 — درخواست مالک).
+         * بدنه: { ids: [..], remote_files: [..] } — هر کدام اختیاری.
+         */
+        public static function route_backup_delete_batch( WP_REST_Request $req ) {
+                $data  = $req->get_json_params();
+                $data  = is_array( $data ) ? $data : array();
+                $ids   = isset( $data['ids'] ) && is_array( $data['ids'] ) ? $data['ids'] : array();
+                $files = isset( $data['remote_files'] ) && is_array( $data['remote_files'] ) ? $data['remote_files'] : array();
+                $n     = 0;
+                foreach ( $ids as $id ) {
+                        $id = sanitize_text_field( (string) $id );
+                        if ( '' !== $id ) {
+                                Configrator_Backup::delete( $id );
+                                $n++;
+                        }
+                }
+                foreach ( $files as $f ) {
+                        $f = (string) $f;
+                        // فقط user-N/remote-…zip مجاز است (ضد path traversal).
+                        if ( ! preg_match( '/^user-\d+\/remote-[A-Za-z0-9\-\.]+\.zip$/', $f ) ) {
+                                continue;
+                        }
+                        $path = Configrator_Plugin::storage_path( 'remote-backups/' . $f );
+                        $deleted = is_file( $path ) ? @unlink( $path ) : false;
+                        if ( $deleted && is_file( $path . '.json' ) ) {
+                                @unlink( $path . '.json' );
+                        }
+                        if ( $deleted ) {
+                                $n++;
+                        }
+                }
+                Configrator_Plugin::log( "backup batch delete: {$n} item(s)" );
+                return rest_ensure_response( array( 'ok' => true, 'deleted' => $n ) );
         }
 
         /**
