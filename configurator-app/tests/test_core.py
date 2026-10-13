@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.5", "app version is 0.16.5 (shown in the window title)")
+check(APP_VERSION == "0.16.6", "app version is 0.16.6 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.5", "نسخهٔ برنامه ۰.۱۶.۵ است")
+check(_ver21 == "0.16.6", "نسخهٔ برنامه ۰.۱۶.۶ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2307,7 +2307,8 @@ class _VerifyEng28(Engine):
         return _FakeTelnet28()
 _ver28 = _VerifyEng28(
     [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
-      "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800", "ppp": True}],
+      "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800", "ppp": True,
+      "username": "yaraacs@acs", "last_err": ""}],
     [{"wan": "wan1", "ports": ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"]}],
     {1: "1", 2: "1", 3: "1", 4: "1"},
     "http://yaraacs.tci.ir:7547")
@@ -2331,7 +2332,8 @@ _origwc28 = _wc27.HuaweiWebClient
 _wc27.HuaweiWebClient = _FakeWebVerify28
 _rec28 = {"acs_url": "http://yaraacs.tci.ir:7547",
           "wans": [{"type": "ppp", "service": "INTERNET", "vlan": "800",
-                    "vlan_enable": "1", "bind_all": 1, "user": "yaraacs@acs"}]}
+                    "vlan_enable": "1", "bind_all": 1,
+                    "ppp_user": "yaraacs@acs", "ppp_pass": "yaraacs"}]}
 _r28 = _ver28._verify_web_set(_rec28)
 check(_r28["ok"] is True and not _r28["problems"] and _r28["url_ok"] is True
       and (_r28.get("checks", {}).get("binding", {}).get("ports") or [])[:4] == ["LAN1", "LAN2", "LAN3", "LAN4"],
@@ -2346,7 +2348,8 @@ check(_r28b["ok"] is False
 
 _ver28c = _VerifyEng28(
     [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
-      "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800", "ppp": True}],
+      "name": "1_INTERNET_R_VID_800", "service": "INTERNET", "vlan": "800", "ppp": True,
+      "username": "yaraacs@acs", "last_err": ""}],
     [{"wan": "wan1", "ports": ["LAN1"]}],
     {1: "1", 2: "0", 3: "0", 4: "0"},
     "http://yaraacs.tci.ir:7547")
@@ -2586,18 +2589,22 @@ class _FakeWebVerify29(_FakeWebPost27):
 _rec29 = {"acs_url": "http://yaraacs.tci.ir:7547",
           "wans": [{"type": "ppp", "service": "INTERNET",
                     "ex_service": "TR069_VOIP_IPTV_INTERNET", "vlan": "800",
-                    "vlan_enable": "1", "bind_all": 1, "user": "yaraacs@acs"}]}
+                    "vlan_enable": "1", "bind_all": 1,
+                    # v0.16.6 — canonical keys (the real Yara profile shape;
+                    # the old user/pass alias hid the web-path key mismatch)
+                    "ppp_user": "yaraacs@acs", "ppp_pass": "yaraacs"}]}
 _vok29 = _VerifyEng29(
     [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
       "name": "1_TR069_VOIP_INTERNET_R_VID_800", "service": "TR069_VOIP_INTERNET",
-      "vlan": "800", "ppp": True}],
+      "vlan": "800", "ppp": True, "username": "yaraacs@acs",
+      "last_err": "ERROR_ISP_TIME_OUT"}],
     [{"wan": "wan1", "ports": ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"]}],
     {1: "1", 2: "1", 3: "1", 4: "1"},
     "http://yaraacs.tci.ir:7547")
 _vbad29 = _VerifyEng29(
     [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
       "name": "1_INTERNET_R_VID_800", "service": "INTERNET",
-      "vlan": "800", "ppp": True}],
+      "vlan": "800", "ppp": True, "username": "yaraacs@acs"}],
     [{"wan": "wan1", "ports": ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"]}],
     {1: "1", 2: "1", 3: "1", 4: "1"},
     "http://yaraacs.tci.ir:7547")
@@ -2614,6 +2621,105 @@ try:
           and any("service list 'INTERNET'" in p and "TR069_VOIP_INTERNET" in p
                   for p in _r29b["problems"]),
           "v0.16.5: وریفای — WAN با INTERNET خالی (گزارش میدانی مالک) دیگر موفقیت دروغین نیست؛ fail با پیام صریح")
+finally:
+    _wc27.HuaweiWebClient = _woc29b
+
+# ------------------------------------------------------------- v0.16.6 ---
+# گزارش میدانی مالک: WAN اینترنت بدون username/password ثبت شده بود.
+# اثبات زندهٔ مودم (wan_list.asp): WanPPP arg[13]="" و arg[15]=md5("") و
+# LastConnErr=ERROR_ISP_TIME_OUT. ریشه: مسیر وب کلیدهای user/pass را
+# می‌خواند در حالی که پروفایل canonical همیشه ppp_user/ppp_pass می‌فرستد.
+
+# 30-a: _wan_web_attrs — کلیدهای canonical پروفایل → Username/Password
+_a30 = Engine._wan_web_attrs(
+    {"type": "ppp", "service": "INTERNET", "vlan": "800",
+     "ppp_user": "yaraacs@acs", "ppp_pass": "yaraacs"}, "INTERNET")
+check(_a30.get("Username") == "yaraacs@acs" and _a30.get("Password") == "yaraacs",
+      "v0.16.6: مسیر وب — ppp_user/ppp_pass پروفایل به Username/Password فرم وب می‌رسد (فیکس credentials خالی)")
+
+# 30-b: سازگاری با کلیدهای قدیمی user/pass (fallback)
+_b30 = Engine._wan_web_attrs(
+    {"type": "ppp", "service": "INTERNET", "user": "old@x", "pass": "p1"},
+    "INTERNET")
+check(_b30.get("Username") == "old@x" and _b30.get("Password") == "p1",
+      "v0.16.6: کلیدهای قدیمی user/pass همچنان پذیرفته می‌شوند (fallback)")
+
+# 30-c: بدون credentials چیزی ساخته نمی‌شود (هیچ مقدار جعلی اختراع نمی‌شود)
+_c30 = Engine._wan_web_attrs({"type": "ppp", "service": "INTERNET"}, "INTERNET")
+check("Username" not in _c30 and "Password" not in _c30,
+      "v0.16.6: رسیپ بدون credentials → فیلدهای Username/Password اصلاً پست نمی‌شوند")
+
+# 30-d: read_wan_list — خط واقعی WanPPP مودم زنده (31 آرگومان، V3R016C10S138)،
+# کالیبره‌شده با نوشتن میدانی: username در [14]، md5(pass) در [15]، last_err در [4]
+_raw30 = ('new WanPPP("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",'
+          '"AlwaysOn","34:B3:54:5F:05:2D","Disconnected","ERROR_ISP_TIME_OUT",'
+          '"1_TR069_VOIP_INTERNET_R_VID_800","1","1","Disconnected","IP_Routed",'
+          '"0.0.0.0","0.0.0.0","1","","yaraacs@acs","2f529fa26d53bd5a66541ff2a5686d91",'
+          '"AlwaysOn","800","4294967295","0","TR069_VOIP_INTERNET","0","180",'
+          '"1","0","2147483647","Specified","0","1492","","0")')
+class _P30(object):
+    def _get(self, path):
+        return 200, "var arr=new Array(" + _raw30 + ");"
+wl30 = _wc29.HuaweiWebClient.__new__(_wc29.HuaweiWebClient)
+wl30._get = _P30()._get
+_parsed30 = _wc29.HuaweiWebClient.read_wan_list(wl30)
+check(len(_parsed30) == 1
+      and _parsed30[0].get("username") == "yaraacs@acs"
+      and _parsed30[0].get("last_err") == "ERROR_ISP_TIME_OUT"
+      and _parsed30[0].get("service") == "TR069_VOIP_INTERNET"
+      and _parsed30[0].get("vlan") == "800",
+      "v0.16.6: پارسر wan_list — username(arg14 اثبات میدانی) و last_err(arg4) از خط واقعی WanPPP خوانده می‌شود")
+
+# 30-d2: حالت قبل از فیکس — [14] خالی و [15]=md5("") (اثبات زندهٔ گزارش مالک)
+_raw30b = _raw30.replace('"","yaraacs@acs","2f529fa26d53bd5a66541ff2a5686d91"',
+                         '"","","d41d8cd98f00b204e9800998ecf8427e"')
+class _P30b(object):
+    def _get(self, path):
+        return 200, "var arr=new Array(" + _raw30b + ");"
+wl30b = _wc29.HuaweiWebClient.__new__(_wc29.HuaweiWebClient)
+wl30b._get = _P30b()._get
+_parsed30b = _wc29.HuaweiWebClient.read_wan_list(wl30b)
+check(_parsed30b[0].get("username") == "",
+      "v0.16.6: پارسر — WAN بدون credentials (arg14="" + md5("")) → username خالی خوانده می‌شود")
+
+# 30-e: وریفای — username خالی زنده = شکست صریح (بدون موفقیت دروغین)
+class _FakeWebVerify30(_FakeWebVerify29):
+    def read_wan_list(self):
+        return [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+                 "name": "1_TR069_VOIP_INTERNET_R_VID_800",
+                 "service": "TR069_VOIP_INTERNET", "vlan": "800", "ppp": True,
+                 "username": "", "last_err": "ERROR_ISP_TIME_OUT"}]
+_e30 = _VerifyEng29(
+    [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+      "name": "1_TR069_VOIP_INTERNET_R_VID_800", "service": "TR069_VOIP_INTERNET",
+      "vlan": "800", "ppp": True}],
+    [{"wan": "wan1", "ports": ["LAN1", "LAN2", "LAN3", "LAN4", "SSID1"]}],
+    {1: "1", 2: "1", 3: "1", 4: "1"},
+    "http://yaraacs.tci.ir:7547")
+_woc30 = _wc27.HuaweiWebClient
+_wc27.HuaweiWebClient = _FakeWebVerify30
+try:
+    _r30 = _e30._verify_web_set(_rec29)
+    check(_r30["ok"] is False
+          and any("PPP username is '(empty)'" in p and "yaraacs@acs" in p
+                  for p in _r30["problems"]),
+          "v0.16.6: وریفای — WAN با username خالی دیگر ok نیست؛ fail با پیام صریح (گزارش میدانی مالک)")
+finally:
+    _wc27.HuaweiWebClient = _woc30
+
+# 30-f: وریفای — username درست زنده → ok و last_err ثبت می‌شود
+class _FakeWebVerify30b(_FakeWebVerify29):
+    def read_wan_list(self):
+        return [{"domain": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+                 "name": "1_TR069_VOIP_INTERNET_R_VID_800",
+                 "service": "TR069_VOIP_INTERNET", "vlan": "800", "ppp": True,
+                 "username": "yaraacs@acs", "last_err": "ERROR_ISP_TIME_OUT"}]
+_wc27.HuaweiWebClient = _FakeWebVerify30b
+try:
+    _r30b = _e30._verify_web_set(_rec29)
+    check(_r30b["ok"] is True
+          and (_r30b["checks"].get("ppp_last_err") or {}).get("800") == "ERROR_ISP_TIME_OUT",
+          "v0.16.6: وریفای — username مطابق پروفایل → ok؛ LastConnectionError فقط به‌عنوان یادداشت ثبت می‌شود")
 finally:
     _wc27.HuaweiWebClient = _woc29b
 

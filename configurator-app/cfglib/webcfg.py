@@ -333,7 +333,7 @@ class HuaweiWebClient(object):
                     svc_i, vlan_i = 20, 17
                 else:
                     svc_i, vlan_i = 20, 16
-                out.append({
+                entry = {
                     "domain": pick(0),
                     "name": pick(5),
                     "enable": pick(6),
@@ -341,7 +341,23 @@ class HuaweiWebClient(object):
                     "ppp": kind == "ppp",
                     "service": pick(svc_i).upper(),
                     "vlan": pick(vlan_i),
-                })
+                }
+                if kind == "ppp":
+                    # v0.16.6 — live-calibrated on V3R016C10S138 (31-arg
+                    # constructor), PROVEN by the field write: [4]=
+                    # LastConnectionError ("ERROR_ISP_TIME_OUT" while the
+                    # PPPoE session cannot establish), [14]=UserName,
+                    # [15]=md5(Password). Before the credential write:
+                    # [14]="" and [15]=d41d8cd98f00b204e9800998ecf8427e
+                    # (md5 of empty); after the write: [14]="yaraacs@acs"
+                    # and [15]=2f529fa26d53bd5a66541ff2a5686d91 = md5(
+                    # "yaraacs") — exact match. The verify step asserts
+                    # [14] against the recipe's ppp_user so an
+                    # uncredentialed WAN can never pass as success again
+                    # (the owner's field report).
+                    entry["last_err"] = pick(4)
+                    entry["username"] = pick(14)
+                out.append(entry)
         return out
 
     def read_lanmode(self, eth_num=4):

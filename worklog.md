@@ -578,3 +578,25 @@ Stage Summary:
 - شش خواستهٔ کاربر کامل شد؛ دو ریشهٔ واقعی «اعمال نمی‌شود» (addcfg.cgi برای ساخت WAN + Layer3 قبل از بایندینگ) کشف، پیاده و روی سخت‌افزار واقعی اثبات شد؛ وریفای قطعی دیگر اجازهٔ «موفقیت دروغین» نمی‌دهد.
 - دانش ماندگار: e028=مسیر اشتباه برای ساخت (نه قفل)، e029=فرم نامربوط، 0xf7301050=VLAN تکراری، binding-truth=policyroute_list.asp، Layer3=layer3.asp با X_HW_L3Enable.
 - دست کاربر: بستن/بازکردن اپ دسکتاپ؛ نصب zip پلاگین 0.16.4 روی tpptc.ir؛ برای باز-تدارک دستی مودم‌های قبلی Re-arm.
+
+---
+Task ID: 30
+Agent: main (Super Z)
+Task: دو پرسش مالک — (۱) «چرا username/password تنظیمات اینترنت وارد نشده؟ (yaraacs@acs/yaraacs)» (۲) «چرا با وجود تغییرات، نسخهٔ پلاگین ارتقا نیافته؟» — v0.16.6
+
+Work Log:
+- پروب زندهٔ پل (stage-1): مودم HG8245H آزمایشی زنده (ریبوت سرد انجام شده بود)؛ app PC=0.16.5؛ اثبات خام گزارش مالک: wan_list.asp WanPPP arg[14]="" + arg[15]=d41d8cd98f00b204e9800998ecf8427e (=md5("")) + ERROR_ISP_TIME_OUT؛ فیکس 0.16.5 سر جایش بود (1_TR069_VOIP_INTERNET_R_VID_800).
+- کالبدشکافی سورس خود مودم (stage-2/3): wan_control.html → FillUserForm پست y.Username/y.Password plaintext (بدون md5) در هر دو مسیر add/edit؛ OnEditApply = set.cgi?y=<domain>&z=<domain>.X_HW_LANBIND (همان فرمت اپ)؛ GetAddWanUrl = addcfg.cgi.
+- ریشهٔ ۱: _wan_web_attrs مسیر وب کلیدهای user/pass را می‌خواند؛ canonical پروفایل ppp_user/ppp_pass است (seed یارا/ادیتور/بچ/XML همه) → Username/Password هرگز پست نمی‌شد. تست‌های قبلی هم در رسیپ آزمون از user استفاده می‌کردند (کوربود تست).
+- ریشهٔ ۲ (پرسش ۲): هدر configrator.php در v0.16.4 جا ماند و تا 0.16.5 روی Version: 0.16.3 بود (وردپرس همان را نشان می‌دهد)؛ ثابت/readme درست بودند.
+- فیکس اپ (0.16.6): نگاشت ppp_user/ppp_pass → y.Username/y.Password (fallback user/pass)؛ read_wan_list استخراج username/last_err از WanPPP؛ وریفای قطعی credentials (username زنده با ppp_user مقایسه؛ خالی/متفاوت = fail)؛ گزارش وریفای username/last_err هر WAN را نشان می‌دهد.
+- E2E میدانی دو دور: دور ۱ — پلن درست بود ولی پارسر username را از arg[13] می‌خواند؛ کپچر after حقیقت را گفت: arg[14]="yaraacs@acs" + arg[15]=2f529fa26d53bd5a66541ff2a5686d91 = دقیقاً md5("yaraacs") → نوشتن موفق، ایندکس پارسر یکی جابجا. دور ۲ پس از اصلاح به arg[14]: verify ok=true, problems=[] — username زنده yaraacs@acs، TR069_VOIP_INTERNET، بایندینگ wan1→LAN1..4+SSID1، lanmode 4/4، TR-069، WiFi، دو POTS. (ERROR_ISP_TIME_OUT پس از نوشتن درست = وضعیت نشست سمت ISP/خط.)
+- فیکس پلاگین (0.16.6): هدر Version: 0.16.6 + ثابت + readme.txt changelog.
+- تست‌ها: core 484/484 (بخش ۳۰ — ۹ چک جدید + اصلاح رسیپ‌های قدیمی به canonical)؛ agent 73/73؛ php -l سبز.
+- دیپلوی پل به PC کاربر (__init__/engine/webcfg) — DEPLOYED 0.16.6 (اجرای زندهٔ نگاشت روی خود PC).
+- انتشار: zips ساخته و راستی‌آزمایی شد (plugin 164KB / app 306KB / agent 47KB) → Release v0.16.6 + RELEASE-NOTES-0.16.6 + README + projecthistory فصل ۳۱ + SKILL.md §5 بند ۵ (قانون credentials: plaintext، چیدمان WanPPP، وریفای).
+
+Stage Summary:
+- دو ریشهٔ مستقل حل و روی سخت‌افزار واقعی اثبات شد: (۱) credentials خالی — مسیر وب حالا ppp_user/ppp_pass را به y.Username/y.Password می‌فرستد و وریفای، username زندهٔ مودم را مقایسه می‌کند (arg[14]، کالیبره‌شده با نوشتن میدانی)؛ (۲) ارتقای نسخهٔ پلاگین — هدر/ثابت/readme هم‌خوان 0.16.6.
+- دانش ماندگار: چیدمان WanPPP wan_list.asp (۳۱ آرگومان: [4]=LastConnectionError، [5]=Name، [9]=Mode، [14]=UserName، [15]=md5(Password)، [17]=VLAN، [20]=ServiceList)؛ فرم وب credentials را plaintext می‌پذیرد و edit هم می‌پذیرد؛ md5("")=d41d8cd… اثر انگشت «بدون credentials».
+- دست کاربر: اپ 0.16.6 از قبل روی PC دیپلوی شده (کافی است باز کند و اعمال کند)؛ نصب zip پلاگین 0.16.6 روی tpptc.ir (این‌بار وردپرس نسخهٔ درست را نشان می‌دهد)؛ ERROR_ISP_TIME_OUT = فعال‌سازی حساب yaraacs روی خط، سمت ISP.

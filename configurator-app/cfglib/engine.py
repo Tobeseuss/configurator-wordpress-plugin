@@ -814,10 +814,25 @@ class Engine:
             # the branch-lock answer. Never send it.
         }
         if is_ppp:
-            if w.get("user"):
-                attrs["Username"] = str(w["user"])
-            if w.get("pass"):
-                attrs["Password"] = str(w["pass"])
+            # v0.16.6 — FIELD REPORT (owner): the internet WAN registered with
+            # EMPTY username/password. Live proof (HG8245H V3R016C10S138,
+            # wan_list.asp): WanPPP arg[14]="" (username), arg[15]=
+            # d41d8cd98f00b204e9800998ecf8427e = md5("") — after the fixed
+            # write: arg[14]="yaraacs@acs", arg[15]=md5("yaraacs"). Root
+            # cause: this method read the legacy user/pass aliases while the
+            # canonical recipe keys — the ones the Yara profile, the plugin
+            # editor, the batch sheets and the XML/TFTP path (xmlmod.py)
+            # have ALWAYS carried — are ppp_user/ppp_pass. The firmware-true
+            # format is plaintext (the modem's own wan_control.html:
+            # Form.addParameter('Username', Wan.UserName) / ('Password',
+            # Wan.Password) — no hashing on the wire; the modem renders
+            # md5(Password) in its own list read-back).
+            user = w.get("ppp_user") or w.get("user")
+            pwd = w.get("ppp_pass") or w.get("pass")
+            if user:
+                attrs["Username"] = str(user)
+            if pwd:
+                attrs["Password"] = str(pwd)
             attrs["ConnectionTrigger"] = "AlwaysOn"
             attrs["DNSEnabled"] = "1"
             attrs["DNSOverrideAllowed"] = "1"
@@ -1406,8 +1421,15 @@ class Engine:
                        ("INTERNET", "VOIP", "TR069", "OTHER")]
         report["checks"]["wans_expected"] = len(recipe_wans)
         if live_wans is not None:
+            # v0.16.6 — the report carries the live PPP username/last_err
+            # too (the operator's log then shows the credential state
+            # without a second read; the verify itself fails above on a
+            # mismatch).
             report["wans"] = [{"name": w.get("name"), "service": w.get("service"),
-                               "vlan": w.get("vlan")} for w in live_wans]
+                               "vlan": w.get("vlan"),
+                               "username": w.get("username"),
+                               "last_err": w.get("last_err")}
+                              for w in live_wans]
             for w in recipe_wans:
                 svc = str(w.get("ex_service") or w.get("service") or "").upper()
                 want_svc = self.normalize_service_list(
@@ -1438,6 +1460,26 @@ class Engine:
                          "'{}' (the service type must be corrected on the "
                          "modem)".format(hit.get("name") or hit.get("domain") or "?",
                                          vlan, got_svc, want_svc))
+                # v0.16.6 — PPP credentials must be LIVE on the modem (field
+                # report: the internet WAN registered with EMPTY username/
+                # password because the web path dropped them). The live
+                # WanPPP render exposes the username (arg[14], field-proven
+                # by the write: md5(password) at arg[15] flipped from
+                # md5("") to md5("yaraacs")); an empty or mismatched one is
+                # a hard failure — no fake success.
+                want_user = str(w.get("ppp_user") or w.get("user") or "").strip()
+                if is_ppp and want_user:
+                    got_user = str(hit.get("username") or "").strip()
+                    if got_user != want_user:
+                        fail("WAN {} (VLAN{}) PPP username is '{}' — expected "
+                             "'{}' (the PPPoE credentials must be written "
+                             "onto the modem; without them the session stays "
+                             "down)".format(
+                                 hit.get("name") or hit.get("domain") or "?",
+                                 vlan, got_user or "(empty)", want_user))
+                    if hit.get("last_err") and got_user == want_user:
+                        report["checks"].setdefault("ppp_last_err", {})[vlan] = \
+                            hit["last_err"]
                 # binding check — the owner's field law (all LAN + SSID ticked)
                 if w.get("bind_all"):
                     name = hit.get("name") or ""

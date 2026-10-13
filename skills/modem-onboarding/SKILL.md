@@ -205,14 +205,32 @@ GUI itself is the subject. Every stage below has a real example in
      flag (the Yara reference has NAT=1 on BOTH WANs — never post `nat_type`
      into that field). The authoritative verify compares the live WAN
      service list (both sides normalized) and FAILS on mismatch.
-  5. **The binding truth lives in `html/common/policyroute_list.asp`**
+  5. **THE PPP CREDENTIALS LAW (v0.16.6, owner's field report)**: the
+     canonical profile keys are **`ppp_user` / `ppp_pass`** (the Yara seed,
+     the plugin editor, the batch sheets and the XML/TFTP path
+     `xmlmod.py` have always carried them). The web WAN attrs MUST map
+     them to `y.Username` / `y.Password` — PLAINTEXT, no hashing (the
+     modem's own `wan_control.html` `FillUserForm`:
+     `Form.addParameter('Username', Wan.UserName)`). Field proof: a WAN
+     written without them renders in `wan_list.asp` as
+     `arg[14]=""` + `arg[15]=d41d8cd98f00b204e9800998ecf8427e`
+     (md5 of empty) + `LastConnectionError=ERROR_ISP_TIME_OUT`; after the
+     fixed write `arg[14]="yaraacs@acs"` and
+     `arg[15]=2f529fa26d53bd5a66541ff2a5686d91` = md5("yaraacs") — exact.
+     WanPPP list layout (31 args, V3R016C10S138): `[4]`=
+     LastConnectionError, `[5]`=Name, `[9]`=Mode, `[14]`=UserName,
+     `[15]`=md5(Password), `[17]`=VLAN, `[20]`=ServiceList. The
+     authoritative verify compares the LIVE arg[14] username against the
+     recipe's `ppp_user` and FAILS on empty/mismatch — an uncredentialed
+     WAN can never pass as success again.
+  6. **The binding truth lives in `html/common/policyroute_list.asp`**
      (`SourcePhyPort` entries, e.g. `"wan1","","LAN1,LAN2,LAN3,LAN4,SSID1"`)
      — read it back to prove the binding landed. Verify everything
      (`wan_list.asp` + policyroute + lanmode + TR-069 page + CLI WiFi) and
      let `ok=false` FAIL the apply (v0.16.4 authoritative verify) — the
      field report 'app says success but nothing was applied' is forbidden
      to ever reproduce.
-  6. **`0xf7301050` self-heal (v0.16.5)**: when addcfg answers "VLAN already
+  7. **`0xf7301050` self-heal (v0.16.5)**: when addcfg answers "VLAN already
      taken" (stale dedupe snapshot, an ISP-provisioned WAN, a previous
      partial run), re-read the live WAN list, match VLAN + kind, and EDIT
      that WAN in place instead of failing the apply.

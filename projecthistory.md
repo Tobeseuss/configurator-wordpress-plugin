@@ -503,3 +503,21 @@ E2E نهایی تمیز روی واحد واقعی HG8245H (سریال 485754435
 **فیکس پلاگین (0.16.5):** مستندسازی قانون در seed یارا + hint فیلد ex_service؛ bump 0.16.5 (مقدار پروفایل عمداً دست‌نخورده — مسیر XML مدل‌های دیگر با همان اثبات شده).
 
 **تست‌ها:** core 477/477 (بخش ۲۹ — ۱۴ چک جدید: جدول نرمال‌سازی، NAT، vlan در پلن، خوددرمانی با وب فیک، وریفای دوطرفه) + اصلاح دو انتظار 0.16.4؛ agent 73/73 (+فیکس انتظار نسخهٔ قدیمی 0.16.3→0.16.4)؛ php -l سبز؛ harness 57/58 (فقط-محیطی). **دیپلوی پل:** engine.py + __init__.py روی PC مالک — `DEPLOYED 0.16.5 TR069_VOIP_INTERNET` (اجراهای زندهٔ نرمال‌ساز روی خود PC). **E2E خودِ منتظر** در صف ایجنت (#667): پس از ریبوت سرد مالک، prepare→تأیید قانون در پلن→اعمال→وریفای قطعی→اثبات `internet_service_after=TR069_VOIP_INTERNET` در e2e-0165-result.json. انتشار: Release v0.16.5 با سه zip. قانون در SKILL.md §5 (بند ۴ و ۶) ثبت شد.
+
+## فصل ۳۱ — v0.16.6: فیکس credentials خالی WAN اینترنت (ppp_user/ppp_pass در مسیر وب) + فیکس ارتقای نسخهٔ پلاگین (۲۰۲۶-۱۰-۱۳)
+
+**گزارش مالک (دو پرسش):** (۱) «در تنظیمات مربوط به اینترنت چرا username و password وارد نشده است؟ User Name: yaraacs@acs / Password: yaraacs» (۲) «چرا با وجود اعمال تغییرات در پلاگین، ورژن آن را ارتقا نداده‌ای؟»
+
+**پروب زندهٔ قبل از هر تغییری (مودم واقعی 485754435E05255F — ریبوت سرد انجام شده بود، وب زنده):** `wan_list.asp` خام → WanPPP با ۳۱ آرگومان: `arg[14]=""` (username خالی)، `arg[15]=d41d8cd98f00b204e9800998ecf8427e` = **md5 رشتهٔ خالی**، `LastConnectionError=ERROR_ISP_TIME_OUT` — اثبات عینیِ دقیقاً همان که مالک دیده بود. سرویس‌لیست همان فیکس 0.16.5 سر جایش بود (`1_TR069_VOIP_INTERNET_R_VID_800`).
+
+**ریشهٔ ۱ (credentials خالی):** `_wan_web_attrs` مسیر وب کلیدهای قدیمی `user/pass` را می‌خواند؛ کلیدهای canonical (seed یارا، ادیتور پلاگین، شیت‌های گروهی و مسیر XML/TFTP در `xmlmod.py`) همیشه `ppp_user/ppp_pass` بوده‌اند → `Username/Password` هرگز به فرم وب نمی‌رفت. تست‌های قبلی نیز به‌اشتباه در رسیپِ آزمون از `user` استفاده می‌کردند و باگ نامرئی مانده بود. فرمت واقعی فرم مودم هم از سورس خودش استخراج شد: `wan_control.html → FillUserForm` پست می‌کند `y.Username/y.Password` **خام و بدون هش**؛ و `OnEditApply` همان `set.cgi?y=<domain>&z=<domain>.X_HW_LANBIND` ماست (پس ویرایش هم credentials می‌پذیرد).
+
+**ریشهٔ ۲ (نسخهٔ پلاگین):** هدر `configrator.php` در v0.16.4 جا ماند و تا 0.16.5 روی `Version: 0.16.3` بود — وردپرس همان هدر را در فهرست افزونه‌ها نشان می‌دهد؛ ثابت `CONFIGRATOR_VERSION` و readme درست بودند ولی نمایش کاربر غلط.
+
+**فیکس اپ (0.16.6):** نگاشت canonical `ppp_user/ppp_pass` → `y.Username/y.Password` (fallback به `user/pass`)؛ `read_wan_list` حالا `username` (arg[14]) و `last_err` (arg[4]) را از WanPPP استخراج می‌کند؛ **وریفای قطعی credentials**: username زندهٔ مودم با `ppp_user` پروفایل مقایسه می‌شود — خالی/متفاوت = شکست صریح (ادامهٔ ضد-موفقیت-دروغین)؛ گزارش وریفای `username/last_err` هر WAN را هم نشان می‌دهد.
+
+**اثبات میدانی کامل (دو دور E2E):** دور اول — پلن credentials را داشت ولی پارسرِ ما username را از arg[13] می‌خواند (خالی)؛ کپچرِ after حقیقت را گفت: `arg[14]="yaraacs@acs"` و `arg[15]=2f529fa26d53bd5a66541ff2a5686d91` = **دقیقاً md5("yaraacs")** — نوشتن موفق بود، ایندکس پارسر یکی جابجا بود. پس از اصلاح به arg[14]، دور دوم: **`verify ok=true, problems=[]`** — username زنده `yaraacs@acs`، سرویس `TR069_VOIP_INTERNET`، بایندینگ wan1→LAN1..4+SSID1، lanmode 4/4، TR-069، WiFi، دو پورت POTS. (`ERROR_ISP_TIME_OUT` پس از نوشتنِ درست = وضعیت نشست در سمت ISP/خط — فعال‌سازی حساب روی خط، خارج از کنترل اپ.)
+
+**فیکس پلاگین (0.16.6):** هدر `Version: 0.16.6` + ثابت + readme.txt (changelog) — هم‌خوان کامل.
+
+**تست‌ها:** core **484/484** (بخش ۳۰ — ۹ چک جدید)؛ agent 73/73؛ php -l سبز. **دیپلوی پل:** __init__/engine/webcfg روی PC مالک — `DEPLOYED 0.16.6 yaraacs@acs yaraacs`. قانون جدید در SKILL.md §5 بند ۵ (WanPPP layout + قانون plaintext) ثبت شد. انتشار: Release v0.16.6 با سه zip.
