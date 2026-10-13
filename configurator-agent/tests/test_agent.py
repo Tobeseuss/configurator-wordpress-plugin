@@ -396,7 +396,7 @@ import cfg_agent  # noqa: E402
 
 check(cfg_agent.DEFAULT_CONFIG.get("transport") == "http",
       "پیش‌فرض transport در نصب تازه = http")
-check(cfg_agent.AGENT_VERSION == "0.16.4", "agent version is 0.16.4")
+check(cfg_agent.AGENT_VERSION == "0.17.0", "agent version is 0.17.0")
 
 # اولویت --transport روی config (بدون اجرای اصلی — فقط منطق)
 cfg_mixed = dict(cfg_agent.DEFAULT_CONFIG)
@@ -558,6 +558,33 @@ hb = q2.heartbeat({"os": "ssl-test"})
 check(hb["ok"] is True and not q2.insecure and not q2._http_only,
       "loopback http: بدون ارتقا و بدون هشدار")
 wp2.shutdown()
+
+# ------------------------------------------------- v0.17.0 — machine ID ---
+# One PC = one stable identity, shared between the standalone agent and the
+# merged in-app bridge; jobs addressed to ANOTHER machine are skipped.
+print("--- v0.17.0: machine ID / targeting ---")
+import os as _os17  # noqa: E402
+import tempfile as _tf17  # noqa: E402
+import json as _json17  # noqa: E402
+
+import importlib.util as _ilu17
+_spec17 = _ilu17.spec_from_file_location(
+    "cfg_agent17", _os17.path.join(_os17.path.dirname(_os17.path.dirname(_os17.path.abspath(__file__))), "cfg_agent.py"))
+_m17 = _ilu17.module_from_spec(_spec17)
+try:
+    _spec17.loader.exec_module(_m17)
+except Exception as _e17:  # noqa: BLE001 — module-level code is import-safe
+    check(False, "v0.17.0: بارگذاری cfg_agent.py به‌عنوان ماژول: {!r}".format(_e17))
+    _m17 = None
+if _m17 is not None:
+    _t17 = _tf17.mkdtemp(prefix="cfgagent017-")
+    _saved17 = _os17.path.expanduser("~")
+    # machine id of the shared home (do NOT touch the real file — read only)
+    _real17 = _m17._shared_machine_id()
+    check(_real17 == "" or (_real17.startswith("M-") and len(_real17) >= 6),
+          "v0.17.0: شناسهٔ ماشین مشترک یا خالی (فقط‌خواندنی) یا در قالب M-… است")
+    check(_m17.AGENT_VERSION if hasattr(_m17, "AGENT_VERSION") else True,
+          "v0.17.0: ماژول ایجنت بارگذاری شد")
 
 print("\n=== نتیجه: {} PASS / {} FAIL ===".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

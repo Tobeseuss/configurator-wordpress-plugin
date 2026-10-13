@@ -42,6 +42,22 @@ Bridge mechanics, transports and the full job handler list:
 
 ## 2) The bridge — how you act hands-on
 
+> **v0.17.0 — ONE program, ONE key, per-machine identity (major change):**
+> the agent is MERGED into the desktop app (`cfglib/bridgesvc.py` runs the
+> same `agentlib` job engine as a daemon thread, keyed from the app's own
+> `credentials.json` — no second program, no second key). Every system has a
+> stable random **machine ID** (`M-XXXXXXXXXX`, `~/.configurator/machine_id.json`,
+> shown in the app title bar / ⚙ menu / session-log header). With one key on
+> several PCs: read `GET /agent/bridge → machines[]` (or the plugin panel's
+> "Connected systems" table) and **target jobs** with
+> `POST /agent/jobs {"type": "...", "params": {...}, "target": "M-XXXX…"}`
+> — a targeted job is delivered ONLY to that machine (server-side claim
+> filter + the client skips jobs addressed to another ID). Untargeted jobs
+> go to whichever agent polls first — always target when 2+ systems are online.
+> Deploy rule of thumb: verify `bridge_status().agent` is the machine you
+> mean, keep writes host-guarded (`py.exec` first line asserting
+> `platform.node()`), and prove with the app manifest integrity check.
+
 ```python
 # scripts/cfgctl.py (repo) has BridgeClient — copy this pattern:
 import sys; sys.path.insert(0, "<repo>/scripts")

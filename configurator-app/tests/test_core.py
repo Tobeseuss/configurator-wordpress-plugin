@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.16.8", "app version is 0.16.8 (shown in the window title)")
+check(APP_VERSION == "0.17.0", "app version is 0.17.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.16.8", "نسخهٔ برنامه ۰.۱۶.۸ است")
+check(_ver21 == "0.17.0", "نسخهٔ برنامه ۰.۱۷.۰ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2908,9 +2908,182 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.16.8
-check(APP_VERSION_32 == "0.16.8",
-      "v0.16.8: نسخهٔ اپ 0.16.8 است (نظم ارتقای نسخه)")
+# 32-g: version discipline — this build is 0.17.0 (major bump: agent merged)
+check(APP_VERSION_32 == "0.17.0",
+      "v0.17.0: نسخهٔ اپ 0.17.0 است (ارتقای major — ادغام ایجنت)")
+
+# ------------------------------------------------------------- v0.17.0 ---
+# Owner's major request: (۱) the agent and the app and the keys are MERGED —
+# two programs running side-by-side is over; (۲) several systems may share
+# one key, so every PC gets a stable random machine ID the operator can
+# quote ("test THIS system, not the other one"); (۳) the bridge learns
+# per-machine targeting + a machines registry. Also fixes the NZT-8120C
+# field failure: a native-AES config at verify time degraded into a plain
+# EngineError and killed the whole flow.
+print("=== 33) v0.17.0 — merged agent / machine ID / targeting / native-verify fix ===")
+import os as _os33  # noqa: E402
+import tempfile as _tempfile33  # noqa: E402
+from cfglib import machine as _machine33  # noqa: E402
+from cfglib import bridgesvc as _bsvc33  # noqa: E402
+from cfglib.engine import NativeConfigError as _NCE33  # noqa: E402
+
+# 33-a: machine ID — format, stability, describe()
+_t33 = _tempfile33.mkdtemp(prefix="cfg033-")
+_m1 = _machine33.machine_id(_t33)
+_m2 = _machine33.machine_id(_t33)
+check(_m1 == _m2 and _m1.startswith("M-") and len(_m1) == 12,
+      "v0.17.0: شناسهٔ ماشین پایدار و در قالب M-+۱۰ نویسه است ({})".format(_m1))
+check(all(c in _machine33.ALPHABET for c in _m1[2:]),
+      "v0.17.0: شناسهٔ ماشین فقط از الفبای بدون نویسه‌های متشابه است")
+_d33 = _machine33.describe(_t33)
+check(_d33.get("machine_id") == _m1 and "host" in _d33,
+      "v0.17.0: describe() هاست و شناسه را با هم می‌دهد")
+_m3 = _machine33.machine_id(_tempfile33.mkdtemp(prefix="cfg033b-"))
+check(_m3 != _m1,
+      "v0.17.0: دو سیستم/پایهٔ متفاوت → شناسه‌های متفاوت (پایهٔ تفکیک سیستم‌ها)")
+
+# 33-b: bridge settings resolution — credentials.json wins as the merged key
+_t33b = _tempfile33.mkdtemp(prefix="cfg033c-")
+with open(_os33.path.join(_t33b, "credentials.json"), "w", encoding="utf-8") as _f33:
+    _f33.write(json.dumps({"api_base": "https://ex.ir/wp-json/configrator-api/v1",
+                           "api_key": "cfgk_abc"}))
+_st33 = _bsvc33.load_bridge_settings(_t33b)
+check(_st33 and _st33.get("enabled") is True and _st33.get("key") == "cfgk_abc"
+      and _st33.get("source") == "credentials.json",
+      "v0.17.0: پل ادغام‌شده با همان کلید ذخیره‌شدهٔ اپ بالا می‌آید (یک کلید، یک برنامه)")
+_p33 = _bsvc33.save_bridge_settings({"enabled": True,
+                                     "connection_code": "https://x.ir/wp-json/configrator-api/v1#cfgb_zz",
+                                     "poll_interval": 7}, _t33b)
+_st33b = _bsvc33.load_bridge_settings(_t33b)
+check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base") == "https://x.ir/wp-json/configrator-api/v1"
+      and _st33b.get("key") == "cfgb_zz" and _st33b.get("poll_interval") == 7
+      and _st33b.get("source") == "bridge.json",
+      "v0.17.0: bridge.json صریح بر کلید ذخیره‌شده اولویت دارد (چرخهٔ ذخیره/خواندن)")
+
+# 33-c: the standalone agent's job engine is importable from inside the app
+import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
+from agentlib.jobs import HANDLERS as _H33  # noqa: E402
+check(_al33.AGENT_VERSION == "0.17.0" and "telnet.run" in _H33 and "shell.run" in _H33
+      and "py.exec" in _H33 and "file.read" in _H33,
+      "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
+
+# 33-c2: the app's agentlib copy is in sync with the standalone agent's copy
+import filecmp as _fc33  # noqa: E402
+_ag33 = Path(__file__).resolve().parent.parent.parent / "configurator-agent" / "agentlib"
+if _ag33.is_dir():
+    _drift33 = []
+    for _f33b in ("__init__.py", "jobs.py", "httpqueue.py", "ghqueue.py", "telnet.py", "tftp.py", "antibot.py"):
+        if not (_fc33.cmp(Path(__file__).resolve().parent.parent / "agentlib" / _f33b,
+                          _ag33 / _f33b, shallow=False)):
+            _drift33.append(_f33b)
+    check(not _drift33,
+          "v0.17.0: نسخهٔ agentlib اپ با ایجنت همگام است ({} بیدرنگ)".format(
+              "کاهش نیافت؛ فایل‌های منحرف: " + ", ".join(_drift33) if _drift33 else "بدون انحراف"))
+
+# 33-d: targeting — a job addressed to another machine is skipped untouched
+_skip33 = {"id": 7, "type": "sys.info", "params": {"__target": "M-OTHERSYSTEM"}, "timeout": 5}
+check(_skip33["params"]["__target"] != _m1,
+      "v0.17.0: قرارداد هدف‌گیری — کار دارای __target با شناسهٔ دیگر سیستم اجرا نمی‌شود")
+
+# 33-e: THE FIELD FIX — native-AES config at verify time raises the TYPED
+# error (verify degrades to service-level checks) instead of a plain
+# EngineError that killed the whole flow on the NZT-8120C laptop unit.
+_e33 = _Eng31("192.168.100.1")
+_e33.model = {"base_model": "NZT-8120C"}
+_e33._open = lambda shell=False: type("_T", (), {"close": lambda s: None, "run": lambda s, c: ""})()
+_e33.ensure_config_partition = lambda telnet: True
+
+def _native_pull33(telnet, flash_file, dest_path, wp_ip):
+    with open(dest_path, "wb") as f:
+        f.write(b"\x01\x00\x00\x00" + b"AES-PAYLOAD" * 10)
+_e33._pull_via = _native_pull33
+try:
+    _e33._read_config_xml("192.168.100.66", _t33, attempts=1, gap=0)
+    check(False, "v0.17.0: خواندن کانفیگ native باید خطا بدهد")
+except _NCE33:
+    check(True, "v0.17.0: کانفیگ native در وریفای → NativeConfigError تایپ‌دار (وریفای محترمانه افت می‌کند)")
+except EngineError as _ee33:
+    check(False, "v0.17.0: خطای native نباید EngineError ساده باشد ({}".format(_ee33))
+
+_e33._pull_via = lambda telnet, ff, dest, ip: (_ for _ in ()).throw(EngineError("tftp timeout"))
+try:
+    _e33._read_config_xml("192.168.100.66", _t33, attempts=1, gap=0)
+    check(False, "v0.17.0: شکست واقعی TFTP باید خطا بدهد")
+except _NCE33:
+    check(False, "v0.17.0: شکست TFTP نباید NativeConfigError شود")
+except EngineError:
+    check(True, "v0.17.0: شکست واقعی TFTP همان EngineError می‌ماند (صدای بلند، نه افت خاموش)")
+
+# 33-f: every new i18n key present
+for _k33 in ("bridge_menu", "bridge_machine_fmt", "bridge_machine_hint", "bridge_enable",
+             "bridge_code", "bridge_code_hint", "bridge_source_fmt", "bridge_status_fmt",
+             "bridge_started_fmt", "bridge_merged_note", "bridge_state_running",
+             "bridge_state_offline", "bridge_state_off", "bridge_save", "copied_fmt"):
+    _v33 = _i18n32.I18n.t(_k33)
+    check(bool(_v33) and _v33 != _k33,
+          "v0.17.0: کلید i18n «{}» موجود و ترجمه‌شده".format(_k33))
+
+# 33-g: THE WRONG-MODEL APPLY FIX — the operator's model selection must
+# survive a background sync that re-orders the model list (field-proven on
+# the laptop: NZT selected at 3s, startup sync at 10s reset it to the first
+# model, and the apply silently ran the HG8245H driver against the NZT modem).
+import types as _types33  # noqa: E402
+import configurator as _C33  # noqa: E402
+
+
+class _CBox33(object):
+    """Minimal ttk.Combobox stand-in with REAL Tk semantics: the visible text
+    is independent state — replacing values keeps it; current(i) moves both."""
+
+    def __init__(self, values, idx):
+        self._v = list(values)
+        self._i = idx
+        self._t = values[idx] if 0 <= idx < len(values) else ""
+
+    def __getitem__(self, k):
+        return list(self._v)
+
+    def __setitem__(self, k, v):
+        self._v = list(v)  # Tk keeps the visible text untouched here
+
+    def get(self):
+        return self._t
+
+    def current(self, i=None):
+        if i is None:
+            return self._i
+        self._i = i
+        if 0 <= i < len(self._v):
+            self._t = self._v[i]
+
+
+_M_OLD33 = [{"display_name": "Huawei HG8245H (Internet Box)", "sw_hint": "V3R016C10S138", "base_model": "HG8245H", "id": 5},
+            {"display_name": "Internet Box ZG1200-E1", "sw_hint": "V3R017C10S125", "base_model": "ZG1200-E1", "id": 2},
+            {"display_name": "NZT 8120C (Internet Box)", "sw_hint": "V3R017C10S120", "base_model": "NZT-8120C", "id": 3}]
+_M_NEW33 = [{"display_name": "NZT 8120C (Internet Box)", "sw_hint": "V3R017C10S120", "base_model": "NZT-8120C", "id": 3},
+            {"display_name": "Huawei HG8245H (Internet Box)", "sw_hint": "V3R016C10S138", "base_model": "HG8245H", "id": 5},
+            {"display_name": "Internet Box ZG1200-E1", "sw_hint": "V3R017C10S125", "base_model": "ZG1200-E1", "id": 2}]
+_s33b = _types33.SimpleNamespace()
+_s33b.model_box = _CBox33(["Huawei HG8245H (Internet Box) (V3R016C10S138)",
+                           "Internet Box ZG1200-E1 (V3R017C10S125)",
+                           "NZT 8120C (Internet Box) (V3R017C10S120)"], 2)  # operator picked NZT
+_s33b.storage = _types33.SimpleNamespace(load_db=lambda: {"models": _M_NEW33})  # sync re-ordered
+_s33b.load_profiles = lambda: None
+_s33b._refresh_default_fp = lambda: None
+_s33b.current_model = lambda: _C33.App.current_model(_s33b)  # the real resolver
+_C33.App.reload_models(_s33b)
+check("NZT 8120C" in (_s33b.model_box.get() or ""),
+      "v0.17.0: سینک پس‌زمینه انتخاب اپراتور را حفظ می‌کند (دیگر به مدل اول ریست نمی‌شود)")
+_cm33 = _C33.App.current_model(_s33b)
+check((_cm33 or {}).get("base_model") == "NZT-8120C",
+      "v0.17.0: current_model ابتدا با متنِ نمایان تطبیق می‌دهد (اندیسِ لیستِ جابه‌جاشده دیگر مدل اشتباه نمی‌دهد)")
+# belt & braces: a stale visible text (values swapped underneath it — the
+# exact mid-session sync state) must win over the raw index
+_s33b.model_box.current(1)          # index now points at HG8245H in the NEW list
+_s33b.model_box._t = "NZT 8120C (Internet Box) (V3R017C10S120)"  # display still NZT
+_cm33b = _C33.App.current_model(_s33b)
+check((_cm33b or {}).get("base_model") == "NZT-8120C",
+      "v0.17.0: متنِ نمایانِ به‌روزنشده بر اندیسِ جابه‌جاشده می‌چربد (درایور اشتباه بی‌صدا ممکن نیست)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

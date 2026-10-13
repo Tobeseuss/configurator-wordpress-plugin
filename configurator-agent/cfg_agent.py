@@ -36,6 +36,31 @@ from agentlib.jobs import HANDLERS, Ctx, run_job, truncate_result  # noqa: E402
 from agentlib.ghqueue import GitHubQueue, GitHubError  # noqa: E402
 from agentlib.httpqueue import HttpQueue, HttpQueueError, parse_connection_code  # noqa: E402
 
+
+def _shared_machine_id():
+    """v0.17.0 — the SAME stable machine ID the desktop app uses
+    (~/.configurator/machine_id.json). One PC = one identity, whether the
+    bridge runs inside the GUI or as this standalone program."""
+    try:
+        import json as _json
+        d = os.path.join(os.path.expanduser("~"), ".configurator")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "machine_id.json")
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                mid = str((_json.load(f) or {}).get("machine_id") or "")
+            if mid.startswith("M-"):
+                return mid
+        import secrets
+        ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+        mid = "M-" + "".join(secrets.choice(ALPHABET) for _ in range(10))
+        with open(p, "w", encoding="utf-8") as f:
+            _json.dump({"machine_id": mid, "host": socket.gethostname(),
+                        "created_at": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=1)
+        return mid
+    except Exception:  # noqa: BLE001
+        return ""
+
 DEFAULT_CONFIG = {
     "transport": "http",
     "agent_id": "",
@@ -150,6 +175,10 @@ def wizard(path):
     cfg["app_dir"] = _ask("Configurator app folder (optional — enables the cfg.test job, e.g. C:\\Users\\you\\Desktop\\configurator-app)", "")
     if not cfg["agent_id"]:
         cfg["agent_id"] = "{}-{}".format(socket.gethostname().lower(), AGENT_VERSION)
+    # v0.17.0 — machine ID is the stable identity; agent_id stays as a label.
+    mid = _shared_machine_id()
+    if mid:
+        cfg["machine_id"] = mid
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     print("-" * 64)
@@ -164,7 +193,14 @@ class Agent(object):
     def __init__(self, cfg, log):
         self.cfg = cfg
         self.log = log
-        self.agent_id = cfg.get("agent_id") or "{}-{}".format(socket.gethostname().lower(), AGENT_VERSION)
+        # v0.17.0 — identity: the stable machine ID wins (shared with the
+        # desktop app on this PC); the legacy hostname-version agent_id is
+        # only a fallback for PCs that never ran the 0.17.0 app.
+        self.machine_id = cfg.get("machine_id") or _shared_machine_id() or ""
+        if self.machine_id:
+            self.agent_id = self.machine_id
+        else:
+            self.agent_id = cfg.get("agent_id") or "{}-{}".format(socket.gethostname().lower(), AGENT_VERSION)
         self.workdir = os.path.join(BASE, cfg.get("workdir") or "work")
         os.makedirs(self.workdir, exist_ok=True)
         self.ctx = Ctx(self.workdir, cfg, cfg.get("allow_shell", True), log,
@@ -260,7 +296,9 @@ class Agent(object):
         if not force and now - self.last_heartbeat < self.cfg.get("heartbeat_interval", 120):
             return
         meta = {"workdir": self.workdir, "jobs_done": self.jobs_done,
-                "pending": len(self.pending_results), "allow_shell": self.ctx.allow_shell}
+                "pending": len(self.pending_results), "allow_shell": self.ctx.allow_shell,
+                "host": socket.gethostname(), "mode": "standalone-agent",
+                "label": self.cfg.get("agent_id") or ""}
         try:
             if isinstance(self.transport, GitHubQueue):
                 self.transport.update_status({
@@ -325,6 +363,11 @@ class Agent(object):
         else:
             jobs = self.transport.poll(limit=5)
             for job in jobs:
+                # v0.17.0 — skip jobs addressed to a DIFFERENT machine.
+                target = str(job.get("target") or (job.get("params") or {}).get("__target") or "").strip()
+                if target and self.machine_id and target != self.machine_id:
+                    self.log.info("job %s is for %s — skipped (this is %s)", job.get("id"), target, self.machine_id)
+                    continue
                 self.run_one(job, source="http")
         self.flush_results()
         self.heartbeat()
@@ -420,6 +463,7 @@ def banner(cfg, agent):
     print("=" * 64)
     print(" cfg-agent v{} — Configrator Dev Bridge".format(AGENT_VERSION))
     print("   transport : {}".format(cfg.get("transport")))
+    print("   machine   : {}".format(agent.machine_id or "?"))
     print("   agent_id  : {}".format(agent.agent_id))
     print("   modem     : {} (telnet) ".format(cfg.get("modem", {}).get("host", "?")))
     print("   workdir   : {}".format(agent.workdir))

@@ -103,6 +103,7 @@ class Configrator_DB {
                         ok TINYINT NULL DEFAULT NULL,
                         agent_id VARCHAR(100) NOT NULL DEFAULT '',
                         agent_version VARCHAR(20) NOT NULL DEFAULT '',
+                        target VARCHAR(100) NOT NULL DEFAULT '',
                         created_at DATETIME NULL,
                         claimed_at DATETIME NULL,
                         finished_at DATETIME NULL,
@@ -134,6 +135,14 @@ class Configrator_DB {
                                 self::install();
                                 return;
                         }
+                }
+                // v0.17.0 — per-machine job targeting: the target column on
+                // installs created before 0.17.0 (dbDelta only helps when the
+                // table itself is missing, so migrate explicitly).
+                $ajobs = $wpdb->prefix . self::AGENT_JOBS_TABLE;
+                $cols  = $wpdb->get_col( "DESCRIBE {$ajobs}", 0 );
+                if ( is_array( $cols ) && ! in_array( 'target', $cols, true ) ) {
+                        $wpdb->query( "ALTER TABLE {$ajobs} ADD COLUMN target VARCHAR(100) NOT NULL DEFAULT '' AFTER agent_version" );
                 }
         }
 
@@ -398,9 +407,10 @@ class Configrator_DB {
          * @param string $type    نوع کار.
          * @param array  $params  پارامترها.
          * @param int    $timeout سقف اجرا (ثانیه).
+         * @param string $target  شناسهٔ ماشین مقصد (خالی = هر ایجنتی).
          * @return int شناسه کار.
          */
-        public static function create_agent_job( $type, $params = array(), $timeout = 120 ) {
+        public static function create_agent_job( $type, $params = array(), $timeout = 120, $target = '' ) {
                 global $wpdb;
                 $t   = self::agent_jobs_table();
                 $now = current_time( 'mysql' );
@@ -409,6 +419,7 @@ class Configrator_DB {
                         'payload'    => wp_json_encode( is_array( $params ) ? $params : array(), JSON_UNESCAPED_UNICODE ),
                         'timeout'    => (int) $timeout,
                         'status'     => 'pending',
+                        'target'     => sanitize_text_field( (string) $target ),
                         'created_at' => $now,
                 ) );
                 return (int) $wpdb->insert_id;
@@ -432,7 +443,11 @@ class Configrator_DB {
                         $now,
                         (int) apply_filters( 'configrator_agent_claim_ttl', 900 )
                 ) );
-                $ids = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$t} WHERE status = 'pending' ORDER BY id ASC LIMIT %d", (int) $limit ) );
+                $ids = $wpdb->get_col( $wpdb->prepare(
+                        "SELECT id FROM {$t} WHERE status = 'pending' AND (target = '' OR target = %s) ORDER BY id ASC LIMIT %d",
+                        sanitize_text_field( (string) $agent_id ),
+                        (int) $limit
+                ) );
                 if ( ! $ids ) {
                         return array();
                 }

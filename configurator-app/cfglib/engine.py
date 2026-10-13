@@ -405,6 +405,7 @@ class Engine:
         hw_ctree_bak.xml as gzip; giving it a moment makes verify robust).
         Verifies the REAL device state — never falls back to the baseline."""
         last = ""
+        last_native = False
         for i in range(attempts):
             t = self._open(shell=True)
             try:
@@ -419,11 +420,23 @@ class Engine:
                         return xml, raw, dest
                     except EngineError as e:
                         last = str(e)
+                        # v0.17.0 — preserve WHY the read failed: when the file
+                        # is the device's native encrypted container the caller
+                        # (verify) must be able to degrade to service-level
+                        # verification instead of failing the whole flow. The
+                        # old code collapsed NativeConfigError into a plain
+                        # EngineError here, so a native-format modem (NZT-8120C
+                        # field unit, 2026-10) aborted apply/verify even though
+                        # prepare() had already handled the same format.
+                        last_native = isinstance(e, NativeConfigError)
                         self.log("read {} failed: {}".format(flash_file, e))
             finally:
                 t.close()
             if i < attempts - 1:
                 time.sleep(gap)
+        if last_native:
+            raise NativeConfigError(
+                "config pull failed from both hw_ctree.xml and hw_ctree_bak.xml — {}".format(last))
         raise EngineError("config pull failed from both hw_ctree.xml and hw_ctree_bak.xml — {}".format(last))
 
     def _pull_via(self, telnet, flash_file, dest_path, wp_ip):

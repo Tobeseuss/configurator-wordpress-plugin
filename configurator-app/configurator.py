@@ -31,9 +31,11 @@ from tkinter import ttk, messagebox, scrolledtext
 from cfglib import api as cfg_api
 from cfglib import engine as cfg_engine
 from cfglib import i18n as cfg_i18n
+from cfglib import machine as cfg_machine
 from cfglib import sound as cfg_sound
 from cfglib import watcher as cfg_watcher
 from cfglib import __version__ as APP_VERSION
+from cfglib.bridgesvc import EmbeddedBridge, load_bridge_settings, save_bridge_settings
 from cfglib.lanip import is_ipv4, list_local_ips
 from cfglib.license import License
 from cfglib.storage import SessionLog, Storage, check_app_integrity
@@ -212,6 +214,10 @@ class App:
                 "Configurator session — app v{}".format(APP_VERSION),
                 "python: {}".format(sys.version.split()[0]),
                 "host: {}".format(os.environ.get("COMPUTERNAME", "?")),
+                # v0.17.0 — stable machine identity: report sessions by the ID
+                # the operator sees in the title bar, never by "a PC".
+                "machine: {} ({})".format(cfg_machine.machine_id(str(self.storage.base)),
+                                          os.environ.get("COMPUTERNAME", "?")),
             ])
         except Exception:  # noqa: BLE001 — logging must never block startup
             self._slog = None
@@ -238,7 +244,8 @@ class App:
             pass
 
         self.root = tk.Tk()
-        self.root.title("{}  ·  v{}".format(cfg_i18n.I18n.t("app_title"), APP_VERSION))
+        self.root.title("{}  ·  v{}  ·  {}".format(cfg_i18n.I18n.t("app_title"), APP_VERSION,
+                                                    cfg_machine.machine_id(str(self.storage.base))))
         self.root.geometry("880x640")
         enable_clipboard(self.root)
 
@@ -255,6 +262,15 @@ class App:
         try:
             self._log_startup_notes()
         except Exception:  # noqa: BLE001 — notices must never block startup
+            pass
+        # v0.17.0 — embedded dev bridge (the standalone agent, merged): one
+        # program instead of two. Started automatically from the SAME saved
+        # key; a stable machine ID identifies this PC when several systems
+        # share one key.
+        self._bridge = None
+        try:
+            self._start_bridge()
+        except Exception:  # noqa: BLE001 — bridge must never block startup
             pass
 
     # ---------- clipboard helpers ----------
@@ -409,10 +425,17 @@ class App:
         m.add_command(label=cfg_i18n.I18n.t("open_log"), command=self._open_install_log)
         # v0.16.1 — operator re-arm for the persistent auto-apply guard
         m.add_command(label=cfg_i18n.I18n.t("rearm_auto"), command=self._rearm_auto_apply)
+        # v0.17.0 — the merged dev bridge (built-in agent) settings
+        m.add_command(label=cfg_i18n.I18n.t("bridge_menu"), command=self.show_bridge_dialog)
         m.add_separator()
         m.add_command(label=cfg_i18n.I18n.t("exit"), command=self.root.destroy)
         menubar.add_cascade(label="⚙", menu=m)
         self.root.config(menu=menubar)
+
+        # v0.17.0 — always-visible machine ID + bridge state (one glance:
+        # which system am I on, and is the built-in agent polling?)
+        self.bridge_lbl = ttk.Label(top, text="", foreground="#0a6")
+        self.bridge_lbl.pack(side="right", padx=(0, 14))
 
         mid = ttk.Frame(self.root, padding=8)
         mid.pack(fill="both", expand=True)
@@ -1028,6 +1051,126 @@ class App:
                 n=len(self._integrity_problems),
                 files="; ".join(self._integrity_problems[:6])))
 
+    # ---------- embedded dev bridge (v0.17.0 — the merged agent) ----------
+    def _start_bridge(self):
+        """Start the built-in bridge agent if a key/config resolves.
+        Replaces the separate cfg_agent.py window on this PC."""
+        st = load_bridge_settings(str(self.storage.base))
+        if not st or not st.get("enabled"):
+            self._bridge = None
+            self._bridge_tick()
+            return
+        if self._bridge is not None and self._bridge.is_alive():
+            return
+        self._bridge = EmbeddedBridge(st, log_cb=self.log,
+                                      storage_base=str(self.storage.base),
+                                      app_version=APP_VERSION)
+        self._bridge.start()
+        self.log("⇄ " + cfg_i18n.I18n.t("bridge_started_fmt").format(
+            mid=self._bridge.mid, src=st.get("source", "")))
+        if st.get("source") == "credentials.json":
+            self.log("ℹ " + cfg_i18n.I18n.t("bridge_merged_note"))
+        self._bridge_tick()
+
+    def _bridge_tick(self):
+        """Refresh the always-visible machine-ID/bridge label every 5s."""
+        try:
+            mid = cfg_machine.machine_id(str(self.storage.base))
+            if self._bridge is not None and self._bridge.is_alive():
+                stt = self._bridge.status()
+                state = stt.get("state", "?")
+                if state == "running":
+                    txt = "⇄ {} · {}".format(mid, cfg_i18n.I18n.t("bridge_state_running"))
+                elif state == "offline":
+                    txt = "⇄ {} · {}".format(mid, cfg_i18n.I18n.t("bridge_state_offline"))
+                else:
+                    txt = "⇄ {} · {}".format(mid, state)
+                self.bridge_lbl.config(text=txt, foreground="#0a6" if state == "running" else "#c70")
+            else:
+                self.bridge_lbl.config(text="⇄ {} · {}".format(mid, cfg_i18n.I18n.t("bridge_state_off")),
+                                       foreground="#888")
+        except Exception:  # noqa: BLE001 — a label must never crash the UI
+            pass
+        try:
+            self.root.after(5000, self._bridge_tick)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def show_bridge_dialog(self):
+        """v0.17.0 — settings for the merged agent + the machine ID card."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title(cfg_i18n.I18n.t("bridge_menu"))
+        dlg.geometry("640x430")
+        dlg.grab_set()
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill="both", expand=True)
+        st = load_bridge_settings(str(self.storage.base)) or {
+            "enabled": False, "connection_code": "", "poll_interval": 5, "source": ""}
+
+        ttk.Label(frm, text=cfg_i18n.I18n.t("bridge_machine_fmt").format(
+            mid=cfg_machine.machine_id(str(self.storage.base))),
+            font=("TkDefaultFont", 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(frm, text=cfg_i18n.I18n.t("bridge_machine_hint"), wraplength=580,
+                  foreground="#555").grid(row=1, column=0, columnspan=3, sticky="w")
+        ttk.Button(frm, text=cfg_i18n.I18n.t("copy"),
+                   command=lambda: self._copy_text(cfg_machine.machine_id(str(self.storage.base)))).grid(
+            row=2, column=0, sticky="w", pady=4)
+
+        ttk.Separator(frm).grid(row=3, column=0, columnspan=3, sticky="we", pady=8)
+        en = tk.BooleanVar(value=bool(st.get("enabled", True)))
+        ttk.Checkbutton(frm, text=cfg_i18n.I18n.t("bridge_enable"), variable=en).grid(
+            row=4, column=0, columnspan=3, sticky="w")
+        ttk.Label(frm, text=cfg_i18n.I18n.t("bridge_code")).grid(row=5, column=0, sticky="w", pady=(8, 0))
+        code = ttk.Entry(frm, width=62)
+        code.grid(row=6, column=0, columnspan=2, sticky="we")
+        code.insert(0, str(st.get("connection_code") or ""))
+        ttk.Button(frm, text=cfg_i18n.I18n.t("paste"),
+                   command=lambda: self.paste_from_clipboard(code)).grid(row=6, column=2, padx=4)
+        ttk.Label(frm, text=cfg_i18n.I18n.t("bridge_code_hint"), wraplength=580,
+                  foreground="#555").grid(row=7, column=0, columnspan=3, sticky="w")
+        info = cfg_i18n.I18n.t("bridge_source_fmt").format(src=st.get("source", "—"))
+        ttk.Label(frm, text=info, foreground="#888").grid(row=8, column=0, columnspan=3, sticky="w")
+
+        cur = self._bridge.status() if self._bridge else {"state": "off", "jobs_done": 0,
+                                                          "last_poll": "—", "machine_id": ""}
+        live = ttk.Label(frm, text=cfg_i18n.I18n.t("bridge_status_fmt").format(
+            state=cur.get("state"), jobs=cur.get("jobs_done", 0), poll=cur.get("last_poll") or "—"),
+            foreground="#0a6")
+        live.grid(row=9, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+        def save_and_restart():
+            save_bridge_settings({"enabled": bool(en.get()),
+                                  "connection_code": code.get().strip(),
+                                  "poll_interval": int(st.get("poll_interval") or 5)},
+                                 str(self.storage.base))
+            if self._bridge is not None:
+                self._bridge.stop()
+                self._bridge = None
+            self._start_bridge()
+            dlg.destroy()
+
+        btns = ttk.Frame(frm)
+        btns.grid(row=10, column=0, columnspan=3, sticky="we", pady=(12, 0))
+        ttk.Button(btns, text=cfg_i18n.I18n.t("bridge_save"), command=save_and_restart).pack(side="right")
+        ttk.Button(btns, text=cfg_i18n.I18n.t("exit"), command=dlg.destroy).pack(side="right", padx=6)
+
+        def refresh_live():
+            if not dlg.winfo_exists():
+                return
+            c = self._bridge.status() if self._bridge else {"state": "off", "jobs_done": 0, "last_poll": "—"}
+            live.config(text=cfg_i18n.I18n.t("bridge_status_fmt").format(
+                state=c.get("state"), jobs=c.get("jobs_done", 0), poll=c.get("last_poll") or "—"))
+            dlg.after(3000, refresh_live)
+        dlg.after(3000, refresh_live)
+
+    def _copy_text(self, text):
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.log("✓ " + cfg_i18n.I18n.t("copied_fmt").format(text=text))
+        except Exception:  # noqa: BLE001
+            pass
+
     def _evidence(self, phase, exc):
         """v0.16.7 — write the structured failure block to the session log so
         any report is answerable from the file alone (no more blind diagnosis)."""
@@ -1059,12 +1202,28 @@ class App:
         self.root.after(0, lambda: self.progress.configure(value=max(0, min(100, pct))))
 
     def reload_models(self):
+        prev = ""
+        try:
+            prev = self.model_box.get() or ""
+        except Exception:  # noqa: BLE001 — first call, widget may not exist yet
+            pass
         self.db = self.storage.load_db()
         models = (self.db or {}).get("models", [])
         names = ["{} ({})".format(m.get("display_name") or m.get("base_model"), m.get("sw_hint") or "?") for m in models]
         self.model_box["values"] = names
         if names:
-            self.model_box.current(0)
+            # v0.17.0 — KEEP the operator's selection across syncs. The startup
+            # auto-sync used to force the selection back to the FIRST model
+            # mid-session, so an apply launched right after 'database updated'
+            # silently ran the WRONG model's driver against the modem (field-
+            # proven on the laptop's NZT-8120C: selected NZT, applied HG8245H).
+            idx = 0
+            if prev:
+                for i, n in enumerate(names):
+                    if n == prev:
+                        idx = i
+                        break
+            self.model_box.current(idx)
             self.load_profiles()
         self._watch_model = self.model_box.get() or ""
         self._watch_model_obj = self.current_model()  # plain dict — read by the watcher thread
@@ -1073,6 +1232,15 @@ class App:
     def current_model(self):
         db = self.storage.load_db() or {}
         models = db.get("models", [])
+        # v0.17.0 — resolve by the VISIBLE text FIRST: an index into a list
+        # that a background sync re-ordered is exactly how the wrong-model
+        # apply happened (selection looked right, driver was another model's).
+        txt = (self.model_box.get() or "").strip()
+        if txt:
+            for m in models:
+                label = "{} ({})".format(m.get("display_name") or m.get("base_model"), m.get("sw_hint") or "?")
+                if label == txt:
+                    return m
         idx = self.model_box.current()
         if 0 <= idx < len(models):
             return models[idx]

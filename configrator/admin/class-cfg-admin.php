@@ -347,7 +347,8 @@ class Configrator_Admin {
                                 }
                         }
                         if ( '' !== $type ) {
-                                $jid = Configrator_Agent::enqueue( $type, $params, 300 );
+                                $target = isset( $_POST['job_target'] ) ? sanitize_text_field( wp_unslash( $_POST['job_target'] ) ) : '';
+                                $jid    = Configrator_Agent::enqueue( $type, $params, 300, $target );
                                 $status = 'job' . (int) $jid;
                         }
                 }
@@ -436,6 +437,34 @@ class Configrator_Admin {
                                 </tbody>
                         </table>
 
+                        <h2 class="cfg-sec" style="margin-top:18px"><?php Configrator_I18n::e( 'machines_title' ); ?></h2>
+                        <p class="cfg-hint"><?php Configrator_I18n::e( 'machines_desc' ); ?></p>
+                        <?php $machines = Configrator_Agent::machines(); ?>
+                        <table class="widefat striped" style="max-width:860px">
+                                <thead><tr>
+                                        <th><?php Configrator_I18n::e( 'machines_id' ); ?></th>
+                                        <th><?php Configrator_I18n::e( 'machines_host' ); ?></th>
+                                        <th><?php Configrator_I18n::e( 'machines_mode' ); ?></th>
+                                        <th><?php Configrator_I18n::e( 'machines_version' ); ?></th>
+                                        <th><?php Configrator_I18n::e( 'machines_seen' ); ?></th>
+                                </tr></thead>
+                                <tbody>
+                                <?php if ( ! $machines ) : ?>
+                                        <tr><td colspan="5"><?php Configrator_I18n::e( 'machines_none' ); ?></td></tr>
+                                <?php else : foreach ( (array) $machines as $mid => $m ) : ?>
+                                        <tr>
+                                                <td><code style="direction:ltr;display:inline-block;font-weight:600"><?php echo esc_html( $mid ); ?></code>
+                                                        <button type="button" class="button button-small" onclick="var c='<?php echo esc_js( $mid ); ?>';if(navigator.clipboard){navigator.clipboard.writeText(c);}else{var i=document.createElement('input');i.value=c;document.body.appendChild(i);i.select();document.execCommand('copy');i.remove();}"><?php esc_html_e( 'کپی', 'configrator' ); ?></button>
+                                                </td>
+                                                <td><?php echo esc_html( $m['host'] ?? '' ); ?></td>
+                                                <td><?php echo esc_html( $m['mode'] ?? '' ); ?></td>
+                                                <td><?php echo esc_html( $m['version'] ?? '' ); ?></td>
+                                                <td><?php echo esc_html( $m['at'] ?? '' ); ?></td>
+                                        </tr>
+                                <?php endforeach; endif; ?>
+                                </tbody>
+                        </table>
+
                         <h2 class="cfg-sec" style="margin-top:18px"><?php Configrator_I18n::e( 'bridge_steps_title' ); ?></h2>
                         <ol style="max-width:860px">
                                 <li><?php Configrator_I18n::e( 'bridge_step1' ); ?></li>
@@ -450,6 +479,13 @@ class Configrator_Admin {
                                 <input type="hidden" name="bridge_action" value="manual_job">
                                 <?php wp_nonce_field( 'cfg_bridge_manage' ); ?>
                                 <table class="form-table" role="presentation">
+                                        <tr><th><?php Configrator_I18n::e( 'bridge_manual_target' ); ?></th>
+                                                <td><select name="job_target" style="width:auto;max-width:420px">
+                                                        <option value=""><?php Configrator_I18n::e( 'bridge_manual_target_any' ); ?></option>
+                                                        <?php foreach ( (array) Configrator_Agent::machines() as $mid => $m ) : ?>
+                                                                <option value="<?php echo esc_attr( $mid ); ?>"><?php echo esc_html( $mid . ' — ' . ( $m['host'] ?? '' ) . ' (' . ( $m['version'] ?? '' ) . ')' ); ?></option>
+                                                        <?php endforeach; ?>
+                                                </select></td></tr>
                                         <tr><th><?php Configrator_I18n::e( 'bridge_manual_type' ); ?></th>
                                                 <td><input type="text" name="job_type" class="regular-text" placeholder="sys.info" required></td></tr>
                                         <tr><th><?php Configrator_I18n::e( 'bridge_manual_params' ); ?></th>

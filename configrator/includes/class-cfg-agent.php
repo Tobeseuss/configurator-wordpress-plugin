@@ -40,6 +40,9 @@ class Configrator_Agent {
         /** آپشن کلید پل. */
         const BRIDGE_KEY_OPTION = 'configrator_bridge_key';
 
+        /** آپشن رجیستری ماشین‌ها (شناسهٔ پایدار هر سیستم). */
+        const MACHINES_OPTION = 'configrator_agent_machines';
+
         public static function init() {
                 // ثبت روتی‌ها در rest_api_init (از configrator.php).
         }
@@ -154,24 +157,72 @@ class Configrator_Agent {
          * @param int    $timeout سقف اجرا (ثانیه).
          * @return int شناسه کار.
          */
-        public static function enqueue( $type, $params = array(), $timeout = 120 ) {
-                return Configrator_DB::create_agent_job( (string) $type, is_array( $params ) ? $params : array(), max( 5, min( 3600, (int) $timeout ) ) );
+        public static function enqueue( $type, $params = array(), $timeout = 120, $target = '' ) {
+                return Configrator_DB::create_agent_job( (string) $type, is_array( $params ) ? $params : array(), max( 5, min( 3600, (int) $timeout ) ), (string) $target );
         }
 
         /**
-         * آخرین حضور ایجنت را ثبت می‌کند (transient).
+         * آخرین حضور ایجنت را ثبت می‌کند (transient + رجیستری ماشین‌ها).
          *
-         * @param string $agent_id شناسه ایجنت.
+         * v0.17.0 — با یک کلید می‌تواند بیش از یک سیستم متصل باشد؛ هر ماشین
+         * با شناسهٔ پایدار خودش (machine ID) در رجیستری ثبت می‌شود تا اپراتور
+         * بتواند دقیقاً بگوید کدام سیستم بررسی/تست شود.
+         *
+         * @param string $agent_id شناسه ایجنت (machine ID یا قدیمی hostname-version).
          * @param string $version  نسخه ایجنت.
-         * @param array  $meta     متادیتا (host، os، ...).
+         * @param array  $meta     متادیتا (host، mode، ...).
          */
         public static function heartbeat( $agent_id, $version, $meta = array() ) {
+                $agent_id = sanitize_text_field( (string) $agent_id );
                 set_transient( 'configrator_agent_heartbeat', array(
-                        'agent_id' => sanitize_text_field( (string) $agent_id ),
+                        'agent_id' => $agent_id,
                         'version'  => sanitize_text_field( (string) $version ),
                         'meta'     => is_array( $meta ) ? $meta : array(),
                         'at'       => gmdate( 'c' ),
                 ), 30 * DAY_IN_SECONDS );
+                if ( '' === $agent_id ) {
+                        return;
+                }
+                $machines = get_option( self::MACHINES_OPTION, array() );
+                if ( ! is_array( $machines ) ) {
+                        $machines = array();
+                }
+                $now       = time();
+                $prev      = isset( $machines[ $agent_id ] ) && is_array( $machines[ $agent_id ] ) ? $machines[ $agent_id ] : array();
+                $host      = sanitize_text_field( (string) ( $meta['host'] ?? ( $prev['host'] ?? '' ) ) );
+                $machines[ $agent_id ] = array(
+                        'version'    => sanitize_text_field( (string) $version ),
+                        'host'       => $host,
+                        'mode'       => sanitize_text_field( (string) ( $meta['mode'] ?? ( $prev['mode'] ?? '' ) ) ),
+                        'label'      => sanitize_text_field( (string) ( $meta['label'] ?? ( $prev['label'] ?? '' ) ) ),
+                        'jobs_done'  => max( (int) ( $meta['jobs_done'] ?? 0 ), (int) ( $prev['jobs_done'] ?? 0 ) ),
+                        'first_seen' => empty( $prev['first_seen'] ) ? gmdate( 'c' ) : $prev['first_seen'],
+                        'at'         => gmdate( 'c' ),
+                        'ts'         => $now,
+                );
+                // garbage-collect: machines silent for 30 days drop out.
+                foreach ( $machines as $k => $m ) {
+                        if ( (int) ( $m['ts'] ?? 0 ) < $now - 30 * DAY_IN_SECONDS ) {
+                                unset( $machines[ $k ] );
+                        }
+                }
+                update_option( self::MACHINES_OPTION, $machines, false );
+        }
+
+        /**
+         * فهرست ماشین‌های شناخته‌شدهٔ پل (برای پنل و هدف‌گیری فرمان‌ها).
+         *
+         * @return array شناسه => اطلاعات آخرین حضور.
+         */
+        public static function machines() {
+                $machines = get_option( self::MACHINES_OPTION, array() );
+                if ( ! is_array( $machines ) ) {
+                        return array();
+                }
+                uasort( $machines, function ( $a, $b ) {
+                        return (int) ( $b['ts'] ?? 0 ) <=> (int) ( $a['ts'] ?? 0 );
+                } );
+                return $machines;
         }
 
         /**
@@ -220,6 +271,7 @@ class Configrator_Agent {
                                 'type'    => (string) $j['type'],
                                 'params'  => json_decode( (string) $j['payload'], true ),
                                 'timeout' => (int) $j['timeout'],
+                                'target'  => (string) ( $j['target'] ?? '' ),
                         );
                 }
                 return rest_ensure_response( array(
@@ -266,7 +318,7 @@ class Configrator_Agent {
                         if ( ! is_array( $body ) || empty( $body['type'] ) ) {
                                 return new WP_Error( 'configrator_agent_jobs', 'نوع کار (type) الزامی است', array( 'status' => 400 ) );
                         }
-                        $id = self::enqueue( (string) $body['type'], (array) ( $body['params'] ?? array() ), (int) ( $body['timeout'] ?? 120 ) );
+                        $id = self::enqueue( (string) $body['type'], (array) ( $body['params'] ?? array() ), (int) ( $body['timeout'] ?? 120 ), (string) ( $body['target'] ?? '' ) );
                         return rest_ensure_response( array(
                                 'ok'   => true,
                                 'id'   => $id,
@@ -292,9 +344,23 @@ class Configrator_Agent {
 
         /**
          * GET /agent/bridge — وضعیت پل برای ایجنت/اپراتور (بدون افشای کلید).
+         * v0.17.0 — فهرست ماشین‌های متصل هم برگردانده می‌شود.
          */
         public static function route_bridge( WP_REST_Request $req ) {
                 $hb = get_transient( 'configrator_agent_heartbeat' );
+                $machines = array();
+                foreach ( self::machines() as $mid => $m ) {
+                        $machines[] = array(
+                                'machine_id' => (string) $mid,
+                                'version'    => (string) ( $m['version'] ?? '' ),
+                                'host'       => (string) ( $m['host'] ?? '' ),
+                                'mode'       => (string) ( $m['mode'] ?? '' ),
+                                'label'      => (string) ( $m['label'] ?? '' ),
+                                'jobs_done'  => (int) ( $m['jobs_done'] ?? 0 ),
+                                'first_seen' => (string) ( $m['first_seen'] ?? '' ),
+                                'at'         => (string) ( $m['at'] ?? '' ),
+                        );
+                }
                 return rest_ensure_response( array(
                         'ok'           => true,
                         'plugin'       => (string) CONFIGRATOR_VERSION,
@@ -305,6 +371,7 @@ class Configrator_Agent {
                                 'meta'     => (array) ( $hb['meta'] ?? array() ),
                                 'at'       => (string) ( $hb['at'] ?? '' ),
                         ) : null,
+                        'machines'     => $machines,
                         'pending'      => (int) Configrator_DB::count_agent_jobs( 'pending' ),
                         'server_time'  => gmdate( 'c' ),
                 ) );
@@ -324,6 +391,7 @@ class Configrator_Agent {
                                 'params'      => json_decode( (string) $j['payload'], true ),
                                 'result'      => json_decode( (string) $j['result'], true ),
                                 'agent_id'    => (string) $j['agent_id'],
+                                'target'      => (string) ( $j['target'] ?? '' ),
                                 'created_at'  => (string) $j['created_at'],
                                 'claimed_at'  => (string) $j['claimed_at'],
                                 'finished_at' => (string) $j['finished_at'],

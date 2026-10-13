@@ -209,6 +209,23 @@ _STRINGS = {
     "fw_empty": "No firmware archives yet — 'Firmware backup' creates one per modem/firmware version",
     "fw_restore_selected": "Restore selected archive…",
     "fw_progress_fmt": "{pct}% — {what}",
+    # --- v0.17.0 — embedded dev bridge (the merged agent) + machine ID ---
+    "bridge_menu": "Dev bridge & machine ID (built-in agent)",
+    "bridge_machine_fmt": "This system's ID: {mid}",
+    "bridge_machine_hint": ("Quote this ID when you ask for remote help — when several PCs run the app "
+                            "with the same key, the ID pinpoints exactly which system to inspect or test."),
+    "bridge_enable": "Built-in agent active (remote diagnostics work while this window is open — no separate agent program needed)",
+    "bridge_code": "Bridge connection code (optional — the saved API key is used automatically)",
+    "bridge_code_hint": "Empty = use the same connection the app already uses. Paste 'https://…/wp-json/configrator-api/v1#cfgb_…' only to override.",
+    "bridge_source_fmt": "Key source: {src}",
+    "bridge_status_fmt": "State: {state} | jobs done: {jobs} | last poll: {poll}",
+    "bridge_started_fmt": "Built-in agent started — machine {mid} (source: {src})",
+    "bridge_merged_note": "The separate cfg_agent window is no longer needed on this PC — you can close it. Same PC = same machine ID.",
+    "bridge_state_running": "connected",
+    "bridge_state_offline": "offline (will retry)",
+    "bridge_state_off": "off",
+    "bridge_save": "Save & restart agent",
+    "copied_fmt": "Copied: {text}",
 }
 
 

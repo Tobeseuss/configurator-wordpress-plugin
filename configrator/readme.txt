@@ -4,7 +4,7 @@ Tags: provisioning, modem, gpon, tr069, telnet, huawei
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 0.16.8
+Stable tag: 0.17.0
 License: GPL-2.0-orlater
 
 پیکربندی خودکار مودم‌های فیبر نوری (خانوادهٔ هوآوی WAP: HG8120C، ZG1200-E1، NZT-8120C) از طریق تلنت، مستقیماً از صفحه سایت.
@@ -44,6 +44,11 @@ License: GPL-2.0-orlater
 بکاپ کانفیگ قبل از هر تغییر روی سرور ذخیره می‌شود؛ با ابزار TFTP/تلنت قابل بازیابی است (فایل پشتیبان اصلی هم در `research/pulled_hw_ctree_orig.xml.gz` نگهداری می‌شود).
 
 == Changelog ==
+
+= 0.17.0 =
+* ادغام major: ایجنت پل داخل خود برنامهٔ دسکتاپ اجرا می‌شود (سرویس پس‌زمینه با همان کلید ذخیره‌شده) — دیگر نیازی به باز بودن همزمان دو برنامه و دو کلید نیست.
+* شناسهٔ ماشین (machine ID): هر سیستم یک شناسهٔ رندوم پایدار (M-XXXXXXXXXX) می‌گیرد؛ با یک کلید روی چند سیستم، فرمان‌ها با هدف‌گیری دقیق به همان ماشین می‌روند و شناسه‌ها در پنل «پل توسعه» قابل کپی‌اند.
+* پل: رجیستری ماشین‌های متصل + ستون target در صف کارها + انتخاب مقصد در فرمان دستی پنل.
 
 = 0.16.8 =
 * App-side dead-web field mode (companion release): the app now audits the modem over telnet when its web write layer is down, shows an evidence-driven recovery ladder, and auto-completes the profile the moment the web service answers. No plugin behavior change; version bump keeps the suite aligned.
