@@ -390,6 +390,49 @@ class Storage:
             return True
         return False
 
+    # --- identity bundles (v0.18.0 — MAC / ONT serial snapshots) ---
+    def save_identity_bundle(self, host, model, serial, boardinfo_raw, changes=None, info=None):
+        """Zip snapshot of hw_boardinfo BEFORE an identity change (or the
+        content to restore). Deliberately NOT in list_backups() (bundle-*
+        glob): identity bundles are picked from the Identity window only."""
+        import zipfile
+        from datetime import datetime
+        stamp = datetime.utcnow().strftime("%Y%m%d-%H%M%S")
+        key = (serial or "").strip().upper().replace(" ", "-") or host.replace(".", "-")
+        bid = "identity-{}-{}".format(key, stamp)
+        path = self.backups / "{}.zip".format(bid)
+        meta = {
+            "id": bid, "kind": "identity", "host": host, "model": model,
+            "serial": (serial or "").strip().upper(),
+            "created": datetime.utcnow().isoformat(),
+            "changes": changes or {}, "info": info or {},
+        }
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+            if boardinfo_raw:
+                z.writestr("hw_boardinfo", boardinfo_raw)
+        return path
+
+    def list_identity_bundles(self):
+        """Identity bundles, newest first: [{file, path, serial, created, raw}]."""
+        import zipfile
+        out = []
+        for p in sorted(self.backups.glob("identity-*.zip"), reverse=True):
+            raw = ""
+            serial = ""
+            created = ""
+            try:
+                with zipfile.ZipFile(p) as z:
+                    raw = z.read("hw_boardinfo").decode("utf-8", "replace")
+                    meta = json.loads(z.read("meta.json").decode("utf-8", "replace"))
+                    serial = (meta.get("serial") or "").strip()
+                    created = (meta.get("created") or "")[:19]
+            except (OSError, ValueError, KeyError):
+                continue
+            out.append({"file": p.name, "path": str(p), "serial": serial,
+                        "created": created, "raw": raw})
+        return out
+
     # --- firmware archives (v0.10.0) ---
     def fw_dir(self):
         d = self.backups / "firmware"

@@ -455,7 +455,9 @@ class App:
         self.host_entry.grid(row=1, column=1, sticky="w", padx=(16, 0))
         ttk.Button(mid, text=cfg_i18n.I18n.t("conn_test"), command=self.conn_test).grid(row=2, column=1, sticky="w", padx=(16, 0))
         ttk.Button(mid, text=cfg_i18n.I18n.t("detect"), command=self.detect).grid(row=3, column=1, sticky="w", padx=(16, 0))
-        ttk.Button(mid, text=cfg_i18n.I18n.t("fw_backup_btn"), command=self.fw_backup).grid(row=6, column=1, sticky="w", padx=(16, 0))
+        # v0.18.0 — modem identity (MAC / ONT authentication serial)
+        ttk.Button(mid, text=cfg_i18n.I18n.t("identity_btn"), command=self.show_identity_dialog).grid(row=6, column=1, sticky="w", padx=(16, 0))
+        ttk.Button(mid, text=cfg_i18n.I18n.t("fw_backup_btn"), command=self.fw_backup).grid(row=7, column=1, sticky="w", padx=(16, 0))
 
         # v0.8.2 — LAN IP used in the TFTP commands ('auto' = resolve via the
         # modem route; manual pick for exotic multi-NIC setups).
@@ -1931,6 +1933,263 @@ class App:
             self._play("apply_success")
         except Exception as e:  # noqa: BLE001
             self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._play("apply_fail")
+
+    # ---------- modem identity: MAC / ONT serial (v0.18.0) ----------
+    def show_identity_dialog(self):
+        t = cfg_i18n.I18n.t
+        dlg = tk.Toplevel(self.root)
+        dlg.title(t("identity_title"))
+        dlg.geometry("720x520")
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        self._idstate = {"cur": None}
+
+        row = ttk.Frame(frm)
+        row.pack(fill="x")
+        ttk.Button(row, text=t("identity_read"), command=lambda: self.run_threaded(
+            lambda: self._identity_read(dlg, lbls, note))).pack(side="left")
+        note = ttk.Label(frm, text="", foreground="#0a6", wraplength=680, justify="left")
+        note.pack(fill="x", pady=(4, 8))
+        ttk.Separator(frm).pack(fill="x")
+        ttk.Label(frm, text=t("identity_current"), font=("", 10, "bold")).pack(anchor="w", pady=(6, 2))
+        lbls = {}
+        for key in ("model", "sw", "sn", "mac", "macs", "board_sn", "gpon_pwd"):
+            lbls[key] = ttk.Label(frm, text="—", wraplength=680, justify="left")
+            lbls[key].pack(anchor="w")
+        ttk.Separator(frm).pack(fill="x", pady=8)
+
+        ttk.Label(frm, text=t("identity_new_sn")).pack(anchor="w")
+        e_sn = ttk.Entry(frm, width=34)
+        e_sn.pack(anchor="w", pady=(2, 6))
+        ttk.Label(frm, text=t("identity_new_mac")).pack(anchor="w")
+        e_mac = ttk.Entry(frm, width=26)
+        e_mac.pack(anchor="w", pady=(2, 6))
+        pool_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(frm, text=t("identity_pool"), variable=pool_var).pack(anchor="w")
+
+        btns = ttk.Frame(frm)
+        btns.pack(anchor="w", pady=(12, 0))
+        ttk.Button(btns, text=t("identity_apply"), command=lambda: self._identity_apply(
+            dlg, e_sn.get().strip(), e_mac.get().strip(), pool_var.get())).pack(side="left")
+        ttk.Button(btns, text=t("identity_restore"),
+                   command=lambda: self._identity_restore_pick(dlg)).pack(side="left", padx=(10, 0))
+
+    def _identity_engine(self):
+        host = self.host_entry.get().strip()
+        model = self.current_model() or {}
+        return cfg_engine.Engine(host, model, log_cb=self.log)
+
+    def _identity_read(self, dlg, lbls, note):
+        t = cfg_i18n.I18n.t
+        try:
+            eng = self._identity_engine()
+            info = {}
+            try:
+                info = eng.detect()
+            except Exception:  # noqa: BLE001 — detect is a bonus for the display
+                pass
+            ident = eng.read_identity(work_dir=str(self.storage.base / "tmp"), info=info)
+            self._idstate["cur"] = ident
+
+            def ui():
+                lbls["model"].config(text="Model: {}   |   Firmware: {}".format(
+                    ident.get("model") or "?", ident.get("sw") or "?"))
+                lbls["sw"].config(text="ONT SN: {}   (label form: {})".format(
+                    ident.get("sn") or "?", ident.get("sn_form") or "-"))
+                lbls["sn"].config(text="Base MAC: {}   (source: {})".format(
+                    ident.get("mac") or "?", ident.get("mac_source") or "-"))
+                lbls["mac"].config(text=t("identity_macs_fmt").format(
+                    macs=", ".join(ident.get("macs") or []) or "-"))
+                lbls["macs"].config(text="{}: {} / {}".format(
+                    t("identity_board_sn"), ident.get("board_sn") or "-", ident.get("cbu_sn") or "-"))
+                lbls["board_sn"].config(text="{}: {}".format(
+                    t("identity_gpon_pwd"),
+                    t("identity_pwd_set") if ident.get("gpon_pwd_set") else t("identity_pwd_empty")))
+                lbls["gpon_pwd"].config(text="")
+                if ident.get("mode") == "read-only":
+                    note.config(text=t("identity_readonly_note"), foreground="#a60")
+                else:
+                    note.config(text="✓ " + (ident.get("raw_path") or ""), foreground="#0a6")
+                self._play("apply_success")
+            self.root.after(0, ui)
+        except Exception as e:  # noqa: BLE001
+            err = str(e)
+            self.log("✗ " + t("identity_read_failed").format(err=err))
+            self.root.after(0, lambda: note.config(
+                text=t("identity_read_failed").format(err=err), foreground="#c00"))
+            self._play("apply_fail")
+
+    def _identity_apply(self, dlg, new_sn, new_mac, include_pool):
+        t = cfg_i18n.I18n.t
+        if not new_sn and not new_mac:
+            messagebox.showinfo(t("identity_title"), t("identity_empty"))
+            return
+        cur = self._idstate.get("cur") if hasattr(self, "_idstate") else None
+        if not cur or not cur.get("raw_text"):
+            messagebox.showwarning(t("identity_title"),
+                                   t("identity_read") + " — " + t("identity_current"))
+            return
+        eng = self._identity_engine()
+        try:
+            sn_raw = cfg_engine.Engine.normalize_sn(new_sn) if new_sn else ""
+            mac_n = cfg_engine.Engine.normalize_mac(new_mac) if new_mac else ""
+        except cfg_engine.EngineError as e:
+            messagebox.showerror(t("identity_title"), str(e))
+            return
+        old_sn = cur.get("sn_form") or cur.get("sn") or "—"
+        old_mac = cur.get("mac") or "—"
+        if not messagebox.askyesno(t("identity_title"), t("identity_confirm").format(
+                old_sn=old_sn, new_sn=cfg_engine.Engine.sn_vendor_form(sn_raw) if sn_raw else old_sn,
+                old_mac=old_mac, new_mac=mac_n or old_mac,
+                host=self.host_entry.get().strip())):
+            return
+        dlg.destroy()
+        self.run_threaded(lambda: self._identity_apply_worker(new_sn, new_mac, include_pool))
+
+    def _identity_apply_worker(self, new_sn, new_mac, include_pool):
+        """Read → snapshot bundle → write → reboot ladder → verify."""
+        t = cfg_i18n.I18n.t
+        try:
+            eng = self._identity_engine()
+            host = self.host_entry.get().strip()
+            info = {}
+            try:
+                info = eng.detect()
+            except Exception:  # noqa: BLE001
+                pass
+            self.set_progress(5)
+            cur = eng.read_identity(work_dir=str(self.storage.base / "tmp"), info=info)
+            if cur.get("mode") == "read-only":
+                raise cfg_engine.EngineError(t("identity_unsupported"))
+            new_text = eng.build_identity_changes(cur.get("raw_text", ""),
+                                                  new_sn=new_sn, new_mac=new_mac,
+                                                  include_pool=include_pool)
+            sn_raw = cfg_engine.Engine.normalize_sn(new_sn) if new_sn else ""
+            mac_n = cfg_engine.Engine.normalize_mac(new_mac) if new_mac else ""
+            objs = cfg_engine.Engine.parse_boardinfo(new_text)
+            bundle = self.storage.save_identity_bundle(
+                host, info.get("model") or self.current_model().get("base_model", ""),
+                cur.get("sn") or "", cur.get("raw_text", ""),
+                changes={"sn": sn_raw, "mac": mac_n, "pool": include_pool},
+                info={"sw": info.get("sw", "")})
+            self.log("💾 identity snapshot: {} (restorable from this window)".format(bundle.name))
+            try:
+                self._upload_backup_online(str(bundle), host,
+                                           info.get("model") or "", serial=cur.get("sn") or "",
+                                           note="identity")
+            except Exception as ue:  # noqa: BLE001 — offline panel must not stop the change
+                self.log("ℹ online identity snapshot skipped: {}".format(ue))
+            self.set_progress(20)
+            res = eng.write_identity(new_text, wp_ip=self._selected_wp_ip(),
+                                     work_dir=str(self.storage.base / "tmp"), info=info)
+            self.log("⚡ " + t("identity_written_fmt").format(md5=(res.get("md5") or "")[:12]))
+            self.set_progress(30)
+            eng.flash()
+            back = eng.wait_for_reboot(log_cb=self.log,
+                                       progress_cb=lambda pct: self.set_progress(30 + pct * 55 // 100))
+            if not back:
+                raise cfg_engine.EngineError(t("no_reboot_back"))
+            self.set_progress(90)
+            ok, detail = eng.verify_identity({"sn": sn_raw, "mac": mac_n},
+                                             work_dir=str(self.storage.base / "tmp"))
+            self.set_progress(100)
+            if not ok:
+                self.log("✗ " + t("identity_verify_failed").format(
+                    sn=detail.get("sn") or "?", mac=detail.get("mac") or "?"))
+                self._play("apply_fail")
+                return
+            self.log("✔ " + t("identity_done_fmt").format(
+                sn=cfg_engine.Engine.sn_vendor_form(detail.get("sn") or ""),
+                mac=detail.get("mac") or "?"))
+            self._play("apply_success")
+        except Exception as e:  # noqa: BLE001
+            self.set_progress(0)
+            self.log("✗ {}: {}".format(t("failed"), e))
+            self._play("apply_fail")
+
+    def _identity_restore_pick(self, parent):
+        t = cfg_i18n.I18n.t
+        bundles = self.storage.list_identity_bundles()
+        if not bundles:
+            messagebox.showinfo(t("identity_restore_pick"), t("identity_no_bundles"))
+            return
+        dlg = tk.Toplevel(parent)
+        dlg.title(t("identity_restore_pick"))
+        dlg.geometry("660x320")
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        tree = ttk.Treeview(frm, columns=("file", "serial", "created"), show="headings", height=9)
+        for col, w in (("file", 330), ("serial", 150), ("created", 140)):
+            tree.heading(col, text=col)
+            tree.column(col, width=w)
+        tree.pack(fill="both", expand=True)
+        for b in bundles:
+            tree.insert("", "end", iid=b["file"], values=(b["file"], b["serial"], b["created"]))
+
+        def go():
+            sel = tree.selection()
+            if not sel:
+                return
+            fname = sel[0]
+            if not messagebox.askyesno(t("identity_restore_pick"), t("identity_restore_confirm").format(
+                    file=fname, host=self.host_entry.get().strip())):
+                return
+            dlg.destroy()
+            self.run_threaded(lambda: self._identity_restore_worker(fname))
+
+        ttk.Button(frm, text=t("identity_apply"), command=go).pack(anchor="w", pady=(8, 0))
+
+    def _identity_restore_worker(self, fname):
+        """Write the saved hw_boardinfo back (old SN/MAC) + reboot + verify."""
+        t = cfg_i18n.I18n.t
+        try:
+            bundles = {b["file"]: b for b in self.storage.list_identity_bundles()}
+            b = bundles.get(fname)
+            if not b or not b.get("raw"):
+                raise cfg_engine.EngineError("identity bundle unreadable: " + fname)
+            eng = self._identity_engine()
+            host = self.host_entry.get().strip()
+            info = {}
+            try:
+                info = eng.detect()
+            except Exception:  # noqa: BLE001
+                pass
+            self.set_progress(5)
+            cur = eng.read_identity(work_dir=str(self.storage.base / "tmp"), info=info)
+            if cur.get("mode") == "read-only":
+                raise cfg_engine.EngineError(t("identity_unsupported"))
+            objs = cfg_engine.Engine.parse_boardinfo(b["raw"])
+            self.storage.save_identity_bundle(
+                host, info.get("model") or "", cur.get("sn") or "",
+                cur.get("raw_text", ""), changes={"restore_of": fname},
+                info={"sw": info.get("sw", "")})
+            self.set_progress(20)
+            eng.write_identity(b["raw"], wp_ip=self._selected_wp_ip(),
+                               work_dir=str(self.storage.base / "tmp"), info=info)
+            self.set_progress(30)
+            eng.flash()
+            back = eng.wait_for_reboot(log_cb=self.log,
+                                       progress_cb=lambda pct: self.set_progress(30 + pct * 55 // 100))
+            if not back:
+                raise cfg_engine.EngineError(t("no_reboot_back"))
+            self.set_progress(90)
+            ok, detail = eng.verify_identity({"sn": objs.get("0x00000002", ""),
+                                              "mac": objs.get("0x0000000a", "")},
+                                             work_dir=str(self.storage.base / "tmp"))
+            self.set_progress(100)
+            if not ok:
+                self.log("✗ " + t("identity_verify_failed").format(
+                    sn=detail.get("sn") or "?", mac=detail.get("mac") or "?"))
+                self._play("apply_fail")
+                return
+            self.log("✔ " + t("identity_done_fmt").format(
+                sn=cfg_engine.Engine.sn_vendor_form(detail.get("sn") or ""),
+                mac=detail.get("mac") or "?"))
+            self._play("apply_success")
+        except Exception as e:  # noqa: BLE001
+            self.set_progress(0)
+            self.log("✗ {}: {}".format(t("failed"), e))
             self._play("apply_fail")
 
     # ---------- actions ----------

@@ -1961,6 +1961,297 @@ class Engine:
             progress_cb(100, "done")
         return True
 
+    # ---------- device identity: MAC / ONT serial (v0.18.0) ----------
+    # Where the identity lives: /mnt/jffs2/hw_boardinfo — a PLAIN-TEXT file on
+    # every V3R017+ family unit (research/nzt8120c/hw_boardinfo,
+    # research/hg8585l/hw_boardinfo):
+    #   obj 0x2  = GPON ONT SN (raw 16 hex, e.g. 48575443308EF8AD = 'HWTC'…)
+    #   obj 0xa  = base/br0 MAC
+    #   obj 0xc..0x13 = the 8 sequential LAN/WAN/SSID MACs (factory layout:
+    #                   pool[0] = obj 0x25 + 1, verified on two real units)
+    #   obj 0x25 = one more MAC slot (kept in the pool relation)
+    #   obj 0x3  = GPON auth password (device-encrypted — NEVER touched by the app)
+    # The identity is re-loaded from this file at every boot, so rewriting it
+    # and rebooting changes what the modem reports to the OLT (ONT
+    # authentication) and what LAN/WiFi clients see.
+    # HG8245H (V3R016) runs a WHITELISTED shell (no cat/tftp/cp/echo —
+    # research/HG8245H-RESEARCH.md §3) and its web API has no identity
+    # objects → the file is unreadable/unwritable there: READ-only via the
+    # CLI (display sn / ifconfig), WRITE requires Huawei's multicast
+    # burning tool.
+    BOARDINFO_PATH = "/mnt/jffs2/hw_boardinfo"
+    SN_OBJ = "0x00000002"
+    MAC_BASE_OBJ = "0x0000000a"
+    MAC_POOL_OBJS = ("0x0000000c", "0x0000000d", "0x0000000e", "0x0000000f",
+                     "0x00000010", "0x00000011", "0x00000012", "0x00000013")
+    MAC_EXTRA_OBJS = ("0x00000025",)
+    GPON_PWD_OBJ = "0x00000003"
+    IDENTITY_READONLY_MSG = (
+        "Identity change is NOT possible from software on this firmware "
+        "(HG8245H V3R016 family): the shell is a debug whitelist (no cat/tftp/"
+        "cp/echo) and the web API has no identity objects. Reading the current "
+        "MAC/ONT-SN still works. Writing needs Huawei's multicast burning tool.")
+
+    @staticmethod
+    def _obj_id_of(line):
+        m = re.match(r'\s*obj\.id\s*=\s*"(0x[0-9A-Fa-f]{8})"', line or "")
+        return m.group(1).lower() if m else None
+
+    @staticmethod
+    def parse_boardinfo(text):
+        """Parse /mnt/jffs2/hw_boardinfo → {obj_id_lower: value}. Accepts str
+        or bytes. Raises EngineError when the payload is not a readable text
+        boardinfo."""
+        if isinstance(text, (bytes, bytearray)):
+            text = bytes(text).decode("utf-8", "replace")
+        txt = (text or "").replace("\x00", "")
+        out = {}
+        for line in txt.splitlines():
+            oid = Engine._obj_id_of(line)
+            if not oid:
+                continue
+            m = re.search(r'obj\.value\s*=\s*"([^"]*)"', line)
+            if not m:
+                continue
+            out[oid] = m.group(1)
+        if "0x00000002" not in out or "0x0000000a" not in out:
+            raise EngineError(
+                "hw_boardinfo is not in the expected plain-text obj.id/obj.value "
+                "format (native/binary container?) — identity read/write is not "
+                "available on this unit")
+        return out
+
+    @staticmethod
+    def build_boardinfo(orig_text, changes):
+        """Rewrite obj.value on EXACTLY the requested obj.id lines; every other
+        byte of the file (layout, spacing, unknown objs) is preserved.
+        changes: {obj_id: new_value}. Raises EngineError for a missing obj."""
+        want = {k.lower(): v for k, v in (changes or {}).items()}
+        if not want:
+            raise EngineError("build_boardinfo: nothing to change")
+        if isinstance(orig_text, (bytes, bytearray)):
+            orig_text = bytes(orig_text).decode("utf-8", "replace")
+        lines = (orig_text or "").replace("\x00", "").splitlines(True)
+        seen = set()
+        out = []
+        for line in lines:
+            oid = Engine._obj_id_of(line)
+            if oid and oid in want:
+                m = re.match(r'(\s*obj\.id\s*=\s*"0x[0-9A-Fa-f]{8}"\s*;\s*obj\.value\s*=\s*)"[^"]*"(.*$)',
+                             line.rstrip("\r\n"))
+                if not m:
+                    raise EngineError("boardinfo line for {} has an unexpected layout".format(oid))
+                nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+                out.append('{0}"{1}"{2}{3}'.format(m.group(1), want[oid], m.group(2), nl))
+                seen.add(oid)
+            else:
+                out.append(line)
+        missing = sorted(set(want) - seen)
+        if missing:
+            raise EngineError("boardinfo does not contain obj id(s): {}".format(", ".join(missing)))
+        return "".join(out)
+
+    @staticmethod
+    def normalize_mac(raw):
+        """Accept AA:BB:CC:DD:EE:FF / AA-BB-… / AABBCCDDEEFF / aabb.ccdd.eeff."""
+        s = re.sub(r"[^0-9A-Fa-f]", "", str(raw or ""))
+        if len(s) != 12 or not re.match(r"^[0-9A-Fa-f]{12}$", s):
+            raise EngineError("invalid MAC address '{}' — expected 12 hex digits (AA:BB:CC:DD:EE:FF)".format(raw))
+        b = bytes.fromhex(s)
+        if b[0] & 1:
+            raise EngineError("invalid MAC address '{}' — the broadcast/multicast bit is set".format(raw))
+        return ":".join(format(x, "02X") for x in b)
+
+    @staticmethod
+    def mac_plus(mac, n):
+        b = bytearray(bytes.fromhex(mac.replace(":", "")))
+        v = (int.from_bytes(b, "big") + int(n)) & 0xFFFFFFFFFFFF
+        nb = v.to_bytes(6, "big")
+        return ":".join(format(x, "02X") for x in nb)
+
+    @staticmethod
+    def normalize_sn(raw):
+        """Normalize a GPON ONT serial to the raw 16-hex form stored in
+        hw_boardinfo obj 0x2. Accepts the raw form (485754435E05255F) and the
+        vendor form shown on the label / web UI (HWTC5E05255F — 4 letters +
+        8 hex)."""
+        s = re.sub(r"[\s:.\-]", "", str(raw or "")).upper()
+        if re.match(r"^[0-9A-F]{16}$", s):
+            return s
+        if re.match(r"^[A-Z]{4}[0-9A-F]{8}$", s):
+            vendor = "".join(format(ord(c), "02X") for c in s[:4])
+            return vendor + s[4:]
+        raise EngineError(
+            "invalid ONT serial '{}' — expected 16 hex digits (48575443…) or the "
+            "vendor form like HWTC5E05255F".format(raw))
+
+    @staticmethod
+    def sn_vendor_form(sn_raw):
+        """16-hex → 'HWTC…' label form (best effort; non-ASCII bytes kept hex)."""
+        try:
+            raw = bytes.fromhex(sn_raw)
+        except (ValueError, TypeError):
+            return sn_raw or ""
+        if len(raw) != 8:
+            return sn_raw
+        head = raw[:4]
+        txt = "".join(chr(c) if 0x41 <= c <= 0x5A else "" for c in head)
+        return (txt + raw[4:].hex().upper()) if txt else sn_raw
+
+    def identity_mode(self, info=None):
+        """'full' = boardinfo readable/writable (V3R017+ family),
+        'read-only' = whitelisted-shell firmware (HG8245H V3R016 family)."""
+        name = (info or {}).get("model") or self.model.get("base_model") or ""
+        return "read-only" if self._is_web_set_model(name) else "full"
+
+    def read_identity(self, work_dir=None, info=None):
+        """Read the current device identity. Full mode parses the real
+        /mnt/jffs2/hw_boardinfo; read-only mode degrades to CLI sources.
+        Returns {mode, sn, sn_form, mac, macs, board_sn, cbu_sn, gpon_pwd_set,
+        raw_text, raw_path, model, sw}."""
+        mode = self.identity_mode(info)
+        out = {"mode": mode, "sn": "", "sn_form": "", "mac": "", "macs": [],
+               "board_sn": "", "cbu_sn": "", "gpon_pwd_set": False,
+               "raw_text": "", "raw_path": "", "model": (info or {}).get("model", ""),
+               "sw": (info or {}).get("sw", "")}
+        if mode == "read-only":
+            self.log("identity: whitelisted-shell firmware — CLI read (no boardinfo access)")
+            det = self.detect()
+            out.update(sn=det.get("serial", ""), sn_form=self.sn_vendor_form(det.get("serial", "")),
+                       model=det.get("model", ""), sw=det.get("sw", ""))
+            t = self._open(shell=True)
+            try:
+                for ifc in ("br0", "wan0"):
+                    txt = t.run("ifconfig {}".format(ifc))
+                    m = re.search(r"HWaddr\s+([0-9A-Fa-f:]{17})", txt)
+                    if m:
+                        out["mac"] = self.normalize_mac(m.group(1))
+                        out["mac_source"] = "ifconfig {}".format(ifc)
+                        break
+                else:
+                    out["mac_source"] = ""
+            finally:
+                t.close()
+            return out
+        t = self._open(shell=True)
+        try:
+            self.ensure_config_partition(t)
+            text = t.run("cat {}".format(self.BOARDINFO_PATH))
+        finally:
+            t.close()
+        objs = self.parse_boardinfo(text)
+        sn = (objs.get(self.SN_OBJ) or "").upper()
+        out.update(raw_text=text.replace("\r", ""),
+                   sn=sn, sn_form=self.sn_vendor_form(sn),
+                   mac=(objs.get(self.MAC_BASE_OBJ) or ""),
+                   macs=[objs.get(o, "") for o in self.MAC_POOL_OBJS],
+                   board_sn=objs.get("0x00000007", ""), cbu_sn=objs.get("0x00000008", ""),
+                   gpon_pwd_set=bool(objs.get(self.GPON_PWD_OBJ)),
+                   mac_source="hw_boardinfo obj 0xa")
+        if work_dir:
+            try:
+                os.makedirs(work_dir, exist_ok=True)
+                path = os.path.join(work_dir, "boardinfo-{}-{}.bin".format(
+                    sn or "nosn", int(time.time() * 1000) % 100000000))
+                with open(path, "w", encoding="utf-8", newline="") as f:
+                    f.write(text.replace("\x00", ""))
+                out["raw_path"] = path
+            except OSError as e:
+                self.log("identity: local boardinfo copy failed (non-critical): {}".format(e))
+        return out
+
+    @staticmethod
+    def build_identity_changes(current_text, new_sn="", new_mac="", include_pool=True):
+        """Build the obj→value change set for the requested SN/MAC.
+        MAC scheme (matches the factory layout of the field units):
+        obj 0xa = the new MAC; pool 0xc..0x13 = MAC+1..MAC+8; obj 0x25 = MAC
+        (so the factory relation obj0x25+1 = pool[0] is preserved)."""
+        changes = {}
+        if new_sn:
+            changes[Engine.SN_OBJ] = Engine.normalize_sn(new_sn)
+        if new_mac:
+            mac = Engine.normalize_mac(new_mac)
+            changes[Engine.MAC_BASE_OBJ] = mac
+            if include_pool:
+                have = set()
+                try:
+                    have = set(Engine.parse_boardinfo(current_text).keys())
+                except EngineError:
+                    pass  # build_boardinfo will raise the precise error below
+                for i, oid in enumerate(Engine.MAC_POOL_OBJS, start=1):
+                    if oid in have or not have:
+                        changes[oid] = Engine.mac_plus(mac, i)
+                for oid in Engine.MAC_EXTRA_OBJS:
+                    if oid in have or not have:
+                        changes[oid] = mac
+        if not changes:
+            raise EngineError("identity: nothing to change — enter an ONT serial and/or a MAC")
+        return Engine.build_boardinfo(current_text, changes)
+
+    def write_identity(self, new_text, wp_ip=None, work_dir=None, info=None):
+        """Push the rewritten boardinfo to the modem (family TFTP+cp write
+        path), verify on-flash md5, sync. NO reboot here — the caller runs
+        engine.flash() + wait_for_reboot() then verify_identity()."""
+        if self.identity_mode(info) == "read-only":
+            raise EngineError(self.IDENTITY_READONLY_MSG)
+        import hashlib
+        local = os.path.join(work_dir, "boardinfo-new-{}.bin".format(int(time.time() * 1000) % 100000000))
+        with open(local, "w", encoding="utf-8", newline="") as f:
+            f.write(new_text.replace("\x00", ""))
+        want_md5 = hashlib.md5(new_text.replace("\x00", "").encode("utf-8")).hexdigest()
+        t = self._open(shell=True)
+        try:
+            self.ensure_config_partition(t)
+            self._tftp_round(t, "send", local, wp_ip, "identity-push",
+                             lambda r: "tftp -g -l /var/hw_boardinfo_new -r {} {} {}".format(
+                                 r, wp_ip, self.tftp_port))
+            got = t.run("md5sum /var/hw_boardinfo_new")
+            m = re.search(r"\b([0-9a-fA-F]{32})\b", got)
+            if not m or m.group(1).lower() != want_md5:
+                t.run("rm -f /var/hw_boardinfo_new")
+                raise EngineError("pushed boardinfo md5 mismatch on /var — write aborted (nothing changed on the modem)")
+            t.run("cp /var/hw_boardinfo_new {}".format(self.BOARDINFO_PATH))
+            t.run("sync")
+            back = t.run("md5sum {}".format(self.BOARDINFO_PATH))
+            m2 = re.search(r"\b([0-9a-fA-F]{32})\b", back)
+            if not m2 or m2.group(1).lower() != want_md5:
+                raise EngineError(
+                    "on-flash boardinfo md5 mismatch — the write did not stick; "
+                    "do NOT reboot, retry the identity apply")
+            t.run("rm -f /var/hw_boardinfo_new")
+            self.log("identity: boardinfo rewritten + on-flash md5 verified ({})".format(want_md5[:12]))
+            return {"md5": want_md5, "local_path": local}
+        finally:
+            t.close()
+
+    def verify_identity(self, expect, work_dir=None):
+        """Post-reboot truth: re-read the identity from the device and compare
+        with what was requested. Returns (ok, detail)."""
+        got = self.read_identity(work_dir=work_dir)
+        detail = {"mode": got.get("mode"), "sn": got.get("sn"), "mac": got.get("mac")}
+        ok = True
+        try:
+            want_sn = Engine.normalize_sn(expect.get("sn") or "")
+        except EngineError:
+            want_sn = (expect.get("sn") or "").strip().upper()
+        if want_sn:
+            ok = ok and got.get("sn", "").upper() == want_sn
+            if got.get("mode") == "full":
+                try:
+                    det = self.detect()
+                    if det.get("serial") and det.get("serial", "").upper() != want_sn:
+                        ok = False
+                        detail["cli_sn"] = det.get("serial")
+                except EngineError as e:
+                    self.log("identity: CLI cross-check failed (boardinfo is authoritative): {}".format(e))
+        try:
+            want_mac = Engine.normalize_mac(expect.get("mac") or "")
+        except EngineError:
+            want_mac = (expect.get("mac") or "").strip().upper()
+        if want_mac:
+            ok = ok and got.get("mac", "").upper() == want_mac
+        return ok, detail
+
 
 def group_is_cleared(grp_data):
     """v0.16.1 — True when EVERY value of a profile group (voice/lan/time/system)

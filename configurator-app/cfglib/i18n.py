@@ -226,6 +226,40 @@ _STRINGS = {
     "bridge_state_off": "off",
     "bridge_save": "Save & restart agent",
     "copied_fmt": "Copied: {text}",
+    # --- v0.18.0 — modem identity: MAC / ONT serial ---
+    "identity_btn": "Identity (MAC / ONT SN)",
+    "identity_title": "Modem identity — MAC / ONT authentication serial",
+    "identity_read": "Read current identity",
+    "identity_current": "Current identity",
+    "identity_new_sn": "New ONT serial (HWTC5E05255F or 485754435E05255F)",
+    "identity_new_mac": "New MAC (AA:BB:CC:DD:EE:FF)",
+    "identity_pool": "Also rewrite the 8-MAC pool (LAN/WAN/SSID → MAC+1…+8)",
+    "identity_apply": "Apply identity",
+    "identity_restore": "Restore a saved identity…",
+    "identity_empty": "Nothing to change — enter a new serial and/or MAC",
+    "identity_confirm": ("Change the modem identity?\n\nONT serial: {old_sn}  →  {new_sn}\n"
+                         "Base MAC:   {old_mac}  →  {new_mac}\n\nTarget modem: {host}\n\n"
+                         "WARNING: the ONT serial is what the OLT authenticates. If the new serial "
+                         "is not registered on the ISP side, the modem loses GPON service until the "
+                         "old serial is restored or the ISP registers the new one. The current "
+                         "identity is saved locally first and can be restored from this window.\n\nContinue?"),
+    "identity_written_fmt": "Identity written to flash (md5 {md5}) — rebooting the modem…",
+    "identity_done_fmt": "Identity applied and verified — serial {sn}, MAC {mac}",
+    "identity_verify_failed": ("Identity verification FAILED after reboot: got serial {sn} / MAC {mac}. "
+                               "The firmware may have kept the old identity — use 'Restore a saved identity' "
+                               "with the bundle created before the change."),
+    "identity_unsupported": "This firmware does not allow identity changes from software — read-only mode.",
+    "identity_readonly_note": "Read-only: this firmware (whitelisted shell) can report but not change its identity.",
+    "identity_read_failed": "Identity read failed: {err}",
+    "identity_gpon_pwd": "GPON password",
+    "identity_pwd_set": "set (device-encrypted — never displayed or changed)",
+    "identity_pwd_empty": "empty",
+    "identity_board_sn": "Board / CBU serial",
+    "identity_macs_fmt": "MAC pool: {macs}",
+    "identity_restore_pick": "Saved identity bundle",
+    "identity_no_bundles": "No saved identity bundles yet",
+    "identity_restore_confirm": ("Rewrite the modem identity from this bundle?\n\n{file}\n\n"
+                                 "Target modem: {host}\nThe current identity is backed up first.\n\nContinue?"),
 }
 
 

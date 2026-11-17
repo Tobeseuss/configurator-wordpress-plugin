@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.17.0", "app version is 0.17.0 (shown in the window title)")
+check(APP_VERSION == "0.18.0", "app version is 0.18.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.17.0", "نسخهٔ برنامه ۰.۱۷.۰ است")
+check(_ver21 == "0.18.0", "نسخهٔ برنامه ۰.۱۸.۰ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2908,9 +2908,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.17.0 (major bump: agent merged)
-check(APP_VERSION_32 == "0.17.0",
-      "v0.17.0: نسخهٔ اپ 0.17.0 است (ارتقای major — ادغام ایجنت)")
+# 32-g: version discipline — this build is 0.18.0 (identity feature)
+check(APP_VERSION_32 == "0.18.0",
+      "v0.18.0: نسخهٔ اپ 0.18.0 است (قابلیت هویت مودم)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2963,7 +2963,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.17.0" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.18.0" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3084,6 +3084,258 @@ _s33b.model_box._t = "NZT 8120C (Internet Box) (V3R017C10S120)"  # display still
 _cm33b = _C33.App.current_model(_s33b)
 check((_cm33b or {}).get("base_model") == "NZT-8120C",
       "v0.17.0: متنِ نمایانِ به‌روزنشده بر اندیسِ جابه‌جاشده می‌چربد (درایور اشتباه بی‌صدا ممکن نیست)")
+
+# ------------------------------------------------------------- v0.18.0 ---
+# === 34) v0.18.0 — modem identity: MAC / ONT authentication serial ===
+print("=== 34) v0.18.0 — device identity (hw_boardinfo: MAC / ONT SN) ===")
+
+import cfglib.engine as cfg_engine  # noqa: E402
+import hashlib  # noqa: E402
+
+# 34-a: parse the REAL boardinfo layout (excerpt of the NZT-8120C field unit,
+# research/nzt8120c/hw_boardinfo — same obj.id/obj.value grammar on all five models)
+_BI18 = (
+    'obj.id = "0x00000001" ; obj.value = "4";\r\n'
+    'obj.id = "0x00000002" ; obj.value = "48575443308EF8AD";\r\n'
+    'obj.id = "0x00000003" ; obj.value = "";\r\n'
+    'obj.id = "0x00000007" ; obj.value = "023MKUAGH1140356";\r\n'
+    'obj.id = "0x00000008" ; obj.value = "2150085117LDP6016079";\r\n'
+    'obj.id = "0x0000000a" ; obj.value = "D8:59:82:18:95:E6";\r\n'
+    'obj.id = "0x0000000b" ; obj.value = "00:00:00:00:00:0B";\r\n'
+    'obj.id = "0x0000000c" ; obj.value = "A4:C6:4F:6C:BF:D8";\r\n'
+    'obj.id = "0x0000000d" ; obj.value = "A4:C6:4F:6C:BF:D9";\r\n'
+    'obj.id = "0x0000000e" ; obj.value = "A4:C6:4F:6C:BF:DA";\r\n'
+    'obj.id = "0x0000000f" ; obj.value = "A4:C6:4F:6C:BF:DB";\r\n'
+    'obj.id = "0x00000010" ; obj.value = "A4:C6:4F:6C:BF:DC";\r\n'
+    'obj.id = "0x00000011" ; obj.value = "A4:C6:4F:6C:BF:DD";\r\n'
+    'obj.id = "0x00000012" ; obj.value = "A4:C6:4F:6C:BF:DE";\r\n'
+    'obj.id = "0x00000013" ; obj.value = "A4:C6:4F:6C:BF:DF";\r\n'
+    'obj.id = "0x00000025" ; obj.value = "A4:C6:4F:6C:BF:D7";\r\n'
+)
+_bi18 = cfg_engine.Engine.parse_boardinfo(_BI18)
+check(_bi18.get("0x00000002") == "48575443308EF8AD", "parse_boardinfo: سریال ONT از obj 0x2 خوانده شد")
+check(_bi18.get("0x0000000a") == "D8:59:82:18:95:E6", "parse_boardinfo: MAC پایه از obj 0xa خوانده شد")
+check(_bi18.get("0x00000025") == "A4:C6:4F:6C:BF:D7", "parse_boardinfo: obj 0x25 هم پارس می‌شود")
+try:
+    cfg_engine.Engine.parse_boardinfo(NATIVE_MAGIC + b"\x11" * 64)
+    check(False, "parse_boardinfo: محتویات باینری/native باید رد شود")
+except EngineError:
+    check(True, "parse_boardinfo: باینری/native → EngineError دوستانه")
+try:
+    cfg_engine.Engine.parse_boardinfo("garbage without obj lines")
+    check(False, "parse_boardinfo: متن بی‌ساختار باید رد شود")
+except EngineError:
+    check(True, "parse_boardinfo: متن بی‌ساختار → EngineError")
+
+# 34-b: SN normalization — raw hex and the vendor (label) form
+check(cfg_engine.Engine.normalize_sn("485754435E05255F") == "485754435E05255F",
+      "normalize_sn: فرم خام ۱۶hex دست‌نخورده می‌گذرد")
+check(cfg_engine.Engine.normalize_sn("hwtc5e05255f") == "485754435E05255F",
+      "normalize_sn: فرم برچسب HWTC… به hex سریال تبدیل می‌شود (HWTC=48575443)")
+check(cfg_engine.Engine.normalize_sn("HWTC 5E05 255F") == "485754435E05255F",
+      "normalize_sn: فاصله‌ها/خط‌تیره‌های وسط ورودی نادیده گرفته می‌شوند")
+for bad in ("12345", "HWTC5E05255", "5E05255FHWTC", "HWTCZZZZZZZZ"):
+    try:
+        cfg_engine.Engine.normalize_sn(bad)
+        check(False, "normalize_sn: '{}' باید رد شود".format(bad))
+    except EngineError:
+        check(True, "normalize_sn: ورود نامعتبر '{}' → EngineError".format(bad))
+check(cfg_engine.Engine.sn_vendor_form("485754435E05255F") == "HWTC5E05255F",
+      "sn_vendor_form: فرم برچسب از hex خام ساخته می‌شود")
+
+# 34-c: MAC normalization + arithmetic
+check(cfg_engine.Engine.normalize_mac("AA:BB:CC:DD:EE:F0") == "AA:BB:CC:DD:EE:F0", "normalize_mac: فرم کولون")
+check(cfg_engine.Engine.normalize_mac("aa-bb-cc-dd-ee-f1".upper()) == "AA:BB:CC:DD:EE:F1", "normalize_mac: فرم خط‌تیره")
+check(cfg_engine.Engine.normalize_mac("aabbccddeef2") == "AA:BB:CC:DD:EE:F2", "normalize_mac: فرم بدون جداکننده")
+check(cfg_engine.Engine.normalize_mac("aabb.ccdd.eef3") == "AA:BB:CC:DD:EE:F3", "normalize_mac: فرم سیسکویی")
+try:
+    cfg_engine.Engine.normalize_mac("01:00:5e:00:00:01")
+    check(False, "normalize_mac: MAC مالتی‌کست باید رد شود (بیت I/G روشن)")
+except EngineError:
+    check(True, "normalize_mac: MAC مالتی‌کست/برادکست → EngineError (قفل ضدخطای تایپ)")
+for bad in ("AA:BB:CC:DD:EE", "AA:BB:CC:DD:EE:GG", "AA:BB:CC:DD:EE:F0:11"):
+    try:
+        cfg_engine.Engine.normalize_mac(bad)
+        check(False, "normalize_mac: '{}' باید رد شود".format(bad))
+    except EngineError:
+        check(True, "normalize_mac: ورود نامعتبر '{}' → EngineError".format(bad))
+check(cfg_engine.Engine.mac_plus("AA:BB:CC:DD:EE:F0", 1) == "AA:BB:CC:DD:EE:F1", "mac_plus: +1")
+check(cfg_engine.Engine.mac_plus("AA:BB:CC:DD:EE:F0", 8) == "AA:BB:CC:DD:EE:F8", "mac_plus: +8 (استخر هشت‌تایی)")
+check(cfg_engine.Engine.mac_plus("FF:FF:FF:FF:FF:FF", 1) == "00:00:00:00:00:00", "mac_plus: سرریز با مدولو ۲^۴۸")
+check(cfg_engine.Engine.mac_plus("FF:FF:FF:FF:FF:F8", 8) == "00:00:00:00:00:00", "mac_plus: +8 روی مرز سرریز")
+
+# 34-d: build_boardinfo — byte-preserving rewrite of exactly the requested objs
+_new = cfg_engine.Engine.build_boardinfo(_BI18, {"0x00000002": "48575443AAAAAAAA"})
+check('obj.id = "0x00000002" ; obj.value = "48575443AAAAAAAA";' in _new,
+      "build_boardinfo: مقدار obj هدف جایگزین شد")
+check("48575443308EF8AD" not in _new, "build_boardinfo: مقدار قدیمی دیگر نیست")
+check('obj.id = "0x0000000a" ; obj.value = "D8:59:82:18:95:E6";' in _new,
+      "build_boardinfo: خطوط دست‌نخورده بایت‌به‌بایت می‌مانند")
+check(_new.count("\r\n") == _BI18.count("\r\n"), "build_boardinfo: ساختار/تعداد خطوط حفظ شده")
+try:
+    cfg_engine.Engine.build_boardinfo(_BI18, {"0x00000099": "x"})
+    check(False, "build_boardinfo: obj ناموجود باید رد شود")
+except EngineError:
+    check(True, "build_boardinfo: obj ناموجود → EngineError")
+try:
+    cfg_engine.Engine.build_boardinfo(_BI18, {})
+    check(False, "build_boardinfo: تغییر خالی باید رد شود")
+except EngineError:
+    check(True, "build_boardinfo: تغییر خالی → EngineError")
+
+# 34-e: build_identity_changes — the documented MAC scheme
+ENG18 = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "NZT-8120C"})
+_ch = cfg_engine.Engine.build_identity_changes(_BI18, new_sn="HWTC5E05255F", new_mac="AA:BB:CC:00:00:01")
+_o = cfg_engine.Engine.parse_boardinfo(_ch)
+check(_o["0x00000002"] == "485754435E05255F", "build_identity_changes: سریال جدید در obj 0x2")
+check(_o["0x0000000a"] == "AA:BB:CC:00:00:01", "build_identity_changes: MAC پایه در obj 0xa")
+check(_o["0x0000000c"] == "AA:BB:CC:00:00:02" and _o["0x00000013"] == "AA:BB:CC:00:00:09",
+      "build_identity_changes: استخر MAC = MAC+1…+8 (چیدمان کارخانه‌ای)")
+check(_o["0x00000025"] == "AA:BB:CC:00:00:01",
+      "build_identity_changes: رابطهٔ کارخانه‌ای obj0x25+1 = pool[0] حفظ می‌شود")
+_ch2 = cfg_engine.Engine.build_identity_changes(_BI18, new_mac="AA:BB:CC:00:00:01", include_pool=False)
+_o2 = cfg_engine.Engine.parse_boardinfo(_ch2)
+check(_o2["0x0000000c"] == "A4:C6:4F:6C:BF:D8", "build_identity_changes: بدون استخر → pool دست‌نخورده")
+check(_o2["0x00000002"] == "48575443308EF8AD", "build_identity_changes: بدون SN → سریال دست‌نخورده")
+try:
+    cfg_engine.Engine.build_identity_changes(_BI18)
+    check(False, "build_identity_changes: بدون ورودی باید رد شود")
+except EngineError:
+    check(True, "build_identity_changes: بدون SN و MAC → EngineError")
+
+# 34-f: capability matrix — HG8245H (whitelisted shell) is read-only
+ENG18RO = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "HG8245H"})
+check(ENG18.identity_mode() == "full", "identity_mode: خانوادهٔ V3R017+ → full")
+check(ENG18RO.identity_mode() == "read-only", "identity_mode: HG8245H (شل whitelist) → read-only")
+check(ENG18.identity_mode({"model": "HG8245"}) == "read-only",
+      "identity_mode: با info مدل‌گرفته هم برند HG8245 را می‌گیرد")
+try:
+    ENG18RO.write_identity(_BI18)
+    check(False, "write_identity روی read-only باید رد شود")
+except EngineError as e:
+    check("NOT possible from software" in str(e),
+          "write_identity روی HG8245H → پیام صریح burning-tool (بدون باز کردن تلنت)")
+
+# 34-g: write_identity on a full-mode engine — command sequence + md5 gates
+class _FT18(object):
+    def __init__(self, script):
+        self.script = script
+        self.cmds = []
+
+    def run(self, cmd, *a):
+        self.cmds.append(cmd)
+        for k, v in self.script.items():
+            if k in cmd:
+                return v
+        return "OK"
+
+    def close(self):
+        pass
+
+
+_new_text18 = cfg_engine.Engine.build_identity_changes(_BI18, new_sn="HWTC5E05255F", new_mac="AA:BB:CC:00:00:01")
+_md5_18 = hashlib.md5(_new_text18.encode("utf-8")).hexdigest()
+_script18 = {"md5sum /var/hw_boardinfo_new": "{}  /var/hw_boardinfo_new".format(_md5_18),
+             "md5sum /mnt/jffs2/hw_boardinfo": "{}  /mnt/jffs2/hw_boardinfo".format(_md5_18)}
+_ft18 = _FT18(_script18)
+ENG18._open = lambda shell=False, attempts=6: _ft18
+_pushed = {}
+ENG18._tftp_round = lambda telnet, mode, local_path, wp_ip, what, cb, attempts=2: _pushed.update(
+    mode=mode, local=local_path, what=what, cmd=cb("R18"))
+import tempfile as _tmp18
+_wd18 = _tmp18.mkdtemp(prefix="id18-")
+_res18 = ENG18.write_identity(_new_text18, wp_ip="192.168.100.56", work_dir=_wd18)
+check(_res18.get("md5") == _md5_18, "write_identity: md5 محلی/دستی بازگردانده شد")
+check(_pushed.get("mode") == "send" and "identity-push" in str(_pushed.get("what")),
+      "write_identity: فایل جدید با مسیر خانوادگی TFTP push می‌شود")
+check("tftp -g -l /var/hw_boardinfo_new -r R18 192.168.100.56 18990" in _pushed.get("cmd", ""),
+      "write_identity: فرمان tftp -g به /var/hw_boardinfo_new با wp_ip/پورت درست")
+check(any("cp /var/hw_boardinfo_new /mnt/jffs2/hw_boardinfo" == c for c in _ft18.cmds),
+      "write_identity: cp به مسیر واقعی boardinfo")
+check(any(c == "sync" for c in _ft18.cmds), "write_identity: sync بعد از cp")
+check(any("rm -f /var/hw_boardinfo_new" in c for c in _ft18.cmds),
+      "write_identity: فایل موقت /var پاک می‌شود")
+# md5 gate on /var — a corrupted transfer aborts BEFORE touching the real file
+_ft18b = _FT18({"md5sum /var/hw_boardinfo_new": "deadbeef" + "0" * 24 + "  /var/hw_boardinfo_new"})
+ENG18b = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "NZT-8120C"})
+ENG18b._open = lambda shell=False, attempts=6: _ft18b
+ENG18b._tftp_round = lambda *a, **k: None
+try:
+    ENG18b.write_identity(_new_text18, wp_ip="192.168.100.56", work_dir=_wd18)
+    check(False, "write_identity: md5 ناهمخوان /var باید رد شود")
+except EngineError as e:
+    check("nothing changed on the modem" in str(e),
+          "write_identity: ناهمخوانی md5 در /var → abort بی‌خط (فایل فلش دست نخورده)")
+check(any("cp /var/hw_boardinfo_new /mnt/jffs2/hw_boardinfo" == c for c in _ft18b.cmds) is False,
+      "write_identity: با md5 بد، cp هرگز اجرا نمی‌شود")
+# md5 gate on the on-flash file — the cp did not stick → do NOT reboot
+_ft18c = _FT18({"md5sum /var/hw_boardinfo_new": "{}  /var/hw_boardinfo_new".format(_md5_18),
+                "md5sum /mnt/jffs2/hw_boardinfo": "beefbeef" + "0" * 24 + "  /mnt/jffs2/hw_boardinfo"})
+ENG18c = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "NZT-8120C"})
+ENG18c._open = lambda shell=False, attempts=6: _ft18c
+ENG18c._tftp_round = lambda *a, **k: None
+try:
+    ENG18c.write_identity(_new_text18, wp_ip="192.168.100.56", work_dir=_wd18)
+    check(False, "write_identity: md5 ناهمخوان فلش باید رد شود")
+except EngineError as e:
+    check("do NOT reboot" in str(e), "write_identity: ناهمخوانی روی فلش → EngineError با هشدار do-NOT-reboot")
+
+# 34-h: read_identity — full mode parses the real file, read-only degrades to CLI
+_ft18d = _FT18({"cat /mnt/jffs2/hw_boardinfo": _BI18})
+ENG18d = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "NZT-8120C"})
+ENG18d._open = lambda shell=False, attempts=6: _ft18d
+ENG18d.detect = lambda: {"model": "NZT-8120C", "hw": "1746.A", "sw": "V3R017C10S120", "serial": "48575443308EF8AD", "raw": ""}
+_id18 = ENG18d.read_identity(work_dir=_wd18)
+check(_id18.get("mode") == "full" and _id18.get("sn") == "48575443308EF8AD",
+      "read_identity full: سریال از boardinfo واقعی")
+check(_id18.get("sn_form") == "HWTC308EF8AD", "read_identity full: فرم برچسب سریال هم ساخته می‌شود")
+check(_id18.get("mac") == "D8:59:82:18:95:E6" and len(_id18.get("macs") or []) == 8
+      and _id18["macs"][0] == "A4:C6:4F:6C:BF:D8" and _id18["macs"][1] == "A4:C6:4F:6C:BF:D9",
+      "read_identity full: MAC پایه + استخر (۸جایگاه) خوانده شد")
+check(bool(_id18.get("raw_path")) and os.path.exists(_id18.get("raw_path")),
+      "read_identity full: کپی محلی boardinfo ذخیره شد (نقطهٔ بازگردانی)")
+ENG18e = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "HG8245H"})
+ENG18e.detect = lambda: {"model": "HG8245", "hw": "130DC472", "sw": "V3R016C10S138", "serial": "485754435E05255F", "raw": ""}
+ENG18e._open = lambda shell=False, attempts=6: _FT18({"ifconfig br0": "br0       Link encap:Ethernet  HWaddr D8:59:82:18:95:E6"})
+_id18ro = ENG18e.read_identity()
+check(_id18ro.get("mode") == "read-only" and _id18ro.get("sn") == "485754435E05255F",
+      "read_identity read-only: سریال از CLI (display sn)")
+check(_id18ro.get("mac") == "D8:59:82:18:95:E6" and "br0" in _id18ro.get("mac_source", ""),
+      "read_identity read-only: MAC از ifconfig br0 (دستور whitelist)")
+
+# 34-i: verify_identity comparison logic
+ENG18f = cfg_engine.Engine("127.0.0.1", {"access": {}, "base_model": "NZT-8120C"})
+ENG18f.detect = lambda: {"serial": ""}  # no CLI cross-check noise in this unit test
+ENG18f.read_identity = lambda work_dir=None: {"mode": "full", "sn": "485754435E05255F", "mac": "AA:BB:CC:00:00:01"}
+ok18, _ = ENG18f.verify_identity({"sn": "HWTC5E05255F", "mac": "aa:bb:cc:00:00:01"})
+check(ok18, "verify_identity: تطبیق فرم برچسب سریال و MAC کوچک‌نویسی‌شده → ok")
+ENG18f.read_identity = lambda work_dir=None: {"mode": "full", "sn": "48575443308EF8AD", "mac": "D8:59:82:18:95:E6"}
+ok18b, det18 = ENG18f.verify_identity({"sn": "485754435E05255F", "mac": ""})
+check(not ok18b, "verify_identity: سریال قدیم در برابر انتظار → شکست صریح")
+
+# 34-j: identity bundles in storage
+import tempfile as _t18b
+_st18 = Storage(base=_t18b.mkdtemp(prefix="st18-"))
+_bp18 = _st18.save_identity_bundle("192.168.100.1", "NZT-8120C", "48575443308EF8AD", _BI18,
+                                   changes={"sn": "485754435E05255F"}, info={"sw": "V3R017C10S120"})
+check(_bp18.name.startswith("identity-48575443308EF8AD-"), "identity bundle: نام سریال‌دار")
+_l18 = _st18.list_identity_bundles()
+check(len(_l18) == 1 and _l18[0]["raw"].startswith("obj.id") and _l18[0]["serial"] == "48575443308EF8AD",
+      "identity bundle: فهرست + خواندن raw + سریال از meta")
+check(len(_st18.list_backups()) == 0, "identity bundle: در پنجرهٔ Backups (باندل‌های کانفیگ) ظاهر نمی‌شود")
+
+# 34-k: i18n + GUI wiring
+for key in ("identity_btn", "identity_title", "identity_read", "identity_apply", "identity_restore",
+            "identity_confirm", "identity_unsupported", "identity_verify_failed", "identity_done_fmt",
+            "identity_written_fmt", "identity_readonly_note", "identity_pool"):
+    check(key in _STRINGS, "i18n[en]: key '{}' defined".format(key))
+_fa18 = [c for c in "".join(_STRINGS.values()) if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
+check(not _fa18, "i18n: no Persian/Arabic characters in UI strings (English-only rule)")
+_app18 = (APP / "configurator.py").read_text(encoding="utf-8")
+check("show_identity_dialog" in _app18 and 't("identity_btn")' in _app18,
+      "GUI: دکمهٔ Identity به نوار اکشن وصل است")
+check("_identity_apply_worker" in _app18 and "verify_identity" in _app18,
+      "GUI: مسیر اعمال هویت با وریفای پس از ریبوت سیم‌کشی شده")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
