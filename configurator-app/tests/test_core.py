@@ -3191,8 +3191,8 @@ check(_o["0x00000002"] == "485754435E05255F", "build_identity_changes: سریا�
 check(_o["0x0000000a"] == "AA:BB:CC:00:00:01", "build_identity_changes: MAC پایه در obj 0xa")
 check(_o["0x0000000c"] == "AA:BB:CC:00:00:02" and _o["0x00000013"] == "AA:BB:CC:00:00:09",
       "build_identity_changes: استخر MAC = MAC+1…+8 (چیدمان کارخانه‌ای)")
-check(_o["0x00000025"] == "AA:BB:CC:00:00:01",
-      "build_identity_changes: رابطهٔ کارخانه‌ای obj0x25+1 = pool[0] حفظ می‌شود")
+check(_o["0x00000025"] == "AA:BB:CC:00:00:0A",
+      "build_identity_changes: obj0x25 = MAC+9 (کالیبره زنده روی واحد 485754437E3A9A6C)")
 _ch2 = cfg_engine.Engine.build_identity_changes(_BI18, new_mac="AA:BB:CC:00:00:01", include_pool=False)
 _o2 = cfg_engine.Engine.parse_boardinfo(_ch2)
 check(_o2["0x0000000c"] == "A4:C6:4F:6C:BF:D8", "build_identity_changes: بدون استخر → pool دست‌نخورده")

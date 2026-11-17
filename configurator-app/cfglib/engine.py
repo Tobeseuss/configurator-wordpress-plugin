@@ -1967,9 +1967,10 @@ class Engine:
     # research/hg8585l/hw_boardinfo):
     #   obj 0x2  = GPON ONT SN (raw 16 hex, e.g. 48575443308EF8AD = 'HWTC'…)
     #   obj 0xa  = base/br0 MAC
-    #   obj 0xc..0x13 = the 8 sequential LAN/WAN/SSID MACs (factory layout:
-    #                   pool[0] = obj 0x25 + 1, verified on two real units)
-    #   obj 0x25 = one more MAC slot (kept in the pool relation)
+    #   obj 0xc..0x13 = the 8 sequential LAN/WAN/SSID MACs (FACTORY layout,
+    #                   live-calibrated on unit 485754437E3A9A6C, 2026-11-17:
+    #                   pool = base+1..base+8 and obj 0x25 = base+9)
+    #   obj 0x25 = one more MAC slot (kept in the factory pool relation)
     #   obj 0x3  = GPON auth password (device-encrypted — NEVER touched by the app)
     # The identity is re-loaded from this file at every boot, so rewriting it
     # and rebooting changes what the modem reports to the OLT (ONT
@@ -2163,9 +2164,9 @@ class Engine:
     @staticmethod
     def build_identity_changes(current_text, new_sn="", new_mac="", include_pool=True):
         """Build the obj→value change set for the requested SN/MAC.
-        MAC scheme (matches the factory layout of the field units):
-        obj 0xa = the new MAC; pool 0xc..0x13 = MAC+1..MAC+8; obj 0x25 = MAC
-        (so the factory relation obj0x25+1 = pool[0] is preserved)."""
+        MAC scheme (factory layout, live-calibrated on unit
+        485754437E3A9A6C via the field bridge): obj 0xa = the new MAC;
+        pool 0xc..0x13 = MAC+1..MAC+8; obj 0x25 = MAC+9."""
         changes = {}
         if new_sn:
             changes[Engine.SN_OBJ] = Engine.normalize_sn(new_sn)
@@ -2183,7 +2184,7 @@ class Engine:
                         changes[oid] = Engine.mac_plus(mac, i)
                 for oid in Engine.MAC_EXTRA_OBJS:
                     if oid in have or not have:
-                        changes[oid] = mac
+                        changes[oid] = Engine.mac_plus(mac, len(Engine.MAC_POOL_OBJS) + 1)
         if not changes:
             raise EngineError("identity: nothing to change — enter an ONT serial and/or a MAC")
         return Engine.build_boardinfo(current_text, changes)
