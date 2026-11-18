@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>کتابچه جامع تلنت — Huawei RMD-11H</title>
+<style>
+body{font-family:Tahoma,Vazirmatn,sans-serif;background:#f5f7fa;color:#1f2937;margin:0;padding:24px;line-height:2;font-size:15px}
+.wrap{max-width:980px;margin:0 auto}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 22px;margin:14px 0}
+h1{color:#1d4ed8;font-size:26px}h2{color:#111827;border-bottom:2px solid #eef1f4;padding-bottom:6px;font-size:20px}h3{font-size:16px}
+code,pre{font-family:Consolas,'Courier New',monospace;direction:ltr;text-align:left;unicode-bidi:embed}
+pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.7}
+code{background:#eef2ff;padding:2px 6px;border-radius:4px}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #e5e7eb;padding:8px}
+th{background:#f3f4f6}
+.warn{background:#fef2f2;border-color:#fecaca}
+.ok{background:#ecfdf5;border-color:#a7f3d0}
+.note{background:#eff6ff;border-color:#bfdbfe}
+.badge{display:inline-block;background:#dbeafe;color:#1e40af;border-radius:999px;padding:1px 10px;font-size:12px;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>کتابچه جامع آموزش تلنت مودم Huawei RMD-11H</h1>
+<div class="card ok"><b>این کتابچه برای چه کسی است؟</b> برای کسی که مودم فیبر نوری <b>RMD-11H</b> (بازبرند EchoLife هوآوی، ترمینال GPON/EPON) را از داخل بشناسد و کارهای ممکن — از وضعیت نوری تا تغییر هویت دستگاه — را انجام دهد. دستورات این کتابچه <b>روی مودم واقعی از طریق پل میدانی راستی‌آزمایی شده‌اند</b> (۲۰۲۶-۱۱-۱۸، واحد آزمایشی سریال 485754437E3A9A6C).</div>
+
+<div class="card warn"><b>شناسنامه دستگاه (خروجی واقعی <code>display deviceInfo</code>):</b><br>
+<code>ModelName = RMD-11H</code> — توضیح کارخانه: <code>EchoLife RMD-11H GPON/EPON Terminal (CLASS B+/PX20+/PRODUCT ID:2150085308AGN1014014/CHIP:00070020160601)</code><br>
+سازنده: Technologies Co., Ltd + OUI <code>00259E</code> (هوآوی) — بنر تلنت: <code>Welcome Visiting Huawei Home Gateway</code><br>
+سخت‌افزار: <code>1746.A</code> (از <code>display version</code>) — فریمور: <code>V3R017C10S120</code> (main و standby یکسان)، uboot 2010.03، BusyBox 1.18.4<br>
+هسته: <code>Linux version 3.10.53-HULK2</code> — Cortex-A9</div>
+
+<div class="card"><b>۲) زنجیرهٔ دسترسی (تأیید زنده):</b>
+<pre>telnet 192.168.100.1        →  Login:  root   Password: admin
+WAP> su                     →  SU_WAP>        (بدون رمز)
+SU_WAP> shell               →  WAP(Dopra Linux) #   (BusyBox شل کامل)</pre>
+هشدار «Password is default value, please modify it!» در ورود بی‌خطر است.
+فرمان <code>display</code> فقط در پرامپت‌های WAP/SU_WAP موجود است (در شل «not found» می‌دهد).</div>
+
+<div class="card"><b>۳) فرمان‌های کلیدی:</b>
+<table>
+<tr><th>فرمان</th><th>محل</th><th>کار</th></tr>
+<tr><td><code>display deviceInfo</code></td><td>WAP&gt;</td><td>مدل/سریال برد/توضیح کارخانه</td></tr>
+<tr><td><code>display version</code></td><td>WAP&gt;</td><td>نسخهٔ سخت‌افزار و فریمور</td></tr>
+<tr><td><code>display sn</code></td><td>WAP&gt;</td><td>سریال ONT فعلی (احراز هویت GPON)</td></tr>
+<tr><td><code>ifconfig -a</code></td><td>شل</td><td>رابط‌های شبکه (br0/eth0/lan1..، بدون ath0)</td></tr>
+<tr><td><code>cat /mnt/jffs2/hw_boardinfo</code></td><td>شل</td><td>هویت دستگاه (سریال obj 0x2، MAC پایه obj 0xa، استخر MAC 0xc..0x13 و 0x25)</td></tr>
+<tr><td><code>tftp -g|-p</code></td><td>شل</td><td>دریافت/ارسال فایل (push کانفیگ و boardinfo)</td></tr>
+</table></div>
+
+<div class="card"><b>۴) تغییر هویت (MAC / سریال ONT) — اثبات کامل زنده:</b>
+<ul>
+<li>هویت در فایل متنی <code>/mnt/jffs2/hw_boardinfo</code> است: <code>obj.id = "0x00000002"</code> سریال ONT، <code>obj.id = "0x0000000a"</code> MAC پایه، <code>obj.id = "0x0000000c"…"0x00000013"</code> استخر ۸ MAC و <code>obj.id = "0x00000025"</code> MAC نهم (چیدمان کارخانه‌ای: pool = MAC+1…+9).</li>
+<li>مسیر نوشتن: ساخت فایل جدید روی PC → <code>tftp -g -l /var/hw_boardinfo_new -r &lt;name&gt; &lt;ip-PC&gt; 1069</code> → وریفای رفت‌وبرگشت (<code>tftp -p -l /var/hw_boardinfo_new …</code> و مقایسه md5 روی PC) → <code>cp /var/hw_boardinfo_new /mnt/jffs2/hw_boardinfo</code> → <code>sync</code> → وریفای فلش با pull دوباره → ریبوت.</li>
+<li>پس از بوت، <code>display sn</code> خود مودم سریال جدید را نشان می‌دهد؛ بازگردانی هم با همان مسیر و از snapshot خودکار برنامه انجام می‌شود.</li>
+<li class="warn"><b>هشدار:</b> سریال ONT همان چیزی است که OLT احراز هویت می‌کند؛ سریال ثبت‌نشده سرویس GPON را قطع می‌کند تا سریال قبلی برگردد یا اپراتور سریال جدید را ثبت کند.</li>
+<li class="note"><b>نکتهٔ مهم این فریمور:</b> busybox آن <b>md5sum ندارد</b> — وریفای یکپارچگی فقط با رفت‌وبرگشت TFTP و md5 سمت PC ممکن است (همان کاری که برنامهٔ Configrator از v0.18.1 انجام می‌دهد).</li>
+</ul></div>
+
+<div class="card note"><b>۵) وایفای و صوت:</b> این مدل <b>وایفای ندارد</b> (اثبات سه‌گانهٔ زنده: <code>ifconfig -a</code> بدون ath0، بدون دیمن وایفای، <code>display wlan basic</code> → ERROR::Command is not right). در عوض <b>پورت صوت (POTS)</b> دارد — دیمن voice فعال است؛ پروفایل پیش‌فرض یارا صوت را تنظیم نمی‌کند (طبق سیاست v0.16.1).</div>
+
+<div class="card"><b>۶) ریبوت:</b> <code>/sbin/reboot</code> اسکریپت شل است؛ اگر از شل بی‌اثر بود، فرمان OEM <code>reset</code> در پرامپت SU_WAP (بازراه‌اندازی برد) و در نهایت <code>busybox reboot -f</code> — برنامه خودش همین نردبان را اجرا می‌کند.</div>
+</div>
+</body>
+</html>

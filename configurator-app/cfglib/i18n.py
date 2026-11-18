@@ -233,6 +233,9 @@ _STRINGS = {
     "identity_current": "Current identity",
     "identity_new_sn": "New ONT serial (HWTC5E05255F or 485754435E05255F)",
     "identity_new_mac": "New MAC (AA:BB:CC:DD:EE:FF)",
+    # v0.19.0 — one-click valid random identity values
+    "identity_random_sn": "Random valid serial",
+    "identity_random_mac": "Random valid MAC",
     "identity_pool": "Also rewrite the 8-MAC pool (LAN/WAN/SSID → MAC+1…+8)",
     "identity_apply": "Apply identity",
     "identity_restore": "Restore a saved identity…",

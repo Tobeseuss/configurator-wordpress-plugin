@@ -1960,11 +1960,19 @@ class App:
         ttk.Separator(frm).pack(fill="x", pady=8)
 
         ttk.Label(frm, text=t("identity_new_sn")).pack(anchor="w")
-        e_sn = ttk.Entry(frm, width=34)
-        e_sn.pack(anchor="w", pady=(2, 6))
+        snrow = ttk.Frame(frm)
+        snrow.pack(anchor="w", fill="x")
+        e_sn = ttk.Entry(snrow, width=34)
+        e_sn.pack(side="left")
+        ttk.Button(snrow, text=t("identity_random_sn"),
+                   command=lambda: self._identity_set_entry(e_sn, "sn")).pack(side="left", padx=(8, 0))
         ttk.Label(frm, text=t("identity_new_mac")).pack(anchor="w")
-        e_mac = ttk.Entry(frm, width=26)
-        e_mac.pack(anchor="w", pady=(2, 6))
+        macrow = ttk.Frame(frm)
+        macrow.pack(anchor="w", fill="x")
+        e_mac = ttk.Entry(macrow, width=26)
+        e_mac.pack(side="left")
+        ttk.Button(macrow, text=t("identity_random_mac"),
+                   command=lambda: self._identity_set_entry(e_mac, "mac")).pack(side="left", padx=(8, 0))
         pool_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(frm, text=t("identity_pool"), variable=pool_var).pack(anchor="w")
 
@@ -1979,6 +1987,16 @@ class App:
         host = self.host_entry.get().strip()
         model = self.current_model() or {}
         return cfg_engine.Engine(host, model, log_cb=self.log)
+
+    def _identity_set_entry(self, entry, what):
+        """v0.19.0 — fill an identity-dialog entry with a VALID random value
+        (HWTC-prefixed ONT serial / locally-administered unicast MAC). The
+        normal Apply → confirm chain still runs, so nothing is written until
+        the operator accepts the old → new preview."""
+        val = cfg_engine.Engine.random_sn() if what == "sn" else cfg_engine.Engine.random_mac()
+        entry.delete(0, "end")
+        entry.insert(0, val)
+        self.log("🎲 {} → {}".format("random valid ONT serial" if what == "sn" else "random valid MAC", val))
 
     def _identity_read(self, dlg, lbls, note):
         t = cfg_i18n.I18n.t

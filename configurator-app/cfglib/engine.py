@@ -354,10 +354,15 @@ class Engine:
     # write path is the web `set.cgi` object API (cfglib/webcfg.py) instead of
     # the family's gzip+shell push. Verified live through the field bridge
     # (research/HG8245H-RESEARCH.md).
+    # v0.19.0 — RMD-11H (EchoLife rebrand of the HG8585L hardware) added:
+    # hw 1746.A / V3R017C10S120 (same build as HG8585L), NO WiFi (live probe
+    # 2026-11-18: no ath0, no wifi daemon, no wlan CLI) with POTS voice daemon,
+    # identity write path live-proven end-to-end on the field unit.
     BASELINES = {"HG8120C": "hg8120c_v3r018.xml.gz",
                  "ZG1200-E1": "zg1200e1_v3r017.xml.gz",
                  "NZT-8120C": "nzt8120c_v3r017.xml.gz",
                  "HG8585L": "hg8585l_v3r017.xml.gz",
+                 "RMD-11H": "hg8585l_v3r017.xml.gz",
                  "HG8245H": "hg8245h_v3r016.xml.gz"}
     # unknown-but-same-family models keep working off the family default
     # (all currently supported models share the Dopra/HULK2 IGD XML schema)
@@ -2098,6 +2103,26 @@ class Engine:
         head = raw[:4]
         txt = "".join(chr(c) if 0x41 <= c <= 0x5A else "" for c in head)
         return (txt + raw[4:].hex().upper()) if txt else sn_raw
+
+    # v0.19.0 — one-click "valid random" identity values for the identity dialog
+    @staticmethod
+    def random_sn():
+        """A VALID random ONT serial: the real HWTC vendor prefix (48575443
+        hex = 'HWTC', the prefix every Huawei GPON label carries) + 8 random
+        hex digits. Always passes normalize_sn and the OLT's vendor check."""
+        import random
+        return "48575443" + "".join(random.choice("0123456789ABCDEF") for _ in range(8))
+
+    @staticmethod
+    def random_mac():
+        """A VALID random MAC: locally-administered + unicast (bit 1 of the
+        first octet set, broadcast/multicast bit clear) — it can never collide
+        with an IEEE-registered OUI, yet passes normalize_mac and works on any
+        LAN. Used by the identity dialog's random buttons."""
+        import random
+        first = random.choice(("02", "06", "0A", "0E"))
+        rest = ["{:02X}".format(random.randint(0, 255)) for _ in range(5)]
+        return ":".join([first] + rest)
 
     def identity_mode(self, info=None):
         """'full' = boardinfo readable/writable (V3R017+ family),

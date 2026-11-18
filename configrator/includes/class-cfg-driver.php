@@ -132,6 +132,11 @@ class Configrator_Driver_Factory {
                 if ( false !== strpos( $model, 'HG8585' ) ) {
                         return new Configrator_Driver_HG8585L( $host, $ctx );
                 }
+                // v0.19.0 — RMD-11H (بازبرند EchoLife از سخت‌افزار HG8585L؛
+                // بدون وایفای، با POTS — کالیبراسیون زنده ۲۰۲۶-۱۱-۱۸).
+                if ( false !== strpos( $model, 'RMD-11H' ) || false !== strpos( $model, 'RMD11H' ) ) {
+                        return new Configrator_Driver_RMD11H( $host, $ctx );
+                }
                 // v0.15.0 — HG8245H (اولین مدل WiFiدار خانواده؛ شل whitelist → مسیر نوشتن وب).
                 if ( false !== strpos( $model, 'HG8245' ) ) {
                         return new Configrator_Driver_HG8245H( $host, $ctx );

@@ -476,6 +476,11 @@ class Configrator_Discovery {
                                 self::upsert_hg8245h_model();
                                 Configrator_Plugin::log( 'seed model HG8245H added (v0.15.0 migration)' );
                         }
+                        // مهاجرت v0.19.0 — مدل ششم (RMD-11H؛ بازبرند سخت‌افزار HG8585L).
+                        if ( ! Configrator_DB::get_model_by_base( 'RMD-11H' ) ) {
+                                self::upsert_rmd11h_model();
+                                Configrator_Plugin::log( 'seed model RMD-11H added (v0.19.0 migration)' );
+                        }
                         // مهاجرت v0.12.0 — گروه‌های صوت/LAN/زمان/سرویس‌ها به اسکیمای همهٔ مدل‌های
                         // موجود (seed و شناسایی‌شده) اضافه می‌شود؛ گروه‌های موجود دست‌نخورده می‌مانند.
                         self::migrate_v012_groups();
@@ -492,6 +497,7 @@ class Configrator_Discovery {
                 self::upsert_nzt8120c_model();
                 self::upsert_hg8585l_model();
                 self::upsert_hg8245h_model();
+                self::upsert_rmd11h_model();
         }
 
         /**
@@ -888,6 +894,60 @@ class Configrator_Discovery {
                         Configrator_Yara::ensure_default_profile( (int) $id );
                 } catch ( Exception $e ) {
                         Configrator_Plugin::log( 'yara default profile failed for HG8245H: ' . $e->getMessage() );
+                }
+        }
+
+        /**
+         * ساخت/به‌روزرسانی مدل seed ششم (RMD-11H) — بازبرند EchoLife از
+         * سخت‌افزار HG8585L؛ کالیبراسیون زندهٔ پل میدانی ۲۰۲۶-۱۱-۱۸ روی واحد
+         * واقعی 485754437E3A9A6C (research/HG8585L-RESEARCH.md هم‌خانواده).
+         */
+        private static function upsert_rmd11h_model() {
+                if ( Configrator_DB::get_model_by_base( 'RMD-11H' ) ) {
+                        return; // همین حالا موجود است — دست‌نخورده.
+                }
+                $tr069 = array(
+                        'EnableCWMP'                => '0',
+                        'URL'                       => 'http://yaraacs.tci.ir:7547',
+                        'Username'                  => 'yaraacs',
+                        'ConnectionRequestUsername' => 'yaraacs',
+                        'PeriodicInformInterval'    => '30',
+                );
+                $wans  = array(
+                        array( 'instance' => '1', 'type' => 'PPPoE', 'service' => 'INTERNET', 'vlan' => '800', 'pri' => '0', 'enable' => '1', 'user' => '' ),
+                        array( 'instance' => '2', 'type' => 'IP', 'service' => 'VOIP', 'vlan' => '700', 'pri' => '5', 'enable' => '1', 'user' => '' ),
+                );
+                $schema = self::build_schema( $tr069, $wans, false );
+                $docs   = self::build_docs(
+                        array( 'model' => 'RMD-11H', 'hw' => '1746.A', 'sw' => 'V3R017C10S120' ),
+                        $tr069,
+                        $wans,
+                        false
+                );
+                $docs .= "\n\n### ۷) نکته پلتفرم (کالیبراسیون زنده ۲۰۲۶-۱۱-۱۸)\n"
+                        . "- بازبرند EchoLife هوآوی: `display deviceInfo` → ModelName = RMD-11H، توضیح «EchoLife RMD-11H GPON/EPON Terminal (CLASS B+/PX20+/…)»، OUI 00259E، سخت‌افزار 1746.A، فریمور V3R017C10S120 — دقیقاً هم‌ساخت HG8585L؛ سریال نمونه آزمایشی 485754437E3A9A6C (پیشوند HWTC).\n"
+                        . "- **بدون وایفای** (اثبات زنده سه‌گانه: ifconfig -a بدون ath0، بدون دیمن وایفای، `display wlan basic` → ERROR::Command is not right) و در عوض **پورت صوت (POTS)** دارد (دیمن voice فعال) — مثل HG8585L تک‌پورت.\n"
+                        . "- دسترسی: telnet root/admin → WAP> → su (بی‌رمز) → shell — زنجیرهٔ معمول خانواده؛ مسیر نوشتن کانفیگ gzip همان خانواده.\n"
+                        . "- **تغییر هویت (MAC/سریال ONT) روی این مدل اثبات کامل شد** (v0.18.1): boardinfo متنی قابل نوشتن با وریفای رفت‌وبرگشت TFTP؛ busybox این فریمور md5sum ندارد.\n";
+
+                $id = Configrator_DB::save_model( array(
+                        'slug'          => 'rmd11h',
+                        'brand'         => 'Huawei',
+                        'base_model'    => 'RMD-11H',
+                        'display_name'  => 'Huawei RMD-11H (EchoLife GPON/EPON Terminal)',
+                        'wifi'          => 0,
+                        'engine'        => 'huawei_igd_xml',
+                        'config_main'   => '/mnt/jffs2/hw_ctree.xml',
+                        'config_backup' => '/mnt/jffs2/hw_ctree_bak.xml',
+                        'sw_hint'       => 'V3R017C10S120',
+                        'schema_json'   => $schema,
+                        'docs'          => $docs,
+                ) );
+                // پروفایل پیش‌فرض یارا بلافاصله (مثل جریان ذخیرهٔ مدل در AJAX).
+                try {
+                        Configrator_Yara::ensure_default_profile( (int) $id );
+                } catch ( Exception $e ) {
+                        Configrator_Plugin::log( 'yara default profile failed for RMD-11H: ' . $e->getMessage() );
                 }
         }
 

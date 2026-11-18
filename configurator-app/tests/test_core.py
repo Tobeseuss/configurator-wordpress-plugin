@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.18.1", "app version is 0.18.1 (shown in the window title)")
+check(APP_VERSION == "0.19.0", "app version is 0.19.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.18.1", "نسخهٔ برنامه ۰.۱۸.۱ است")
+check(_ver21 == "0.19.0", "نسخهٔ برنامه ۰.۱۹.۰ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2908,9 +2908,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.18.1 (identity write-path field fixes)
-check(APP_VERSION_32 == "0.18.1",
-      "v0.18.1: نسخهٔ اپ 0.18.1 است (فیکس‌های میدانی مسیر نوشتن هویت)")
+# 32-g: version discipline — this build is 0.19.0 (random identity buttons + RMD-11H)
+check(APP_VERSION_32 == "0.19.0",
+      "v0.19.0: نسخهٔ اپ 0.19.0 است (دکمه‌های رندوم + مدل RMD-11H)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2963,7 +2963,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.18.1" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.19.0" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3360,6 +3360,58 @@ check("show_identity_dialog" in _app18 and 't("identity_btn")' in _app18,
       "GUI: دکمهٔ Identity به نوار اکشن وصل است")
 check("_identity_apply_worker" in _app18 and "verify_identity" in _app18,
       "GUI: مسیر اعمال هویت با وریفای پس از ریبوت سیم‌کشی شده")
+
+# ------------------------------------------------------------- v0.19.0 ---
+# === 35) v0.19.0 — random valid identity values + RMD-11H model ===
+print("=== 35) v0.19.0 — random valid SN/MAC + RMD-11H in the model list ===")
+import re as _re19
+
+# 35-a: random_sn — valid, HWTC vendor prefix, passes normalize_sn, usable in the chain
+_rs18 = [cfg_engine.Engine.random_sn() for _ in range(30)]
+check(all(_re19.match(r"^48575443[0-9A-F]{8}$", s) for s in _rs18),
+      "random_sn: همیشه 48575443 (HWTC) + ۸ هگز")
+check(all(cfg_engine.Engine.normalize_sn(s) == s for s in _rs18),
+      "random_sn: خروجی از normalize_sn بی‌تغییر می‌گذرد")
+check(len(set(_rs18)) >= 28, "random_sn: تصادفی بودن (≥28 یکتا از ۳۰)")
+_sn18r = _rs18[0]
+_changed18r = cfg_engine.Engine.build_identity_changes(_BI18, new_sn=_sn18r)
+check(cfg_engine.Engine.parse_boardinfo(_changed18r)["0x00000002"] == _sn18r,
+      "random_sn: مستقیم در زنجیرهٔ تغییر هویت قابل استفاده است")
+
+# 35-b: random_mac — valid unicast + locally-administered, passes normalize_mac
+_rm18 = [cfg_engine.Engine.random_mac() for _ in range(30)]
+_b18r = [bytes.fromhex(m.replace(":", "")) for m in _rm18]
+check(all(not (b[0] & 1) for b in _b18r), "random_mac: بیت multicast صفر است (unicast مجاز)")
+check(all(b[0] & 0x02 for b in _b18r),
+      "random_mac: بیت locally-administered روشن است → هرگز با OUI واقعی IEEE تصادم نمی‌کند")
+check(all(cfg_engine.Engine.normalize_mac(m) == m for m in _rm18),
+      "random_mac: خروجی از normalize_mac بی‌تغییر می‌گذرد (فرم XX:XX:…)")
+check(len(set(_rm18)) >= 28, "random_mac: تصادفی بودن (≥28 یکتا از ۳۰)")
+_mac18r = _rm18[0]
+_changed18m = cfg_engine.Engine.build_identity_changes(_BI18, new_mac=_mac18r)
+_o18m = cfg_engine.Engine.parse_boardinfo(_changed18m)
+check(_o18m["0x0000000a"] == _mac18r
+      and _o18m["0x0000000c"] == cfg_engine.Engine.mac_plus(_mac18r, 1)
+      and _o18m["0x00000025"] == cfg_engine.Engine.mac_plus(_mac18r, 9),
+      "random_mac: مستقیم در زنجیرهٔ تغییر هویت (پایه + استخر + obj0x25) قابل استفاده است")
+
+# 35-c: RMD-11H in the app — baseline mapping (HG8585L hardware twin) + watcher matching
+check(cfg_engine.Engine.BASELINES.get("RMD-11H") == "hg8585l_v3r017.xml.gz",
+      "BASELINES: RMD-11H → درخت مرجع HG8585L (سخت‌افزار یکسان 1746.A/V3R017)")
+_eng18r = cfg_engine.Engine("192.168.100.1", {"access": {}, "base_model": "RMD-11H"})
+check(_eng18r.identity_mode({"model": "RMD-11H"}) == "full",
+      "identity_mode: RMD-11H (V3R017) → full (برخلاف HG8245H read-only)")
+from cfglib import watcher as _watcher19
+check(_watcher19.model_matches("RMD-11H", "RMD 11H (EchoLife GPON/EPON Terminal)"),
+      "watcher: فرم نمایشی «RMD 11H» و شناسایی «RMD-11H» یک مدل شمرده می‌شوند")
+
+# 35-d: random buttons wired in the dialog + i18n keys
+check("identity_random_sn" in _STRINGS and "identity_random_mac" in _STRINGS,
+      "i18n[en]: کلیدهای دکمه‌های رندوم تعریف شده‌اند")
+check('_identity_set_entry' in _app18 and 'random_sn' in _app18 and 'random_mac' in _app18,
+      "GUI: دکمه‌های رندوم سریال/MAC در پنجرهٔ هویت سیم‌کشی شده‌اند")
+check("Random valid serial" in _STRINGS["identity_random_sn"],
+      "i18n[en]: برچسب دکمهٔ سریال رندوم انگلیسی است (قانون single-language)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
