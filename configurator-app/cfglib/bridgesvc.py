@@ -128,7 +128,7 @@ def save_bridge_settings(st, storage_base=None):
 class EmbeddedBridge(threading.Thread):
     """Daemon-thread twin of cfg_agent.Agent: poll → run jobs → submit."""
 
-    def __init__(self, st, log_cb=None, storage_base=None, app_version="0.18.0"):
+    def __init__(self, st, log_cb=None, storage_base=None, app_version="0.18.1"):
         super().__init__(daemon=True, name="embedded-bridge")
         self.st = st
         self.log_cb = log_cb or (lambda m: None)

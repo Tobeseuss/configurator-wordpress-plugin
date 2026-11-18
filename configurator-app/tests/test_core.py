@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.18.0", "app version is 0.18.0 (shown in the window title)")
+check(APP_VERSION == "0.18.1", "app version is 0.18.1 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.18.0", "نسخهٔ برنامه ۰.۱۸.۰ است")
+check(_ver21 == "0.18.1", "نسخهٔ برنامه ۰.۱۸.۱ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2908,9 +2908,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.18.0 (identity feature)
-check(APP_VERSION_32 == "0.18.0",
-      "v0.18.0: نسخهٔ اپ 0.18.0 است (قابلیت هویت مودم)")
+# 32-g: version discipline — this build is 0.18.1 (identity write-path field fixes)
+check(APP_VERSION_32 == "0.18.1",
+      "v0.18.1: نسخهٔ اپ 0.18.1 است (فیکس‌های میدانی مسیر نوشتن هویت)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2963,7 +2963,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.18.0" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.18.1" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3235,45 +3235,69 @@ class _FT18(object):
 
 _new_text18 = cfg_engine.Engine.build_identity_changes(_BI18, new_sn="HWTC5E05255F", new_mac="AA:BB:CC:00:00:01")
 _md5_18 = hashlib.md5(_new_text18.encode("utf-8")).hexdigest()
-_script18 = {"md5sum /var/hw_boardinfo_new": "{}  /var/hw_boardinfo_new".format(_md5_18),
-             "md5sum /mnt/jffs2/hw_boardinfo": "{}  /mnt/jffs2/hw_boardinfo".format(_md5_18)}
-_ft18 = _FT18(_script18)
+_ft18 = _FT18({})
 ENG18._open = lambda shell=False, attempts=6: _ft18
-_pushed = {}
-ENG18._tftp_round = lambda telnet, mode, local_path, wp_ip, what, cb, attempts=2: _pushed.update(
-    mode=mode, local=local_path, what=what, cmd=cb("R18"))
+_good18 = _new_text18.replace("\x00", "").encode("utf-8")
+_calls18 = []
+
+
+def _rt18_factory(corrupt_what=()):
+    """Stub of _tftp_round for the v0.18.1 round-trip verification: mode recv
+    writes the transferred file locally — good bytes, or corrupted ones for the
+    given `what` names (simulates a damaged TFTP transfer)."""
+    def fn(telnet, mode, local_path, wp_ip, what, cb, attempts=2):
+        _calls18.append({"mode": mode, "what": what, "cmd": cb("R18")})
+        if mode == "recv":
+            data = _good18
+            if what in corrupt_what:
+                data = _good18[:-4] + b"XXXX"
+            with open(local_path, "wb") as fh:
+                fh.write(data)
+    return fn
+
+
 import tempfile as _tmp18
 _wd18 = _tmp18.mkdtemp(prefix="id18-")
+ENG18._tftp_round = _rt18_factory()
+_calls18.clear()
 _res18 = ENG18.write_identity(_new_text18, wp_ip="192.168.100.56", work_dir=_wd18)
 check(_res18.get("md5") == _md5_18, "write_identity: md5 محلی/دستی بازگردانده شد")
-check(_pushed.get("mode") == "send" and "identity-push" in str(_pushed.get("what")),
+_bywhat18 = {c["what"]: c for c in _calls18}
+check("identity-push" in _bywhat18 and _bywhat18["identity-push"]["mode"] == "send",
       "write_identity: فایل جدید با مسیر خانوادگی TFTP push می‌شود")
-check("tftp -g -l /var/hw_boardinfo_new -r R18 192.168.100.56 18990" in _pushed.get("cmd", ""),
+check("tftp -g -l /var/hw_boardinfo_new -r R18 192.168.100.56 18990" in _bywhat18.get("identity-push", {}).get("cmd", ""),
       "write_identity: فرمان tftp -g به /var/hw_boardinfo_new با wp_ip/پورت درست")
+check("identity-verify" in _bywhat18 and _bywhat18["identity-verify"]["mode"] == "recv",
+      "write_identity: وریفای رفت‌وبرگشت /var (busybox این خانواده md5sum ندارد)")
+check("tftp -p -l /var/hw_boardinfo_new -r R18 192.168.100.56 18990" in _bywhat18.get("identity-verify", {}).get("cmd", ""),
+      "write_identity: فرمان tftp -p رفت‌وبرگشت از /var/hw_boardinfo_new")
+check("identity-flash-verify" in _bywhat18 and _bywhat18["identity-flash-verify"]["mode"] == "recv",
+      "write_identity: وریفای رفت‌وبرگشت فلش بعد از cp")
+check("tftp -p -l /mnt/jffs2/hw_boardinfo -r R18 192.168.100.56 18990" in _bywhat18.get("identity-flash-verify", {}).get("cmd", ""),
+      "write_identity: فرمان tftp -p رفت‌وبرگشت از فلش واقعی boardinfo")
 check(any("cp /var/hw_boardinfo_new /mnt/jffs2/hw_boardinfo" == c for c in _ft18.cmds),
       "write_identity: cp به مسیر واقعی boardinfo")
 check(any(c == "sync" for c in _ft18.cmds), "write_identity: sync بعد از cp")
 check(any("rm -f /var/hw_boardinfo_new" in c for c in _ft18.cmds),
       "write_identity: فایل موقت /var پاک می‌شود")
-# md5 gate on /var — a corrupted transfer aborts BEFORE touching the real file
-_ft18b = _FT18({"md5sum /var/hw_boardinfo_new": "deadbeef" + "0" * 24 + "  /var/hw_boardinfo_new"})
+# corrupted /var round-trip — aborts BEFORE touching the real file
+_ft18b = _FT18({})
 ENG18b = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "NZT-8120C"})
 ENG18b._open = lambda shell=False, attempts=6: _ft18b
-ENG18b._tftp_round = lambda *a, **k: None
+ENG18b._tftp_round = _rt18_factory(corrupt_what=("identity-verify",))
 try:
     ENG18b.write_identity(_new_text18, wp_ip="192.168.100.56", work_dir=_wd18)
-    check(False, "write_identity: md5 ناهمخوان /var باید رد شود")
+    check(False, "write_identity: انتقال خراب /var باید رد شود")
 except EngineError as e:
     check("nothing changed on the modem" in str(e),
-          "write_identity: ناهمخوانی md5 در /var → abort بی‌خط (فایل فلش دست نخورده)")
+          "write_identity: ناهمخوانی رفت‌وبرگشت /var → abort بی‌خط (فایل فلش دست نخورده)")
 check(any("cp /var/hw_boardinfo_new /mnt/jffs2/hw_boardinfo" == c for c in _ft18b.cmds) is False,
-      "write_identity: با md5 بد، cp هرگز اجرا نمی‌شود")
-# md5 gate on the on-flash file — the cp did not stick → do NOT reboot
-_ft18c = _FT18({"md5sum /var/hw_boardinfo_new": "{}  /var/hw_boardinfo_new".format(_md5_18),
-                "md5sum /mnt/jffs2/hw_boardinfo": "beefbeef" + "0" * 24 + "  /mnt/jffs2/hw_boardinfo"})
+      "write_identity: با انتقال خراب، cp هرگز اجرا نمی‌شود")
+# corrupted on-flash round-trip — the cp did not stick → do NOT reboot
+_ft18c = _FT18({})
 ENG18c = cfg_engine.Engine("127.0.0.1", {"access": {"tftp_port": 18990}, "base_model": "NZT-8120C"})
 ENG18c._open = lambda shell=False, attempts=6: _ft18c
-ENG18c._tftp_round = lambda *a, **k: None
+ENG18c._tftp_round = _rt18_factory(corrupt_what=("identity-flash-verify",))
 try:
     ENG18c.write_identity(_new_text18, wp_ip="192.168.100.56", work_dir=_wd18)
     check(False, "write_identity: md5 ناهمخوان فلش باید رد شود")

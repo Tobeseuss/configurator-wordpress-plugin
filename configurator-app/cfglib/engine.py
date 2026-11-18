@@ -2191,36 +2191,53 @@ class Engine:
 
     def write_identity(self, new_text, wp_ip=None, work_dir=None, info=None):
         """Push the rewritten boardinfo to the modem (family TFTP+cp write
-        path), verify on-flash md5, sync. NO reboot here — the caller runs
-        engine.flash() + wait_for_reboot() then verify_identity()."""
+        path), verify by TFTP ROUND-TRIP + PC-side md5, sync. NO reboot here —
+        the caller runs engine.flash() + wait_for_reboot() then
+        verify_identity()."""
         if self.identity_mode(info) == "read-only":
             raise EngineError(self.IDENTITY_READONLY_MSG)
+        wp_ip = self.resolve_wp_ip(wp_ip)  # v0.18.1 — None (GUI "auto") never reached _tftp_round before
         import hashlib
         local = os.path.join(work_dir, "boardinfo-new-{}.bin".format(int(time.time() * 1000) % 100000000))
         with open(local, "w", encoding="utf-8", newline="") as f:
             f.write(new_text.replace("\x00", ""))
         want_md5 = hashlib.md5(new_text.replace("\x00", "").encode("utf-8")).hexdigest()
+
+        def _file_md5(path):
+            with open(path, "rb") as fh:
+                return hashlib.md5(fh.read()).hexdigest()
+
         t = self._open(shell=True)
         try:
             self.ensure_config_partition(t)
             self._tftp_round(t, "send", local, wp_ip, "identity-push",
                              lambda r: "tftp -g -l /var/hw_boardinfo_new -r {} {} {}".format(
                                  r, wp_ip, self.tftp_port))
-            got = t.run("md5sum /var/hw_boardinfo_new")
-            m = re.search(r"\b([0-9a-fA-F]{32})\b", got)
-            if not m or m.group(1).lower() != want_md5:
+            # v0.18.1 — integrity via TFTP round-trip + md5 computed on the PC:
+            # this family's busybox has NO md5sum applet (field-proven on the
+            # RMD-11H V3R017 2026-11-18 — the old on-modem md5sum check aborted
+            # every identity write with "md5sum: not found").
+            back_local = os.path.join(work_dir, "boardinfo-rtrip-{}.bin".format(
+                int(time.time() * 1000) % 100000000))
+            self._tftp_round(t, "recv", back_local, wp_ip, "identity-verify",
+                             lambda r: "tftp -p -l /var/hw_boardinfo_new -r {} {} {}".format(
+                                 r, wp_ip, self.tftp_port))
+            if _file_md5(back_local) != want_md5:
                 t.run("rm -f /var/hw_boardinfo_new")
-                raise EngineError("pushed boardinfo md5 mismatch on /var — write aborted (nothing changed on the modem)")
+                raise EngineError("pushed boardinfo round-trip md5 mismatch on /var — write aborted (nothing changed on the modem)")
             t.run("cp /var/hw_boardinfo_new {}".format(self.BOARDINFO_PATH))
             t.run("sync")
-            back = t.run("md5sum {}".format(self.BOARDINFO_PATH))
-            m2 = re.search(r"\b([0-9a-fA-F]{32})\b", back)
-            if not m2 or m2.group(1).lower() != want_md5:
+            flash_local = os.path.join(work_dir, "boardinfo-flash-{}.bin".format(
+                int(time.time() * 1000) % 100000000))
+            self._tftp_round(t, "recv", flash_local, wp_ip, "identity-flash-verify",
+                             lambda r: "tftp -p -l {} -r {} {} {}".format(
+                                 self.BOARDINFO_PATH, r, wp_ip, self.tftp_port))
+            if _file_md5(flash_local) != want_md5:
                 raise EngineError(
                     "on-flash boardinfo md5 mismatch — the write did not stick; "
                     "do NOT reboot, retry the identity apply")
             t.run("rm -f /var/hw_boardinfo_new")
-            self.log("identity: boardinfo rewritten + on-flash md5 verified ({})".format(want_md5[:12]))
+            self.log("identity: boardinfo rewritten + round-trip md5 verified on-flash ({})".format(want_md5[:12]))
             return {"md5": want_md5, "local_path": local}
         finally:
             t.close()
