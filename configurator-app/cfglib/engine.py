@@ -2295,6 +2295,149 @@ class Engine:
             ok = ok and got.get("mac", "").upper() == want_mac
         return ok, detail
 
+    # ---------- v0.20.0 — Device Info custom text (X_HW_ProductInfo) ----------
+    # The web 'Device Information' custom text lives in the config tree as
+    #     <X_HW_ProductInfo originalVersion="…" currentVersion="…"
+    #      customInfo="COMMON" customInfoDetail="common"/>
+    # (exactly one node per tree, every Dopra/HULK2 model of the fleet ships
+    # it with the factory value COMMON). Rewriting it is a config-tree write:
+    # the same gzip+shell push the profile apply uses, then a reboot — the
+    # device loads the tree into memory at boot, so the web page shows the
+    # new text only after it.
+    CUSTOM_INFO_MAX = 63
+    CUSTOM_INFO_DEFAULT = "COMMON"
+    CUSTOM_INFO_UNSUPPORTED = (
+        "custom info is not supported on this model yet (web-set firmware — "
+        "its shell has no readable config file; the write path needs its own "
+        "web-set research round)")
+
+    @classmethod
+    def _parse_custom_info(cls, xml):
+        """(customInfo, customInfoDetail) from the tree's X_HW_ProductInfo
+        node, or (None, None) when the node is absent. Attribute values are
+        XML-unescaped so the caller always sees the real text."""
+        from xml.sax.saxutils import unescape
+        m = re.search(r"<X_HW_ProductInfo\b[^>]*>", xml or "")
+        if not m:
+            return None, None
+
+        def attr(name):
+            a = re.search(name + r'="([^"]*)"', m.group(0))
+            return unescape(a.group(1), {"&quot;": '"'}) if a else ""
+        return attr("customInfo"), attr("customInfoDetail")
+
+    @classmethod
+    def _patch_custom_info(cls, xml, text):
+        """Rewrite customInfo/customInfoDetail on the single X_HW_ProductInfo
+        node. Empty text resets to the factory COMMON/common. Returns
+        (new_xml, final_text). Raises EngineError when the node is missing or
+        the text exceeds CUSTOM_INFO_MAX."""
+        text = " ".join(str(text or "").split())
+        if len(text) > cls.CUSTOM_INFO_MAX:
+            raise EngineError(
+                "custom info text is too long ({} > {} characters)".format(
+                    len(text), cls.CUSTOM_INFO_MAX))
+        info = text or cls.CUSTOM_INFO_DEFAULT
+        detail = info.lower()
+        from xml.sax.saxutils import escape
+        esc = escape(info, {'"': "&quot;"})
+        escd = escape(detail, {'"': "&quot;"})
+        m = re.search(r"<X_HW_ProductInfo\b[^>]*>", xml or "")
+        if not m:
+            raise EngineError("config tree has no X_HW_ProductInfo node — cannot set custom info")
+        tag = m.group(0)
+        if 'customInfo="' not in tag:
+            raise EngineError("X_HW_ProductInfo has no customInfo attribute to patch")
+        new_tag = re.sub(r'customInfo="[^"]*"', 'customInfo="{}"'.format(esc), tag)
+        new_tag = re.sub(r'customInfoDetail="[^"]*"', 'customInfoDetail="{}"'.format(escd), new_tag)
+        if 'customInfoDetail="' not in tag and new_tag == tag:
+            raise EngineError("X_HW_ProductInfo has no customInfoDetail attribute to patch")
+        return xml[:m.start()] + new_tag + xml[m.end():], info
+
+    def read_custom_info(self, wp_ip=None, work_dir=None):
+        """Current Device Info custom text — read from the REAL flash tree
+        (never the baseline). Returns {custom_info, detail, raw_path}."""
+        if self._is_web_set_model((self.model or {}).get("base_model", "")):
+            raise EngineError(self.CUSTOM_INFO_UNSUPPORTED)
+        wp_ip = self.resolve_wp_ip(wp_ip)
+        if work_dir is None:
+            import tempfile
+            work_dir = tempfile.mkdtemp(prefix="cfg-")
+        xml, raw, dest = self._read_config_xml(wp_ip, work_dir)
+        info, detail = self._parse_custom_info(xml)
+        if info is None:
+            raise EngineError("config tree has no X_HW_ProductInfo node")
+        return {"custom_info": info, "detail": detail, "raw_path": dest}
+
+    def set_custom_info(self, text, wp_ip=None, work_dir=None):
+        """Change the Device Info custom text: raw backups of both config
+        files first → patch X_HW_ProductInfo → gzip push → on-flash
+        validation. Does NOT reboot — the caller reboots (flash()) and
+        verifies, exactly like the profile-apply and identity flows."""
+        if self._is_web_set_model((self.model or {}).get("base_model", "")):
+            raise EngineError(self.CUSTOM_INFO_UNSUPPORTED)
+        wp_ip = self.resolve_wp_ip(wp_ip)
+        if work_dir is None:
+            import tempfile
+            work_dir = tempfile.mkdtemp(prefix="cfg-")
+        t = self._open(shell=True)
+        self.ensure_config_partition(t)
+        pulls = self._pull_both_configs(t, wp_ip, work_dir)
+        xml = None
+        for flash_file, raw_path, raw in pulls:
+            try:
+                xml = self._load_tree_from_raw(raw, flash_file)
+                break
+            except EngineError as e:
+                self.log("load {} failed (non-critical): {}".format(flash_file, e))
+        if xml is None:
+            bl = self._load_baseline((self.model or {}).get("base_model", ""))
+            if not bl:
+                raise EngineError(
+                    "config unreadable and no bundled baseline for this model — custom info not set")
+            xml = bl
+            self.log("ℹ config unreadable (device-native format) — patching the bundled baseline tree")
+        new_xml, final_text = self._patch_custom_info(xml, text)
+        new_gz = "{}/ci-{}.xml.gz".format(work_dir, int(time.time()))
+        with open(new_gz, "wb") as f:
+            f.write(gzip.compress(new_xml.encode("utf-8")))
+        self._tftp_round(t, "send", new_gz, wp_ip, "push",
+                         lambda r: "tftp -g -l /var/ci_new.xml.gz -r {} {} {}".format(
+                             r, wp_ip, self.tftp_port))
+        t.run("cp /mnt/jffs2/hw_ctree.xml /mnt/jffs2/hw_ctree_cfg_bak.gz")
+        t.run("cp /var/ci_new.xml.gz /mnt/jffs2/hw_ctree.xml")
+        t.run("sync")
+        validate = t.run("zcat /mnt/jffs2/hw_ctree.xml > /var/vchk.xml && wc -c /var/vchk.xml")
+        flash_ok = bool(re.search(r"\d{5,7}\s+/var", validate))
+        # v0.20.0 — content check: grep the value back OUT of the on-flash tree
+        # (busybox has no md5sum on this family; the size check alone cannot
+        # prove WHICH content landed). If the value is not on flash, the
+        # caller must not waste a reboot cycle.
+        from xml.sax.saxutils import escape
+        esc_grep = escape(final_text, {'"': "&quot;"})
+        content = t.run("zcat /mnt/jffs2/hw_ctree.xml | grep 'customInfo='")
+        content_ok = 'customInfo="{}"'.format(esc_grep) in content
+        if not content_ok:
+            self.log("on-flash content check: value NOT found ({})".format(content.strip()[:160] or "no match"))
+        t.close()
+        return {"text": final_text,
+                "raw_backups": [(ff, rp) for ff, rp, _ in pulls],
+                "flash_validated": flash_ok,
+                "flash_content_ok": content_ok}
+
+    def verify_custom_info(self, text, wp_ip=None, work_dir=None):
+        """Read the tree back after the reboot and compare customInfo with the
+        expected text. On native-format-after-boot builds (ZG1200-E1 law,
+        v0.11.0) the tree is not readable post-reboot — degrade to the same
+        'accepted at apply time' soft-pass instead of failing."""
+        try:
+            got = self.read_custom_info(wp_ip=wp_ip, work_dir=work_dir)
+        except NativeConfigError:
+            self.log("⚠ config tree is device-native after boot — custom info "
+                     "accepted at apply time (on-flash validation), not readable back")
+            return True, {"custom_info": text, "native_read": True}
+        return (str(got.get("custom_info") or "") == str(text)), got
+
 
 def group_is_cleared(grp_data):
     """v0.16.1 — True when EVERY value of a profile group (voice/lan/time/system)

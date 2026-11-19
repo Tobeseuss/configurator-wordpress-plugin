@@ -1954,7 +1954,7 @@ class App:
         ttk.Separator(frm).pack(fill="x")
         ttk.Label(frm, text=t("identity_current"), font=("", 10, "bold")).pack(anchor="w", pady=(6, 2))
         lbls = {}
-        for key in ("model", "sw", "sn", "mac", "macs", "board_sn", "gpon_pwd"):
+        for key in ("model", "sw", "sn", "mac", "macs", "board_sn", "gpon_pwd", "custom"):
             lbls[key] = ttk.Label(frm, text="—", wraplength=680, justify="left")
             lbls[key].pack(anchor="w")
         ttk.Separator(frm).pack(fill="x", pady=8)
@@ -1975,6 +1975,17 @@ class App:
                    command=lambda: self._identity_set_entry(e_mac, "mac")).pack(side="left", padx=(8, 0))
         pool_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(frm, text=t("identity_pool"), variable=pool_var).pack(anchor="w")
+
+        # v0.20.0 — Device Info custom text (X_HW_ProductInfo.customInfo)
+        ttk.Separator(frm).pack(fill="x", pady=(8, 2))
+        ttk.Label(frm, text=t("custominfo_label"), font=("", 10, "bold")).pack(anchor="w", pady=(2, 2))
+        cirow = ttk.Frame(frm)
+        cirow.pack(anchor="w", fill="x")
+        e_ci = ttk.Entry(cirow, width=40)
+        e_ci.pack(side="left")
+        ttk.Button(cirow, text=t("custominfo_apply"),
+                   command=lambda: self._custominfo_apply(dlg, e_ci.get().strip())).pack(
+                       side="left", padx=(8, 0))
 
         btns = ttk.Frame(frm)
         btns.pack(anchor="w", pady=(12, 0))
@@ -2009,6 +2020,13 @@ class App:
                 pass
             ident = eng.read_identity(work_dir=str(self.storage.base / "tmp"), info=info)
             self._idstate["cur"] = ident
+            # v0.20.0 — current Custom Info (bonus display; non-critical)
+            ci = None
+            ci_err = ""
+            try:
+                ci = eng.read_custom_info(work_dir=str(self.storage.base / "tmp"))
+            except Exception as ce:  # noqa: BLE001 — web-set models / unreadable tree
+                ci_err = str(ce)
 
             def ui():
                 lbls["model"].config(text="Model: {}   |   Firmware: {}".format(
@@ -2025,6 +2043,13 @@ class App:
                     t("identity_gpon_pwd"),
                     t("identity_pwd_set") if ident.get("gpon_pwd_set") else t("identity_pwd_empty")))
                 lbls["gpon_pwd"].config(text="")
+                if ci:
+                    self._idstate["ci"] = ci.get("custom_info") or ""
+                    lbls["custom"].config(text="Custom Info: {}   (detail: {})".format(
+                        ci.get("custom_info") or "?", ci.get("detail") or "-"))
+                else:
+                    self._idstate["ci"] = None
+                    lbls["custom"].config(text="Custom Info: — {}".format(ci_err))
                 if ident.get("mode") == "read-only":
                     note.config(text=t("identity_readonly_note"), foreground="#a60")
                 else:
@@ -2120,6 +2145,60 @@ class App:
             self.log("✔ " + t("identity_done_fmt").format(
                 sn=cfg_engine.Engine.sn_vendor_form(detail.get("sn") or ""),
                 mac=detail.get("mac") or "?"))
+            self._play("apply_success")
+        except Exception as e:  # noqa: BLE001
+            self.set_progress(0)
+            self.log("✗ {}: {}".format(t("failed"), e))
+            self._play("apply_fail")
+
+    def _custominfo_apply(self, dlg, new_text):
+        """v0.20.0 — confirm, then change the Device Info custom text."""
+        t = cfg_i18n.I18n.t
+        ci_cur = (self._idstate.get("ci") if hasattr(self, "_idstate") else None)
+        if ci_cur is None:
+            messagebox.showwarning(t("custominfo_title"), t("custominfo_need_read"))
+            return
+        if len(new_text) > cfg_engine.Engine.CUSTOM_INFO_MAX:
+            messagebox.showerror(t("custominfo_title"),
+                                 t("custominfo_toolong_fmt").format(max=cfg_engine.Engine.CUSTOM_INFO_MAX))
+            return
+        new_disp = new_text if new_text else "{} (factory default)".format(cfg_engine.Engine.CUSTOM_INFO_DEFAULT)
+        if not messagebox.askyesno(t("custominfo_title"), t("custominfo_confirm").format(
+                old=ci_cur or "—", new=new_disp, host=self.host_entry.get().strip())):
+            return
+        self.run_threaded(lambda: self._custominfo_apply_worker(new_text))
+
+    def _custominfo_apply_worker(self, new_text):
+        """v0.20.0 — raw backups + patch + push (engine) → reboot ladder → verify."""
+        t = cfg_i18n.I18n.t
+        try:
+            eng = self._identity_engine()
+            self.set_progress(5)
+            res = eng.set_custom_info(new_text, wp_ip=self._selected_wp_ip(),
+                                      work_dir=str(self.storage.base / "tmp"))
+            if not res.get("flash_content_ok"):
+                raise cfg_engine.EngineError(
+                    "on-flash content check failed — the custom info value did not land on the modem; not rebooting")
+            vparts = ["on-flash validation OK" if res.get("flash_validated") else "validation unclear",
+                      "content check OK" if res.get("flash_content_ok") else "content check unclear"]
+            self.log("⚡ " + t("custominfo_written_fmt").format(validate=", ".join(vparts)))
+            self.set_progress(30)
+            eng.flash()
+            back = eng.wait_for_reboot(log_cb=self.log,
+                                       progress_cb=lambda pct: self.set_progress(30 + pct * 55 // 100))
+            if not back:
+                raise cfg_engine.EngineError(t("no_reboot_back"))
+            self.set_progress(90)
+            expected = res.get("text") or cfg_engine.Engine.CUSTOM_INFO_DEFAULT
+            ok, detail = eng.verify_custom_info(expected, work_dir=str(self.storage.base / "tmp"))
+            self.set_progress(100)
+            if not ok:
+                self.log("✗ " + t("custominfo_verify_failed").format(
+                    got=(detail or {}).get("custom_info") or "?"))
+                self._play("apply_fail")
+                return
+            self.log("✔ " + t("custominfo_done_fmt").format(text=expected))
+            self._idstate["ci"] = expected
             self._play("apply_success")
         except Exception as e:  # noqa: BLE001
             self.set_progress(0)

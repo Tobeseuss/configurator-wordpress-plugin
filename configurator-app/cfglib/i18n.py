@@ -259,6 +259,21 @@ _STRINGS = {
     "identity_pwd_empty": "empty",
     "identity_board_sn": "Board / CBU serial",
     "identity_macs_fmt": "MAC pool: {macs}",
+    # --- v0.20.0 — Device Info custom text (X_HW_ProductInfo.customInfo) ---
+    "custominfo_title": "Custom Info",
+    "custominfo_label": ("Custom Info — device information text (shown on the modem's Device "
+                         "Information page, factory default: COMMON)"),
+    "custominfo_apply": "Apply Custom Info",
+    "custominfo_need_read": "Read the current identity first (button above) — the confirm dialog needs the current Custom Info value.",
+    "custominfo_toolong_fmt": "Custom Info text is too long — maximum {} characters",
+    "custominfo_confirm": ("Change the modem's Custom Info?\n\nCurrent: {old}\nNew:      {new}\n\nTarget modem: {host}\n\n"
+                           "The config tree is rewritten (raw backups of both config files are saved first) and the modem "
+                           "reboots — the Device Information page shows the new text after the reboot. Leave the field "
+                           "empty to reset to the factory COMMON.\n\nContinue?"),
+    "custominfo_written_fmt": "Custom Info written to flash ({validate}) — rebooting the modem…",
+    "custominfo_done_fmt": "Custom Info applied and verified — \"{text}\"",
+    "custominfo_verify_failed": ("Custom Info verification FAILED after reboot — the modem still reports \"{got}\". "
+                                 "Raw config backups are in the app tmp folder — retry or restore."),
     "identity_restore_pick": "Saved identity bundle",
     "identity_no_bundles": "No saved identity bundles yet",
     "identity_restore_confirm": ("Rewrite the modem identity from this bundle?\n\n{file}\n\n"

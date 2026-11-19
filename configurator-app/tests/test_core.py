@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.19.0", "app version is 0.19.0 (shown in the window title)")
+check(APP_VERSION == "0.20.0", "app version is 0.20.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.19.0", "نسخهٔ برنامه ۰.۱۹.۰ است")
+check(_ver21 == "0.20.0", "نسخهٔ برنامه ۰.۲۰.۰ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2908,9 +2908,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.19.0 (random identity buttons + RMD-11H)
-check(APP_VERSION_32 == "0.19.0",
-      "v0.19.0: نسخهٔ اپ 0.19.0 است (دکمه‌های رندوم + مدل RMD-11H)")
+# 32-g: version discipline — this build is 0.20.0 (custom info text + prior features)
+check(APP_VERSION_32 == "0.20.0",
+      "v0.20.0: نسخهٔ اپ 0.20.0 است (Custom Info + میراث v0.19.0)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2963,7 +2963,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.19.0" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.20.0" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3412,6 +3412,85 @@ check('_identity_set_entry' in _app18 and 'random_sn' in _app18 and 'random_mac'
       "GUI: دکمه‌های رندوم سریال/MAC در پنجرهٔ هویت سیم‌کشی شده‌اند")
 check("Random valid serial" in _STRINGS["identity_random_sn"],
       "i18n[en]: برچسب دکمهٔ سریال رندوم انگلیسی است (قانون single-language)")
+
+# ------------------------------------------------------------- v0.20.0 ---
+# === 36) v0.20.0 — Device Info custom text (X_HW_ProductInfo.customInfo) ===
+print("=== 36) v0.20.0 — Device Info custom text (Custom Info) ===")
+import gzip as _gz36
+import xml.etree.ElementTree as _ET36
+
+_bl36 = _gz36.decompress((APP / "cfglib" / "baselines" / "hg8585l_v3r017.xml.gz").read_bytes()).decode(
+    "utf-8", "replace")
+
+# 36-a: parse — the factory value on every fleet model is COMMON/common
+_ci36 = cfg_engine.Engine._parse_custom_info(_bl36)
+check(_ci36 == ("COMMON", "common"),
+      "parse_custom_info: مقدار کارخانه‌ای درخت واقعی = COMMON/common")
+check(_bl36.count("<X_HW_ProductInfo") == 1,
+      "parse_custom_info: گره X_HW_ProductInfo در درخت یکتاست")
+
+# 36-b: patch round-trip — exact text back, tree still well-formed XML
+_new36, _txt36 = cfg_engine.Engine._patch_custom_info(_bl36, "شرکت پیشگامان")
+check(cfg_engine.Engine._parse_custom_info(_new36) == ("شرکت پیشگامان", "شرکت پیشگامان"),
+      "patch_custom_info: متن فارسی دلخواه نوشته و دقیقاً خوانده می‌شود (UTF-8)")
+_ET36.fromstring(_new36)
+check(True, "patch_custom_info: درخت پس از پچ XML معتبر می‌ماند")
+
+# 36-c: escaping — quotes/ampersands survive the XML attribute round-trip
+_new36b, _ = cfg_engine.Engine._patch_custom_info(_bl36, 'Z & Sons "RMD"')
+check(cfg_engine.Engine._parse_custom_info(_new36b) == ('Z & Sons "RMD"', 'z & sons "rmd"'),
+      "patch_custom_info: کاراکترهای خاص (\" و &) درشت‌نویسی و درست برمی‌گردند")
+_ET36.fromstring(_new36b)
+
+# 36-d: normalization + empty reset + length cap + missing node
+_new36c, _txt36c = cfg_engine.Engine._patch_custom_info(_bl36, "  A   B  ")
+check(_txt36c == "A B", "patch_custom_info: فاصله‌های اضافی نرمال می‌شوند")
+check(cfg_engine.Engine._parse_custom_info(_new36c)[0] == "A B", "patch_custom_info: مقدار نرمال‌شده در درخت")
+_new36d, _txt36d = cfg_engine.Engine._patch_custom_info(_bl36, "")
+check(_txt36d == "COMMON" and cfg_engine.Engine._parse_custom_info(_new36d) == ("COMMON", "common"),
+      "patch_custom_info: متن خالی = بازگشت به پیش‌فرض کارخانه COMMON")
+try:
+    cfg_engine.Engine._patch_custom_info(_bl36, "x" * 64)
+    check(False, "patch_custom_info: ۶۴ کاراکتر باید رد شود")
+except EngineError as e:
+    check("too long" in str(e), "patch_custom_info: سقف ۶۳ کاراکتر با پیام شفاف")
+cfg_engine.Engine._patch_custom_info(_bl36, "x" * 63)
+check(True, "patch_custom_info: ۶۳ کاراکتر مجاز است")
+try:
+    cfg_engine.Engine._patch_custom_info("<DeviceInfo/>", "abc")
+    check(False, "patch_custom_info: نبودِ گره باید رد شود")
+except EngineError as e:
+    check("no X_HW_ProductInfo" in str(e), "patch_custom_info: نبودِ گره → EngineError شفاف")
+
+# 36-e: web-set gate — HG8245H (no readable config file) gets a clear refusal
+ENG36w = cfg_engine.Engine("127.0.0.1", {"access": {}, "base_model": "HG8245H"})
+for _m36 in ("read_custom_info", "set_custom_info"):
+    try:
+        getattr(ENG36w, _m36)() if _m36 == "read_custom_info" else getattr(ENG36w, _m36)("abc")
+        check(False, "{}: web-set model must refuse".format(_m36))
+    except EngineError as e:
+        check("web-set" in str(e), "{}: مدل web-set با پیام شفاف رد می‌شود".format(_m36))
+
+# 36-f: native-after-boot soft-pass (ZG1200-E1 law) in verify_custom_info
+ENG36n = cfg_engine.Engine("127.0.0.1", {"access": {}, "base_model": "NZT-8120C"})
+def _native36(*a, **k):
+    raise cfg_engine.NativeConfigError("native after boot")
+ENG36n.read_custom_info = _native36
+_ok36n, _det36n = ENG36n.verify_custom_info("X")
+check(_ok36n and _det36n.get("native_read"),
+      "verify_custom_info: درخت native پس از بوت → soft-pass «در زمان اعمال تأیید شد» (قانون v0.11.0)")
+
+# 36-g: GUI + i18n wiring
+for _k36 in ("custominfo_title", "custominfo_label", "custominfo_apply", "custominfo_need_read",
+             "custominfo_toolong_fmt", "custominfo_confirm", "custominfo_written_fmt",
+             "custominfo_done_fmt", "custominfo_verify_failed"):
+    check(_k36 in _STRINGS, "i18n[en]: key '{}' defined".format(_k36))
+check("_custominfo_apply_worker" in _app18 and 't("custominfo_apply")' in _app18
+      and "set_custom_info" in _app18 and "verify_custom_info" in _app18,
+      "GUI: بخش Custom Info در پنجرهٔ هویت سیم‌کشی شده (confirm + worker + verify)")
+_fa36 = [c for k in _STRINGS if k.startswith("custominfo") for c in _STRINGS[k]
+         if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
+check(not _fa36, "i18n[en]: کلیدهای custominfo انگلیسی‌اند (قانون single-language)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
