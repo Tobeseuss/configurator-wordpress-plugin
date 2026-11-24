@@ -3,7 +3,7 @@
  * Plugin Name:       Configrator
  * Plugin URI:        https://example.com/configrator
  * Description:       پیکربندی خودکار مودم‌های فیبر نوری (هوآوی و سایر برندها) از طریق تلنت؛ شناسایی مدل، تنظیم TR-069 (یارا)، ساخت WAN و مدیریت وایفای.
- * Version:           0.20.0
+ * Version:           0.20.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Configrator
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         exit;
 }
 
-define( 'CONFIGRATOR_VERSION', '0.20.0' );
+define( 'CONFIGRATOR_VERSION', '0.20.1' );
 define( 'CONFIGRATOR_FILE', __FILE__ );
 define( 'CONFIGRATOR_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CONFIGRATOR_URL', plugin_dir_url( __FILE__ ) );

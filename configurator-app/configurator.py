@@ -2011,6 +2011,17 @@ class App:
 
     def _identity_read(self, dlg, lbls, note):
         t = cfg_i18n.I18n.t
+
+        def note_ui(text, color):
+            self.root.after(0, lambda: note.config(text=text, foreground=color))
+
+        # v0.20.1 — reading flag + stale-state reset: the Apply gate can now
+        # tell 'read is running' from 'read never ran' (owner field report
+        # 2026-11-24: Apply always said 'read first' although the read had run).
+        self._idstate["reading"] = True
+        self._idstate["cur"] = None
+        self._idstate["ci"] = None
+        note_ui(t("identity_reading_note"), "#a60")
         try:
             eng = self._identity_engine()
             info = {}
@@ -2020,14 +2031,9 @@ class App:
                 pass
             ident = eng.read_identity(work_dir=str(self.storage.base / "tmp"), info=info)
             self._idstate["cur"] = ident
-            # v0.20.0 — current Custom Info (bonus display; non-critical)
-            ci = None
-            ci_err = ""
-            try:
-                ci = eng.read_custom_info(work_dir=str(self.storage.base / "tmp"))
-            except Exception as ce:  # noqa: BLE001 — web-set models / unreadable tree
-                ci_err = str(ce)
 
+            # phase 1 — identity values appear as soon as they exist; they must
+            # NOT wait for the custom-info pull (60-120 s on native-format units)
             def ui():
                 lbls["model"].config(text="Model: {}   |   Firmware: {}".format(
                     ident.get("model") or "?", ident.get("sw") or "?"))
@@ -2043,6 +2049,24 @@ class App:
                     t("identity_gpon_pwd"),
                     t("identity_pwd_set") if ident.get("gpon_pwd_set") else t("identity_pwd_empty")))
                 lbls["gpon_pwd"].config(text="")
+                lbls["custom"].config(text=t("custominfo_reading"))
+                if ident.get("mode") == "read-only":
+                    note.config(text=t("identity_readonly_note"), foreground="#a60")
+                else:
+                    note.config(text="✓ " + (ident.get("raw_path") or ""), foreground="#0a6")
+                self._play("apply_success")
+            self.root.after(0, ui)
+
+            # phase 2 — current Custom Info (bonus display; non-critical;
+            # single attempt: identity rows above are already final)
+            ci = None
+            ci_err = ""
+            try:
+                ci = eng.read_custom_info(work_dir=str(self.storage.base / "tmp"), attempts=1)
+            except Exception as ce:  # noqa: BLE001 — web-set models / unreadable tree
+                ci_err = str(ce)
+
+            def ui2():
                 if ci:
                     self._idstate["ci"] = ci.get("custom_info") or ""
                     lbls["custom"].config(text="Custom Info: {}   (detail: {})".format(
@@ -2050,28 +2074,35 @@ class App:
                 else:
                     self._idstate["ci"] = None
                     lbls["custom"].config(text="Custom Info: — {}".format(ci_err))
-                if ident.get("mode") == "read-only":
-                    note.config(text=t("identity_readonly_note"), foreground="#a60")
-                else:
-                    note.config(text="✓ " + (ident.get("raw_path") or ""), foreground="#0a6")
-                self._play("apply_success")
-            self.root.after(0, ui)
+            self.root.after(0, ui2)
         except Exception as e:  # noqa: BLE001
             err = str(e)
             self.log("✗ " + t("identity_read_failed").format(err=err))
-            self.root.after(0, lambda: note.config(
-                text=t("identity_read_failed").format(err=err), foreground="#c00"))
+            note_ui(t("identity_read_failed").format(err=err), "#c00")
             self._play("apply_fail")
+        finally:
+            self._idstate["reading"] = False
 
     def _identity_apply(self, dlg, new_sn, new_mac, include_pool):
         t = cfg_i18n.I18n.t
         if not new_sn and not new_mac:
             messagebox.showinfo(t("identity_title"), t("identity_empty"))
             return
+        # v0.20.1 — the gate must say WHY it stops (owner field report
+        # 2026-11-24): 'read first' ONLY when no read ran in this dialog; a
+        # COMPLETED read on read-only firmware (HG8245H family — labels filled
+        # from CLI, raw_text empty) must say that firmware cannot change its
+        # identity from software, not ask for a read that already happened.
+        if self._idstate.get("reading"):
+            messagebox.showinfo(t("identity_title"), t("identity_reading"))
+            return
         cur = self._idstate.get("cur") if hasattr(self, "_idstate") else None
-        if not cur or not cur.get("raw_text"):
+        if not cur:
             messagebox.showwarning(t("identity_title"),
                                    t("identity_read") + " — " + t("identity_current"))
+            return
+        if cur.get("mode") != "full" or not cur.get("raw_text"):
+            messagebox.showwarning(t("identity_title"), t("identity_unsupported"))
             return
         eng = self._identity_engine()
         try:
@@ -2152,19 +2183,27 @@ class App:
             self._play("apply_fail")
 
     def _custominfo_apply(self, dlg, new_text):
-        """v0.20.0 — confirm, then change the Device Info custom text."""
+        """v0.20.0 — confirm, then change the Device Info custom text.
+        v0.20.1 — requires the identity READ to have run (this window), NOT a
+        readable current value: on native-format units the tree cannot be read
+        back, but the write path (baseline fallback + on-flash content check)
+        still works — the confirm then shows 'unknown' instead of blocking."""
         t = cfg_i18n.I18n.t
-        ci_cur = (self._idstate.get("ci") if hasattr(self, "_idstate") else None)
-        if ci_cur is None:
+        if not self._idstate.get("cur"):
             messagebox.showwarning(t("custominfo_title"), t("custominfo_need_read"))
             return
+        if self._idstate.get("reading"):
+            messagebox.showinfo(t("custominfo_title"), t("identity_reading"))
+            return
+        ci_cur = self._idstate.get("ci")
         if len(new_text) > cfg_engine.Engine.CUSTOM_INFO_MAX:
             messagebox.showerror(t("custominfo_title"),
                                  t("custominfo_toolong_fmt").format(max=cfg_engine.Engine.CUSTOM_INFO_MAX))
             return
         new_disp = new_text if new_text else "{} (factory default)".format(cfg_engine.Engine.CUSTOM_INFO_DEFAULT)
+        old_disp = ci_cur if ci_cur else t("custominfo_unknown")
         if not messagebox.askyesno(t("custominfo_title"), t("custominfo_confirm").format(
-                old=ci_cur or "—", new=new_disp, host=self.host_entry.get().strip())):
+                old=old_disp, new=new_disp, host=self.host_entry.get().strip())):
             return
         self.run_threaded(lambda: self._custominfo_apply_worker(new_text))
 

@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.20.0", "app version is 0.20.0 (shown in the window title)")
+check(APP_VERSION == "0.20.1", "app version is 0.20.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.20.0", "نسخهٔ برنامه ۰.۲۰.۰ است")
+check(_ver21 == "0.20.1", "نسخهٔ برنامه ۰.۲۰.۱ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2908,9 +2908,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.20.0 (custom info text + prior features)
-check(APP_VERSION_32 == "0.20.0",
-      "v0.20.0: نسخهٔ اپ 0.20.0 است (Custom Info + میراث v0.19.0)")
+# 32-g: version discipline — this build is 0.20.1 (identity Apply gate fix)
+check(APP_VERSION_32 == "0.20.1",
+      "v0.20.1: نسخهٔ اپ 0.20.1 است (رفع گیت Apply هویت)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2963,7 +2963,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.20.0" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.20.1" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3491,6 +3491,53 @@ check("_custominfo_apply_worker" in _app18 and 't("custominfo_apply")' in _app18
 _fa36 = [c for k in _STRINGS if k.startswith("custominfo") for c in _STRINGS[k]
          if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
 check(not _fa36, "i18n[en]: کلیدهای custominfo انگلیسی‌اند (قانون single-language)")
+
+# ------------------------------------------------------------- v0.20.1 ---
+# === 37) v0.20.1 — identity Apply gate: the message must state the REAL reason ===
+print("=== 37) v0.20.1 — identity Apply gate / two-phase read ===")
+_engsrc37 = (APP / "cfglib" / "engine.py").read_text(encoding="utf-8")
+
+# 37-a: gate split — a COMPLETED read on read-only firmware no longer
+# masquerades as 'read first' (owner field report 2026-11-24: Apply always
+# said 'read the identity' although the read had visibly filled the labels)
+check('cur.get("mode") != "full" or not cur.get("raw_text")' in _app18,
+      "gate: پس از خواندنِ انجام‌شده، مدل read-only با identity_unsupported پاسخ می‌دهد نه «اول بخوان»")
+check('self._idstate.get("reading")' in _app18 and 't("identity_reading")' in _app18,
+      "gate: خواندنِ در حال اجرا پیام «منتظر ظاهر شدن مقادیر» می‌دهد (رفع رِیس)")
+
+# 37-b: two-phase read — identity rows must not wait for the slow custom-info
+# pull (60-120 s on native-format units); the reading flag resets in finally
+check('t("custominfo_reading")' in _app18 and '"cur": None' in _app18,
+      "read: مقادیر هویت فوراً ظاهر می‌شوند؛ خط Custom Info با placeholder جداگانه پر می‌شود")
+check('attempts=1' in _app18,
+      "read: خواندن Custom Info در مسیر نمایش با attempts=1 (سریع) انجام می‌شود")
+check('def read_custom_info(self, wp_ip=None, work_dir=None, attempts=3)' in _engsrc37,
+      "engine: read_custom_info پارامتر attempts را به _read_config_xml پاس می‌دهد")
+
+# 37-c: behavior — attempts passthrough + parse intact
+ENG37 = cfg_engine.Engine("127.0.0.1", {"access": {}, "base_model": "RMD-11H"})
+ENG37.resolve_wp_ip = lambda wp_ip=None, announce=True: "192.168.100.2"
+_cap37 = {}
+def _fake_rci37(wp_ip=None, work_dir=None, attempts=3):
+    _cap37["attempts"] = attempts
+    return '<X_HW_ProductInfo customInfo="COMMON" customInfoDetail="common"/>', b"raw", "/tmp/x37"
+ENG37._read_config_xml = _fake_rci37
+_r37 = ENG37.read_custom_info(attempts=1)
+check(_cap37.get("attempts") == 1 and _r37.get("custom_info") == "COMMON",
+      "read_custom_info: attempts=1 → دقیقاً یک تلاش؛ parse مقدار COMMON درست")
+
+# 37-d: Custom Info gate — unreadable current value (native tree) no longer
+# blocks the apply; only 'no read at all' blocks
+check('if not self._idstate.get("cur"):' in _app18 and 't("custominfo_unknown")' in _app18,
+      "custominfo gate: مسدود فقط وقتی «هیچ خوانده‌ای» نیست؛ مقدار ناخوانا → unknown در تأیید")
+
+# 37-e: i18n keys + English-only rule
+for _k37 in ("identity_reading", "identity_reading_note", "custominfo_reading", "custominfo_unknown"):
+    check(_k37 in _STRINGS, "i18n[en]: key '{}' defined".format(_k37))
+_fa37 = [c for k in ("identity_reading", "identity_reading_note",
+                     "custominfo_reading", "custominfo_unknown") for c in _STRINGS[k]
+         if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
+check(not _fa37, "i18n[en]: کلیدهای تازهٔ v0.20.1 انگلیسی‌اند (قانون single-language)")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

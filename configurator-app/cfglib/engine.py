@@ -2354,16 +2354,19 @@ class Engine:
             raise EngineError("X_HW_ProductInfo has no customInfoDetail attribute to patch")
         return xml[:m.start()] + new_tag + xml[m.end():], info
 
-    def read_custom_info(self, wp_ip=None, work_dir=None):
+    def read_custom_info(self, wp_ip=None, work_dir=None, attempts=3):
         """Current Device Info custom text — read from the REAL flash tree
-        (never the baseline). Returns {custom_info, detail, raw_path}."""
+        (never the baseline). Returns {custom_info, detail, raw_path}.
+        attempts=1 for best-effort display reads (native-format units fail
+        after pulls anyway — retrying only delays the UI); the default 3
+        stays for post-reboot verification."""
         if self._is_web_set_model((self.model or {}).get("base_model", "")):
             raise EngineError(self.CUSTOM_INFO_UNSUPPORTED)
         wp_ip = self.resolve_wp_ip(wp_ip)
         if work_dir is None:
             import tempfile
             work_dir = tempfile.mkdtemp(prefix="cfg-")
-        xml, raw, dest = self._read_config_xml(wp_ip, work_dir)
+        xml, raw, dest = self._read_config_xml(wp_ip, work_dir, attempts=attempts)
         info, detail = self._parse_custom_info(xml)
         if info is None:
             raise EngineError("config tree has no X_HW_ProductInfo node")

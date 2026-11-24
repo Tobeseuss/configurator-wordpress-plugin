@@ -231,6 +231,8 @@ _STRINGS = {
     "identity_title": "Modem identity — MAC / ONT authentication serial",
     "identity_read": "Read current identity",
     "identity_current": "Current identity",
+    "identity_reading": "Identity read is still running — wait until the values appear above, then press Apply.",
+    "identity_reading_note": "Reading the current identity from the modem…",
     "identity_new_sn": "New ONT serial (HWTC5E05255F or 485754435E05255F)",
     "identity_new_mac": "New MAC (AA:BB:CC:DD:EE:FF)",
     # v0.19.0 — one-click valid random identity values
@@ -264,7 +266,9 @@ _STRINGS = {
     "custominfo_label": ("Custom Info — device information text (shown on the modem's Device "
                          "Information page, factory default: COMMON)"),
     "custominfo_apply": "Apply Custom Info",
-    "custominfo_need_read": "Read the current identity first (button above) — the confirm dialog needs the current Custom Info value.",
+    "custominfo_need_read": "Read the current identity first (button above) — Custom Info is applied from the same window.",
+    "custominfo_reading": "Custom Info: reading…",
+    "custominfo_unknown": "unknown (config tree not readable on this firmware — the write path still works)",
     "custominfo_toolong_fmt": "Custom Info text is too long — maximum {} characters",
     "custominfo_confirm": ("Change the modem's Custom Info?\n\nCurrent: {old}\nNew:      {new}\n\nTarget modem: {host}\n\n"
                            "The config tree is rewritten (raw backups of both config files are saved first) and the modem "
