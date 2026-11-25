@@ -443,11 +443,29 @@ class Configrator_Discovery {
          * ثبت مدل شناخته‌شده (Zoltrix HG8120C) در نصب تازه — بر پایه داده واقعی
          * استخراج‌شده از مودم آزمایشی. فقط اگر جدول مدل‌ها خالی باشد اجرا می‌شود.
          */
+        /**
+         * v0.21.0 — گیت نسخه‌ای برای seed مدل‌ها: با هر تغییر نسخهٔ پلاگین یک
+         * بار اجرا می‌شود، از هر مسیری (admin یا REST sync).
+         * ریشه‌یابی میدانی 2026-11-25: seed فقط به admin_init گره خورده بود؛
+         * سایتِ به‌روز شده اما بدون بازدید wp-admin، مدل RMD-11H را هرگز
+         * نساخته بود → اپ با مدل پیش‌فرض HG8245H کار می‌کرد و Custom Info
+         * همیشه «unsupported» می‌شد و مودم COMMON می‌ماند.
+         *
+         * @return void
+         */
+        public static function ensure_seed_current() {
+                $last = (string) get_option( 'configrator_seed_version', '' );
+                if ( '' !== $last && $last === CONFIGRATOR_VERSION ) {
+                        return;
+                }
+                self::seed_default_models();
+                update_option( 'configrator_seed_version', CONFIGRATOR_VERSION, false );
+        }
+
         public static function seed_default_models() {
                 global $wpdb;
                 $t = $wpdb->prefix . Configrator_DB::MODELS_TABLE;
-                $count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t}" );
-                if ( $count > 0 ) {
+                $count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t}" );                if ( $count > 0 ) {
                         // مهاجرت: اگر مدل seed قبلی اسکیمای قدیمی (بدون فیلدهای یارا) دارد،
                         // اسکیما/مستندات آن با نسخه جدید بازسازی می‌شود (یک‌بار).
                         $existing = Configrator_DB::get_model_by_base( 'HG8120C' );

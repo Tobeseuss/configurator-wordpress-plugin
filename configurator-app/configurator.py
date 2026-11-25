@@ -20,6 +20,7 @@ Principle 8 (offline-first + monthly licensing):
     site (best-effort); offline this step is silently skipped — never fatal.
 """
 import json
+import gzip
 import os
 import subprocess
 import sys
@@ -2001,7 +2002,8 @@ class App:
         btns = ttk.Frame(frm)
         btns.pack(anchor="w", pady=(12, 0))
         ttk.Button(btns, text=t("identity_apply"), command=lambda: self._identity_apply(
-            dlg, e_sn.get().strip(), e_mac.get().strip(), pool_var.get())).pack(side="left")
+            dlg, e_sn.get().strip(), e_mac.get().strip(), pool_var.get(),
+            e_ci.get().strip())).pack(side="left")
         ttk.Button(btns, text=t("identity_restore"),
                    command=lambda: self._identity_restore_pick(dlg)).pack(side="left", padx=(10, 0))
 
@@ -2094,10 +2096,14 @@ class App:
         finally:
             self._idstate["reading"] = False
 
-    def _identity_apply(self, dlg, new_sn, new_mac, include_pool):
+    def _identity_apply(self, dlg, new_sn, new_mac, include_pool, new_ci=""):
         t = cfg_i18n.I18n.t
         if not new_sn and not new_mac:
             messagebox.showinfo(t("identity_title"), t("identity_empty"))
+            return
+        if len(new_ci) > cfg_engine.Engine.CUSTOM_INFO_MAX:
+            messagebox.showerror(t("custominfo_title"),
+                                 t("custominfo_toolong_fmt").format(max=cfg_engine.Engine.CUSTOM_INFO_MAX))
             return
         # v0.20.1 — the gate must say WHY it stops (owner field report
         # 2026-11-24): 'read first' ONLY when no read ran in this dialog; a
@@ -2124,16 +2130,25 @@ class App:
             return
         old_sn = cur.get("sn_form") or cur.get("sn") or "—"
         old_mac = cur.get("mac") or "—"
-        if not messagebox.askyesno(t("identity_title"), t("identity_confirm").format(
-                old_sn=old_sn, new_sn=cfg_engine.Engine.sn_vendor_form(sn_raw) if sn_raw else old_sn,
-                old_mac=old_mac, new_mac=mac_n or old_mac,
-                host=self.host_entry.get().strip())):
+        # v0.21.0 — the Custom Info box rides along with the identity Apply
+        # (owner request 2026-11-25): one Apply click → boardinfo write +
+        # config-tree customInfo patch, ONE reboot, both verified.
+        msg = t("identity_confirm").format(
+            old_sn=old_sn, new_sn=cfg_engine.Engine.sn_vendor_form(sn_raw) if sn_raw else old_sn,
+            old_mac=old_mac, new_mac=mac_n or old_mac,
+            host=self.host_entry.get().strip())
+        if new_ci:
+            msg += "\n" + t("identity_confirm_ci_fmt").format(
+                new_ci=new_ci, host=self.host_entry.get().strip())
+        if not messagebox.askyesno(t("identity_title"), msg):
             return
         dlg.destroy()
-        self.run_threaded(lambda: self._identity_apply_worker(new_sn, new_mac, include_pool))
+        self.run_threaded(lambda: self._identity_apply_worker(
+            new_sn, new_mac, include_pool, new_ci))
 
-    def _identity_apply_worker(self, new_sn, new_mac, include_pool):
-        """Read → snapshot bundle → write → reboot ladder → verify."""
+    def _identity_apply_worker(self, new_sn, new_mac, include_pool, new_ci=""):
+        """Read → snapshot bundle → write → (optional custom-info patch) →
+        reboot ladder → verify identity + custom info."""
         t = cfg_i18n.I18n.t
         try:
             eng = self._identity_engine()
@@ -2169,6 +2184,23 @@ class App:
             res = eng.write_identity(new_text, wp_ip=self._selected_wp_ip(),
                                      work_dir=str(self.storage.base / "tmp"), info=info)
             self.log("⚡ " + t("identity_written_fmt").format(md5=(res.get("md5") or "")[:12]))
+            # v0.21.0 — the Custom Info box rides along (owner request): patch
+            # the config tree too, then ONE reboot activates both files. A CI
+            # failure must not waste the already-written identity — warn and
+            # continue; the final report states what actually landed.
+            ci_ok = None
+            if new_ci:
+                try:
+                    res_ci = eng.set_custom_info(new_ci, wp_ip=self._selected_wp_ip(),
+                                                 work_dir=str(self.storage.base / "tmp"))
+                    if not res_ci.get("flash_content_ok"):
+                        raise cfg_engine.EngineError(t("custominfo_content_failed"))
+                    ci_ok = True
+                    self.log("⚡ " + t("custominfo_written_fmt").format(
+                        validate="on-flash content check OK"))
+                except Exception as ce:  # noqa: BLE001 — identity continues
+                    ci_ok = False
+                    self.log("✗ " + t("custominfo_ride_failed_fmt").format(err=ce))
             self.set_progress(30)
             eng.flash()
             back = eng.wait_for_reboot(log_cb=self.log,
@@ -2178,6 +2210,14 @@ class App:
             self.set_progress(90)
             ok, detail = eng.verify_identity({"sn": sn_raw, "mac": mac_n},
                                              work_dir=str(self.storage.base / "tmp"))
+            ci_verified = None
+            if ci_ok:
+                try:
+                    expected_ci = new_ci or cfg_engine.Engine.CUSTOM_INFO_DEFAULT
+                    ci_verified, _d = eng.verify_custom_info(
+                        expected_ci, work_dir=str(self.storage.base / "tmp"))
+                except Exception as ce:  # noqa: BLE001
+                    self.log("✗ " + t("custominfo_ride_failed_fmt").format(err=ce))
             self.set_progress(100)
             if not ok:
                 self.log("✗ " + t("identity_verify_failed").format(
@@ -2187,6 +2227,9 @@ class App:
             self.log("✔ " + t("identity_done_fmt").format(
                 sn=cfg_engine.Engine.sn_vendor_form(detail.get("sn") or ""),
                 mac=detail.get("mac") or "?"))
+            if ci_ok is True and ci_verified:
+                self.log("✔ " + t("custominfo_done_fmt").format(text=new_ci))
+                self._idstate["ci"] = new_ci
             self._play("apply_success")
         except Exception as e:  # noqa: BLE001
             self.set_progress(0)
@@ -2375,6 +2418,61 @@ class App:
         messagebox.showinfo("", cfg_i18n.I18n.t("reset_creds"))
         self.root.destroy()
 
+    def _apply_bundle_model(self, model):
+        """v0.21.0 — experimental config-bundle model (#آزمایشی): download the
+        model's uploaded config XML, raw-backup the modem's current config,
+        write the file onto the modem (restore-only) and reboot. The whole
+        config becomes exactly the uploaded file's content."""
+        t = cfg_i18n.I18n.t
+        try:
+            if not self.creds:
+                raise RuntimeError(cfg_i18n.I18n.t("err_key"))
+            host = self.host_entry.get().strip()
+            url = (model.get("bundle_url") or "").strip()
+            if not url:
+                raise RuntimeError(t("bundle_no_url"))
+            name = model.get("display_name") or model.get("base_model") or "?"
+            self.set_progress(5)
+            self.log("⬇ " + t("bundle_downloading_fmt").format(name=name))
+            client = cfg_api.ApiClient(self.creds["api_base"], self.creds["api_key"], timeout=30)
+            data = client.download(url, timeout=60)
+            head = data[:400].lstrip()
+            if b"<InternetGatewayDevice" not in head:
+                raise RuntimeError(t("bundle_invalid"))
+            work_dir = str(self.storage.base / "tmp")
+            os.makedirs(work_dir, exist_ok=True)
+            gz = os.path.join(work_dir, "bundle-{}.xml.gz".format(int(time.time() * 1000) % 100000000))
+            with open(gz, "wb") as f:
+                f.write(gzip.compress(data))
+            self.set_progress(20)
+            self.engine = cfg_engine.Engine(host, model, log_cb=self.log)
+            # safety first: raw backup of the modem's CURRENT config files
+            try:
+                pulls = self.engine.backup_configs_raw(wp_ip=self._selected_wp_ip(),
+                                                        work_dir=work_dir)
+                self.log("💾 " + t("bundle_backup_fmt").format(
+                    count=len(pulls),
+                    paths=", ".join(os.path.basename(p) for _, p in pulls) or "—"))
+            except Exception as be:  # noqa: BLE001 — a failed backup must not block a restore-style apply
+                self.log("⚠ {}: {}".format(t("bundle_backup_failed"), be))
+            self.set_progress(40)
+            self.engine.restore_only(gz, self._selected_wp_ip())
+            self.set_progress(60)
+            self.engine.flash()
+            back = self.engine.wait_for_reboot(
+                deadline_s=420, poll_s=10,
+                log_cb=lambda m: self.log(cfg_i18n.I18n.t("waiting_reboot_fmt").format(elapsed=m)),
+                progress_cb=self.set_progress)
+            if back is None:
+                raise RuntimeError(cfg_i18n.I18n.t("no_reboot_back"))
+            self.set_progress(100)
+            self.log("✔ " + t("bundle_applied_fmt").format(name=name))
+            self._play("apply_success")
+        except Exception as e:  # noqa: BLE001
+            self.set_progress(0)
+            self.log("✗ {}: {}".format(cfg_i18n.I18n.t("failed"), e))
+            self._play("apply_fail")
+
     def conn_test(self):
         host = self.host_entry.get().strip()
         import socket
@@ -2412,6 +2510,13 @@ class App:
     def _apply_profile(self):
         try:
             model = self.current_model()
+            # v0.21.0 — experimental config-bundle models (#آزمایشی, uploaded
+            # from the plugin admin): apply = write the model's OWN uploaded
+            # config file onto the modem (whole-tree replace + reboot) — no
+            # recipe/profile stage at all.
+            if model and (model.get("engine") or "") == "huawei_config_bundle":
+                self._apply_bundle_model(model)
+                return
             profile = self.current_profile()
             batch_row = getattr(self, "_batch_row", None)
             if batch_row is not None:

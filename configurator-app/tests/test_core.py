@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.20.2", "app version is 0.20.2 (shown in the window title)")
+check(APP_VERSION == "0.21.0", "app version is 0.21.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.20.2", "نسخهٔ برنامه ۰.۲۰.۲ است")
+check(_ver21 == "0.21.0", "نسخهٔ برنامه ۰.۲۱.۰ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -1734,10 +1734,13 @@ check(len(_layer3_23) == 1 and _layer3_23[0][3] == "html/network/layer3.asp"
 check(all(o.startswith("InternetGatewayDevice.") or o.startswith("add-wan:") for o in _objs23),
       "همهٔ مسیرهای وب-پلن با InternetGatewayDevice شروع می‌شوند")
 # empty values keep current settings (same rule as the whole app)
+# v0.21.0 — EXCEPT the captured Yara voice keys, which are neutralized
+# (empty proxy writes + line-1 disable, all OPTIONAL) — see section 39.
 _rec23b = {"acs_url": "http://yaraacs.tci.ir:7547"}
 _plan23b = _eng23._web_plan_from_recipe(_rec23b, _mod23)
-check(len(_plan23b) == 1 and "EnableCWMP" not in _plan23b[0][1],
-      "وب-پلن: فیلدهای خالی/غایب رها می‌شوند (فقط URL ست می‌شود)")
+_mandatory23b = [e for e in _plan23b if not (len(e) > 2 and e[2])]
+check(len(_mandatory23b) == 1 and "EnableCWMP" not in _mandatory23b[0][1],
+      "وب-پلن: فیلدهای خالی/غایب رها می‌شوند (فقط URL ست می‌شود؛ نوشتن‌های خنثیِ صوت اختیاری‌اند)")
 
 # === 24) v0.16.0 — dual-POTS (TEL2): second phone line on two-port models ===
 print("=== 24) v0.16.0 — dual-POTS: ZG1200-E1/HG8245H second phone line (TEL2) ===")
@@ -2908,9 +2911,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.20.2 (stale LAN IP guard)
-check(APP_VERSION_32 == "0.20.2",
-      "v0.20.2: نسخهٔ اپ 0.20.2 است (گارد IP قدیمی)")
+# 32-g: version discipline — this build is 0.21.0 (custom info fix + neutral voice + bundle models)
+check(APP_VERSION_32 == "0.21.0",
+      "v0.21.0: app version is 0.21.0 (custom info fix + neutral voice + bundle models)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2963,7 +2966,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.20.2" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.21.0" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3651,6 +3654,122 @@ try:
           "engine: حالت auto همان resolve مسیر مودم را دارد")
 finally:
     _engmod38.list_local_ips, _engmod38.resolve_lan_ip = _orig_ll38e, _orig_rl38e
+
+# ------------------------------------------------------------- v0.21.0 ---
+# === 39) v0.21.0 — custom info by DETECT + neutral Yara voice + bundle models ===
+print("=== 39) v0.21.0 — Custom Info fix / neutral voice / #آزمایشی bundle models ===")
+_app39 = (APP / "configurator.py").read_text(encoding="utf-8")
+_engsrc39 = (APP / "cfglib" / "engine.py").read_text(encoding="utf-8")
+_xmlsrc39 = (APP / "cfglib" / "xmlmod.py").read_text(encoding="utf-8")
+_i18n39 = (APP / "cfglib" / "i18n.py").read_text(encoding="utf-8")
+
+# 39-a: custom info capability by the DETECTED modem (field root cause: the
+# model list lacked RMD-11H → the default HG8245H pick aborted every custom
+# info apply as 'unsupported' while the connected modem is a full-XML unit)
+check("def _custominfo_unsupported" in _engsrc39
+      and "self._custominfo_unsupported():\n            raise EngineError(self.CUSTOM_INFO_UNSUPPORTED)" in _engsrc39,
+      "engine: قابلیت Custom Info از مدلِ «تشخیص‌داده‌شده» تعیین می‌شود نه انتخاب کادر مدل")
+_E39 = cfg_engine.Engine("192.168.100.1", {"access": {}, "base_model": "HG8245H"})
+_E39.detect = lambda: {"model": "RMD-11H", "sw": "V3R017C10S120"}
+check(_E39._custominfo_unsupported() is False,
+      "engine: مدل انتخابی HG8245H ولی مودم واقعی RMD-11H → Custom Info مجاز است (علت گزارش مالک)")
+_E39b = cfg_engine.Engine("192.168.100.1", {"access": {}, "base_model": "HG8245H"})
+_E39b.detect = lambda: {"model": "HG8245H", "sw": "V3R016C10S138"}
+check(_E39b._custominfo_unsupported() is True,
+      "engine: مودم واقعاً HG8245H (شل whitelist) → همچنان غیرمجاز (درست)")
+_E39c = cfg_engine.Engine("192.168.100.1", {"access": {}, "base_model": "HG8245H"})
+_E39c.detect = lambda: (_ for _ in ()).throw(OSError("no route"))
+check(_E39c._custominfo_unsupported() is True,
+      "engine: تشخیص ناموفق → به انتخاب کادر مدل اعتماد می‌شود")
+
+# 39-b: Persian custom info — patch + round-trip through the XML text
+_fa39 = "سلام دنیا ۱۲"
+_xml39 = '<X_HW_ProductInfo originalVersion="V3R017" customInfo="COMMON" customInfoDetail="common" />'
+_new39, _txt39 = cfg_engine.Engine._patch_custom_info(_xml39, _fa39)
+check(_txt39 == _fa39 and 'customInfo="{}"'.format(_fa39) in _new39,
+      "custominfo: متن فارسی بی‌کم‌وکاست در درخت XML می‌نشیند (UTF-8 بدون escape اضافی)")
+check('customInfoDetail="{}"'.format(_fa39) in _new39,
+      "custominfo: customInfoDetail فارسی هم همزمان ست می‌شود")
+try:
+    cfg_engine.Engine._patch_custom_info(_xml39, "x" * 64)
+    check(False, "custominfo: سقف ۶۳ نویسه اعمال می‌شود")
+except cfg_engine.EngineError:
+    check(True, "custominfo: سقف ۶۳ نویسه اعمال می‌شود")
+
+# 39-c: neutral Yara voice — the captured 10.123.101.84/79 + enabled line 1
+# must not ride along when the profile does not set them (owner report)
+_bl39 = gzip.decompress((APP / "cfglib" / "baselines" / "hg8245h_v3r016.xml.gz").read_bytes()).decode("utf-8")
+_mod39 = XmlMod().load(_bl39)
+_mod39.set_voice({"proxy": "1.2.3.4", "proxy2": "5.6.7.8", "enable": "1"})
+_ch39 = _mod39.neutralize_captured_voice({"proxy": "1.2.3.4", "proxy2": "5.6.7.8", "enable": "1"})
+_out39 = _mod39.save()
+check('ProxyServer="1.2.3.4"' in _out39 and not any("cleared" in c for c in _ch39),
+      "voice: مقدار ست‌شدهٔ پروفایل دست نمی‌خورد (خنثی‌سازی فقط کلیدهای خالی)")
+_mod39b = XmlMod().load(_bl39)
+_ch39b = _mod39b.neutralize_captured_voice({})
+_out39b = _mod39b.save()
+check('ProxyServer=""' in _out39b and 'X_HW_SecondaryProxyServer=""' in _out39b
+      and 'ProxyServer="10.123.101.84"' not in _out39b
+      and 'X_HW_SecondaryProxyServer="10.123.101.79"' not in _out39b,
+      "voice: بدون تنظیم پروفایل، آدرس‌های پراکسی یارا (84/79) در درخت خالی می‌شوند")
+check('Enable="Disabled"' in _out39b and _ch39b,
+      "voice: خط ۱ SIP (تیک Enable User) بدون تنظیم پروفایل خاموش می‌شود")
+check("steps.extend(mod.neutralize_captured_voice(recipe.get(\"voice\") or {}))" in _engsrc39,
+      "engine: خنثی‌سازی صوت در prepare (مسیر XML) اجرا می‌شود")
+# web-set path: neutral plan entries exist and are OPTIONAL
+_E39w = cfg_engine.Engine("192.168.100.1", {"access": {}, "base_model": "HG8245H"})
+_plan39 = _E39w._web_plan_from_recipe({}, _mod39)
+_sip39 = [e for e in _plan39 if isinstance(e, tuple) and "VoiceProfile.1.SIP" in str(e[0])]
+_line39 = [e for e in _plan39 if isinstance(e, tuple) and e[0].endswith("Line.1")]
+check(_sip39 and _sip39[0][1].get("ProxyServer") == ""
+      and _sip39[0][1].get("X_HW_SecondaryProxyServer") == "" and _sip39[0][2] is True,
+      "voice: مسیر web-set هم مقادیر خنثی (پرانتی) در پلن می‌نویسد")
+check(_line39 and _line39[0][1].get("Enable") == "0" and _line39[0][2] is True,
+      "voice: پلن web-set خط ۱ را هم به‌طور اختیاری خاموش می‌کند")
+
+# 39-d: Custom Info rides along with the identity Apply (owner request)
+check("e_ci.get().strip()" in _app39 and "include_pool, new_ci)" in _app39,
+      "identity: مقدار کادر Custom Info با دکمهٔ Apply هویت ارسال می‌شود (همان کلیک)")
+check("res_ci = eng.set_custom_info(new_ci" in _app39 and "verify_custom_info(\n                        expected_ci" in _app39,
+      "identity: worker هویت، Custom Info را قبل از ریبوت می‌نویسد و بعد از بوت وریفای می‌کند")
+check("custominfo_ride_failed_fmt" in _app39,
+      "identity: شکست Custom Info هویت را دود نمی‌کند (هشدار + ادامه)")
+for _k39 in ("identity_confirm_ci_fmt", "custominfo_ride_failed_fmt", "custominfo_content_failed"):
+    check(_k39 in _i18n39, "i18n[en]: key '{}' defined".format(_k39))
+check("Persian/Unicode is accepted" in _i18n39,
+      "i18n: برچسب Custom Info پشتیبانی فارسی را اعلام می‌کند")
+
+# 39-e: experimental bundle models (#آزمایشی) — plugin + app
+_php39 = {
+    "bundles": (APP.parent / "configrator" / "includes" / "class-cfg-bundles.php").read_text(encoding="utf-8"),
+    "api": (APP.parent / "configrator" / "includes" / "class-cfg-api.php").read_text(encoding="utf-8"),
+    "disc": (APP.parent / "configrator" / "includes" / "class-cfg-discovery.php").read_text(encoding="utf-8"),
+    "db": (APP.parent / "configrator" / "includes" / "class-cfg-db.php").read_text(encoding="utf-8"),
+    "ajax": (APP.parent / "configrator" / "includes" / "class-cfg-ajax.php").read_text(encoding="utf-8"),
+}
+check("const ENGINE = 'huawei_config_bundle'" in _php39["bundles"]
+      and "const TAG = '#آزمایشی'" in _php39["bundles"]
+      and "InternetGatewayDevice" in _php39["bundles"],
+      "plugin: کلاس Bundles — موتور config_bundle + هشتگ آزمایشی + اعتبارسنجی ریشهٔ XML")
+check("'bundle_url'   => Configrator_Bundles::url_for_model( $m )" in _php39["api"]
+      and "'experimental' => ( Configrator_Bundles::ENGINE" in _php39["api"],
+      "plugin: sync payload فیلدهای bundle_url/experimental را می‌فرستد")
+check("Configrator_Discovery::ensure_seed_current();" in _php39["api"]
+      and "function ensure_seed_current" in _php39["disc"],
+      "plugin: seed مدل‌ها در مسیر sync نسخه‌گیت اجرا می‌شود (رفع RMD-11H مفقود)")
+check("ADD COLUMN bundle_file" in _php39["db"]
+      and "'bundle_file'   => sanitize_text_field( $data['bundle_file'] ?? '' )" in _php39["db"],
+      "plugin: ستون bundle_file مهاجرت و save_model دارد")
+check("'/models/bundle'" in _php39["ajax"] and "route_models_bundle" in _php39["ajax"],
+      "plugin: مسیر REST آپلود فایل کانفیگ ثبت شده")
+check("huawei_config_bundle" in _app39 and "def _apply_bundle_model" in _app39
+      and "backup_configs_raw" in _app39,
+      "app: مسیر اعمال مدل آزمایشی (دانلود فایل → بکاپ خام → restore_only → ریبوت)")
+check("def backup_configs_raw" in _engsrc39,
+      "engine: بکاپ خام عمومی برای جایگزینی کل درخت (مدل‌های آزمایشی)")
+for _k39b in ("bundle_no_url", "bundle_downloading_fmt", "bundle_invalid",
+              "bundle_backup_fmt", "bundle_backup_failed", "bundle_applied_fmt"):
+    check(_k39b in _i18n39, "i18n[en]: key '{}' defined".format(_k39b))
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)

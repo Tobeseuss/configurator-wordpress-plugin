@@ -78,6 +78,11 @@ class Configrator_Ajax {
                         'methods'  => array( 'GET', 'DELETE' ),
                         'callback' => array( __CLASS__, 'route_model_single' ),
                 ) ) );
+                // v0.21.0 — آپلود فایل کانفیگ → ساخت/به‌روزرسانی مدل آزمایشی.
+                register_rest_route( 'configrator/v1', '/models/bundle', array_merge( $admin, array(
+                        'methods'  => 'POST',
+                        'callback' => array( __CLASS__, 'route_models_bundle' ),
+                ) ) );
                 register_rest_route( 'configrator/v1', '/profiles', array_merge( $admin, array(
                         'methods'  => array( 'GET', 'POST' ),
                         'callback' => array( __CLASS__, 'route_profiles' ),
@@ -509,6 +514,50 @@ class Configrator_Ajax {
                         return new WP_Error( 'configrator_models', 'مدل یافت نشد', array( 'status' => 200 ) );
                 }
                 return rest_ensure_response( array( 'ok' => true, 'model' => $model ) );
+        }
+
+        /**
+         * v0.21.0 — آپلود فایل کانفیگ (multipart) و ساخت/به‌روزرسانی مدل
+         * آزمایشی #آزمایشی. فایل XML از $_FILES['bundle'] یا متن خام
+         * پارامتر xml خوانده می‌شود.
+         */
+        public static function route_models_bundle( WP_REST_Request $req ) {
+                $log_id = Configrator_Logger::start( 'bundle-upload', array() );
+                try {
+                        $xml = '';
+                        if ( ! empty( $_FILES['bundle']['tmp_name'] ) && is_uploaded_file( $_FILES['bundle']['tmp_name'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                                if ( (int) $_FILES['bundle']['error'] !== UPLOAD_ERR_OK ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                                        throw new RuntimeException( 'آپلود فایل ناموفق بود (کد ' . (int) $_FILES['bundle']['error'] . ')' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                                }
+                                $size = (int) $_FILES['bundle']['size']; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                                if ( $size < 1 || $size > Configrator_Bundles::MAX_BYTES ) {
+                                        throw new RuntimeException( 'حجم فایل باید بین ۱ بایت تا ۲ مگابایت باشد' );
+                                }
+                                $xml = (string) file_get_contents( $_FILES['bundle']['tmp_name'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                        } else {
+                                $xml = (string) ( $req->get_param( 'xml' ) ?? '' );
+                        }
+                        if ( '' === trim( $xml ) ) {
+                                throw new RuntimeException( 'فایل کانفیگ ارسال نشد — فایل XML را انتخاب کنید یا محتوای آن را در پارامتر xml بفرستید' );
+                        }
+                        $f = array(
+                                'base_model'   => (string) ( $req->get_param( 'base_model' ) ?? '' ),
+                                'display_name' => (string) ( $req->get_param( 'display_name' ) ?? '' ),
+                                'brand'        => (string) ( $req->get_param( 'brand' ) ?? '' ),
+                                'sw_hint'      => (string) ( $req->get_param( 'sw_hint' ) ?? '' ),
+                                'xml'          => $xml,
+                        );
+                        $r = Configrator_Bundles::create_or_update_model( $f );
+                        if ( empty( $r['ok'] ) ) {
+                                throw new RuntimeException( (string) $r['err'] );
+                        }
+                        Configrator_Logger::add( $log_id, 'bundle model saved: ' . $f['base_model'] . ' (id=' . $r['id'] . ')' );
+                        Configrator_Logger::finish( $log_id, 'OK' );
+                        Configrator_Plugin::log( 'bundle model saved: ' . $f['base_model'] . ' (id=' . $r['id'] . ')' );
+                        return rest_ensure_response( array( 'ok' => true, 'id' => (int) $r['id'] ) );
+                } catch ( RuntimeException $e ) {
+                        return self::err( 'bundle', $e, $log_id );
+                }
         }
 
         public static function route_profiles( WP_REST_Request $req ) {

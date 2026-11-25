@@ -249,6 +249,11 @@ _STRINGS = {
                          "old serial is restored or the ISP registers the new one. The current "
                          "identity is saved locally first and can be restored from this window.\n\nContinue?"),
     "identity_written_fmt": "Identity written to flash (md5 {md5}) — rebooting the modem…",
+    "identity_confirm_ci_fmt": ("Custom Info:  →  \"{new_ci}\"\n(applied together with the identity "
+                                "on {host} — one reboot)"),
+    "custominfo_ride_failed_fmt": "Custom Info failed — the identity change continues: {err}",
+    "custominfo_content_failed": ("on-flash content check failed — the custom info value did not "
+                                  "land on the modem; not rebooting for it"),
     "identity_done_fmt": "Identity applied and verified — serial {sn}, MAC {mac}",
     "identity_verify_failed": ("Identity verification FAILED after reboot: got serial {sn} / MAC {mac}. "
                                "The firmware may have kept the old identity — use 'Restore a saved identity' "
@@ -264,7 +269,8 @@ _STRINGS = {
     # --- v0.20.0 — Device Info custom text (X_HW_ProductInfo.customInfo) ---
     "custominfo_title": "Custom Info",
     "custominfo_label": ("Custom Info — device information text (shown on the modem's Device "
-                         "Information page, factory default: COMMON)"),
+                         "Information page, factory default: COMMON). Persian/Unicode is accepted. "
+                         "A filled value also rides along with the identity Apply button."),
     "custominfo_apply": "Apply Custom Info",
     "custominfo_need_read": "Read the current identity first (button above) — Custom Info is applied from the same window.",
     "custominfo_reading": "Custom Info: reading…",
@@ -275,6 +281,12 @@ _STRINGS = {
                            "reboots — the Device Information page shows the new text after the reboot. Leave the field "
                            "empty to reset to the factory COMMON.\n\nContinue?"),
     "custominfo_written_fmt": "Custom Info written to flash ({validate}) — rebooting the modem…",
+    "bundle_no_url": "This experimental model has no config file (bundle) defined — upload its XML from the plugin admin panel (Models page) and sync.",
+    "bundle_downloading_fmt": "downloading the model's config file: {name} …",
+    "bundle_invalid": "the downloaded file is not a valid Huawei config backup (root must be InternetGatewayDevice).",
+    "bundle_backup_fmt": "raw backup of the modem's current config saved ({count} file(s): {paths})",
+    "bundle_backup_failed": "raw config backup failed (continuing — the uploaded file fully replaces the config)",
+    "bundle_applied_fmt": "experimental model applied — the modem's config is now exactly the uploaded file ({name}); it rebooted.",
     "custominfo_done_fmt": "Custom Info applied and verified — \"{text}\"",
     "custominfo_verify_failed": ("Custom Info verification FAILED after reboot — the modem still reports \"{got}\". "
                                  "Raw config backups are in the app tmp folder — retry or restore."),

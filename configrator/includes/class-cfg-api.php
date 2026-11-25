@@ -134,6 +134,9 @@ class Configrator_Api {
          * @return array
          */
         public static function build_sync_payload( $user_id ) {
+                // v0.21.0 — seed نسخه‌گیت‌شده: مسیر sync هم مدل‌های تازه را
+                // می‌سازد (رفع RMD-11H مفقود در نصب بدون بازدید wp-admin).
+                Configrator_Discovery::ensure_seed_current();
                 $models = array();
                 foreach ( (array) Configrator_DB::get_models() as $m ) {
                         $models[] = array(
@@ -152,6 +155,9 @@ class Configrator_Api {
                                 'schema'       => json_decode( (string) $m['schema_json'], true ),
                                 'docs'         => (string) $m['docs'],
                                 'book_url'     => Configrator_Books::url_for_model( $m ),
+                                // v0.21.0 — مدل‌های آزمایشیِ فایل کانفیگ
+                                'bundle_url'   => Configrator_Bundles::url_for_model( $m ),
+                                'experimental' => ( Configrator_Bundles::ENGINE === ( $m['engine'] ?? '' ) ),
                                 'access'       => array(
                                         'telnet_user' => Configrator_Settings::get( 'telnet_user' ),
                                         'telnet_pass' => Configrator_Settings::get( 'telnet_pass' ),

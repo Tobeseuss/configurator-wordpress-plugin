@@ -284,6 +284,42 @@
                         overlay.addEventListener('click', function (ev) { if (ev.target === overlay) document.body.removeChild(overlay); });
                 }
 
+                // v0.21.0 — آپلود فایل کانفیگ → ساخت مدل آزمایشی (#آزمایشی).
+                var upBtn = $('#cfg-bundle-upload');
+                if (upBtn) {
+                        upBtn.addEventListener('click', async function () {
+                                var res = $('#cfg-bundle-result');
+                                res.classList.remove('cfg-hidden');
+                                var model = ($('#cfg-bundle-model').value || '').trim();
+                                var fileInput = $('#cfg-bundle-file');
+                                if (!model) { res.textContent = '✗ نام مدل (Base Model) الزامی است.'; return; }
+                                if (!fileInput || !fileInput.files || !fileInput.files.length) { res.textContent = '✗ فایل کانفیگ XML را انتخاب کنید.'; return; }
+                                res.textContent = 'در حال آپلود…';
+                                var fd = new FormData();
+                                fd.append('bundle', fileInput.files[0]);
+                                fd.append('base_model', model);
+                                fd.append('display_name', ($('#cfg-bundle-display').value || '').trim());
+                                fd.append('sw_hint', ($('#cfg-bundle-sw').value || '').trim());
+                                try {
+                                        var r = await fetch(C.rest + '/models/bundle', {
+                                                method: 'POST',
+                                                headers: { 'X-WP-Nonce': C.nonce },
+                                                credentials: 'same-origin',
+                                                body: fd
+                                        });
+                                        var j = await r.json();
+                                        if (j && j.ok) {
+                                                res.textContent = '✔ مدل آزمایشی «' + model + ' #آزمایشی» ذخیره شد — در اپ، پس از sync همین مدل را انتخاب و اعمال کنید.';
+                                                loadModelsList();
+                                        } else {
+                                                res.textContent = '✗ ' + ((j && j.message) || 'خطای ناشناخته');
+                                        }
+                                } catch (e) {
+                                        res.textContent = '✗ ' + e.message;
+                                }
+                        });
+                }
+
                 loadModelsList();
         }
 

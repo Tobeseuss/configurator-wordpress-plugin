@@ -159,6 +159,29 @@ class Configrator_Admin {
 
                         <div id="cfg-disc-result" class="cfg-hidden"></div>
 
+                        <div class="cfg-card" style="margin-top:24px">
+                                <h2 style="margin-top:0">مدل آزمایشی با فایل کانفیگ <span style="color:#d63638">#آزمایشی</span></h2>
+                                <p class="cfg-hint">فایل بکاپ کانفیگ مودم (خروجی Export Configuration مودم‌های هوآوی — XML) را آپلود کنید؛ مدل جدید با هشتگ #آزمایشی ساخته می‌شود و وقتی در اپ دسکتاپ انتخاب و اعمال شود، همین فایل روی مودم نوشته می‌شود (کل کانفیگ جایگزین می‌شود + ریبوت). آپلود مجدد با همان نام مدل، فایل را به‌روز می‌کند.</p>
+                                <div class="cfg-row">
+                                        <label>نام مدل (Base Model):</label>
+                                        <input type="text" id="cfg-bundle-model" class="cfg-input" placeholder="EG8145X6">
+                                </div>
+                                <div class="cfg-row">
+                                        <label>نام نمایشی (اختیاری):</label>
+                                        <input type="text" id="cfg-bundle-display" class="cfg-input" placeholder="Huawei EG8145X6">
+                                </div>
+                                <div class="cfg-row">
+                                        <label>فریمور (اختیاری):</label>
+                                        <input type="text" id="cfg-bundle-sw" class="cfg-input" placeholder="V3R017C10S120">
+                                </div>
+                                <div class="cfg-row">
+                                        <label>فایل کانفیگ XML:</label>
+                                        <input type="file" id="cfg-bundle-file" accept=".xml,text/xml" style="max-width:340px">
+                                        <button type="button" class="cfg-btn cfg-primary" id="cfg-bundle-upload">آپلود و ساخت مدل</button>
+                                </div>
+                                <div id="cfg-bundle-result" class="cfg-log cfg-hidden"></div>
+                        </div>
+
                         <h2 style="margin-top:28px">مدل‌های ثبت‌شده</h2>
                         <div id="cfg-models-list"><p>در حال بارگذاری…</p></div>
                 </div>

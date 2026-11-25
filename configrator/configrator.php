@@ -3,7 +3,7 @@
  * Plugin Name:       Configrator
  * Plugin URI:        https://example.com/configrator
  * Description:       پیکربندی خودکار مودم‌های فیبر نوری (هوآوی و سایر برندها) از طریق تلنت؛ شناسایی مدل، تنظیم TR-069 (یارا)، ساخت WAN و مدیریت وایفای.
- * Version:           0.20.2
+ * Version:           0.21.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Configrator
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         exit;
 }
 
-define( 'CONFIGRATOR_VERSION', '0.20.2' );
+define( 'CONFIGRATOR_VERSION', '0.21.0' );
 define( 'CONFIGRATOR_FILE', __FILE__ );
 define( 'CONFIGRATOR_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CONFIGRATOR_URL', plugin_dir_url( __FILE__ ) );
@@ -31,6 +31,7 @@ require_once CONFIGRATOR_DIR . 'includes/class-cfg-telnet.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-tftp.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-xmlmod.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-yara.php';
+require_once CONFIGRATOR_DIR . 'includes/class-cfg-bundles.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver-hg8120c.php';
 require_once CONFIGRATOR_DIR . 'includes/class-cfg-driver-zg1200e1.php';
@@ -90,7 +91,7 @@ final class Configrator_Plugin {
          */
         public function bootstrap_db() {
                 Configrator_DB::ensure();
-                Configrator_Discovery::seed_default_models();
+                Configrator_Discovery::ensure_seed_current();
                 Configrator_Backup::prune( (int) Configrator_Settings::get( 'backup_retention_hours' ) );
                 if ( ! get_transient( 'configrator_prune_done' ) ) {
                         Configrator_Logger::prune( 30 );

@@ -405,6 +405,38 @@ class XmlMod:
             log.extend(changed)
         return changed
 
+    def neutralize_captured_voice(self, v):
+        """v0.21.0 — Yara-captured SIP defaults must not ride along (field
+        report 2026-11-25: every Yara apply landed ProxyServer=10.123.101.84 /
+        X_HW_SecondaryProxyServer=10.123.101.79 and an ENABLED SIP user line —
+        the bundled baselines were live-captured from a Yara-service modem and
+        the tree push replaces the whole config, so the capture's voice values
+        became the "default"). Any voice key the profile does NOT set is
+        forced to factory-neutral: both proxy addresses empty and user line 1
+        disabled. An explicit profile value still wins (set_voice runs before
+        this pass and only unset keys are touched here)."""
+        v = dict(v or {})
+        changes = []
+        vpi = self._real_instance(self.root, "VoiceProfileInstance")
+        if vpi is None:
+            return changes
+        sip = vpi.find("SIP")
+        if sip is not None:
+            for attr, key in (("ProxyServer", "proxy"),
+                              ("X_HW_SecondaryProxyServer", "proxy2")):
+                if str(v.get(key) or "") == "" and attr in sip.attrib \
+                        and (sip.get(attr) or "") != "":
+                    sip.set(attr, "")
+                    changes.append("Voice: {} cleared — not set in the profile, "
+                                   "the Yara-captured default was dropped".format(attr))
+        line = self._real_instance(self.root, "LineInstance")
+        if line is not None and str(v.get("enable") or "") == "":
+            if "Enable" in line.attrib and line.get("Enable") not in ("Disabled", "0"):
+                line.set("Enable", "Disabled")
+                changes.append("Voice: line 1 Enable → Disabled — not set in the "
+                               "profile, the captured Yara enable was dropped")
+        return changes
+
     def set_voice(self, v):
         """Voice/SIP settings on VoiceProfileInstance/SIP + Line/SIP + RTP."""
         v = dict(v or {})

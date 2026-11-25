@@ -144,6 +144,12 @@ class Configrator_DB {
                 if ( is_array( $cols ) && ! in_array( 'target', $cols, true ) ) {
                         $wpdb->query( "ALTER TABLE {$ajobs} ADD COLUMN target VARCHAR(100) NOT NULL DEFAULT '' AFTER agent_version" );
                 }
+                // v0.21.0 — فایل کانفیگ مدل‌های آزمایشی (huawei_config_bundle).
+                $models = $wpdb->prefix . self::MODELS_TABLE;
+                $mcols  = $wpdb->get_col( "DESCRIBE {$models}", 0 );
+                if ( is_array( $mcols ) && ! empty( $mcols ) && ! in_array( 'bundle_file', $mcols, true ) ) {
+                        $wpdb->query( "ALTER TABLE {$models} ADD COLUMN bundle_file VARCHAR(255) NOT NULL DEFAULT '' AFTER config_backup" );
+                }
         }
 
         private static function models_table() {
@@ -178,6 +184,7 @@ class Configrator_DB {
                         'engine'        => sanitize_text_field( $data['engine'] ?? 'huawei_igd_xml' ),
                         'config_main'   => sanitize_text_field( $data['config_main'] ?? '' ),
                         'config_backup' => sanitize_text_field( $data['config_backup'] ?? '' ),
+                        'bundle_file'   => sanitize_text_field( $data['bundle_file'] ?? '' ),
                         'sw_hint'       => sanitize_text_field( $data['sw_hint'] ?? '' ),
                         'schema_json'   => isset( $data['schema_json'] ) ? wp_json_encode( $data['schema_json'], JSON_UNESCAPED_UNICODE ) : '',
                         'docs'          => isset( $data['docs'] ) ? (string) $data['docs'] : '',

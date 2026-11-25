@@ -731,8 +731,23 @@ class Engine:
             v = voice.get(key)
             if v not in (None, ""):
                 sip[attr] = str(v)
+        # v0.21.0 — Yara-captured voice defaults (field report 2026-11-25):
+        # keys the profile does NOT set are written NEUTRAL (proxy addresses
+        # empty, user line 1 disabled) so the modem's leftover Yara voice
+        # values cannot survive an apply whose profile never configured them.
+        # The neutral writes are OPTIONAL (best-effort): a firmware that
+        # rejects empty-value writes must not abort the whole apply.
+        neutral_only = not sip
+        if str(voice.get("proxy") or "") == "":
+            sip["ProxyServer"] = ""
+        if str(voice.get("proxy2") or "") == "":
+            sip["X_HW_SecondaryProxyServer"] = ""
         if sip:
-            plan.append(("InternetGatewayDevice.Services.VoiceService.1.VoiceProfile.1.SIP", sip))
+            plan.append(("InternetGatewayDevice.Services.VoiceService.1.VoiceProfile.1.SIP",
+                         sip, neutral_only))
+        if str(voice.get("enable") or "") == "":
+            plan.append(("InternetGatewayDevice.Services.VoiceService.1.Line.1",
+                         {"Enable": "0"}, True))
         line_sip = {}
         for key, attr in (("auth_user", "AuthUserName"), ("auth_pass", "AuthPassword"),
                           ("uri", "URI")):
@@ -1134,6 +1149,12 @@ class Engine:
                 steps.extend(changes)
             else:
                 steps.append("{}: nothing to change (empty/unsupported fields)".format(grp.title()))
+
+        # v0.21.0 — Yara-captured voice defaults (field report 2026-11-25):
+        # voice keys the profile does not set land FACTORY-NEUTRAL on the
+        # pushed tree — proxy addresses empty and the SIP user line disabled —
+        # not the baseline's captured 10.123.101.84/79 + enabled line.
+        steps.extend(mod.neutralize_captured_voice(recipe.get("voice") or {}))
 
         wifi_info = None
         if recipe.get("wifi_apply"):
@@ -1779,6 +1800,23 @@ class Engine:
         t.run("sync")
         t.close()
 
+    def backup_configs_raw(self, wp_ip=None, work_dir=None):
+        """v0.21.0 — raw backup of BOTH config files (format-agnostic restore
+        point) for callers that replace the whole tree (bundle-model apply:
+        the uploaded file becomes the entire config). Returns
+        [(flash_file, local_path), …] — whatever transferred."""
+        wp_ip = self.resolve_wp_ip(wp_ip)
+        if work_dir is None:
+            import tempfile
+            work_dir = tempfile.mkdtemp(prefix="cfg-")
+        t = self._open(shell=True)
+        try:
+            self.ensure_config_partition(t)
+            pulls = self._pull_both_configs(t, wp_ip, work_dir)
+        finally:
+            t.close()
+        return [(ff, rp) for ff, rp, _ in pulls]
+
     # ---------- firmware backup / restore (v0.10.0) ----------
     # Real HG8120C / V3R018C10S100 layout, captured through the field bridge
     # (2026-10): 17 mtd blocks — startcode, ubifs, reserved, ubootA/B,
@@ -2370,13 +2408,29 @@ class Engine:
             raise EngineError("X_HW_ProductInfo has no customInfoDetail attribute to patch")
         return xml[:m.start()] + new_tag + xml[m.end():], info
 
+    def _custominfo_unsupported(self):
+        """v0.21.0 — decide the custom-info capability by the DETECTED modem,
+        not the model-box pick. Field report 2026-11-25: the app's model list
+        lacked RMD-11H entirely, so the default HG8245H pick made EVERY
+        custom-info apply abort as 'web-set unsupported' although the
+        connected modem is a full-XML unit — the value never changed and the
+        modem kept showing COMMON. Only when the modem itself detects as a
+        whitelisted-shell build is the feature truly unsupported."""
+        if not self._is_web_set_model((self.model or {}).get("base_model", "")):
+            return False
+        try:
+            info = self.detect()
+        except Exception:  # noqa: BLE001 — undetectable → trust the model-box pick
+            return True
+        return self._is_web_set_model(info.get("model", ""))
+
     def read_custom_info(self, wp_ip=None, work_dir=None, attempts=3):
         """Current Device Info custom text — read from the REAL flash tree
         (never the baseline). Returns {custom_info, detail, raw_path}.
         attempts=1 for best-effort display reads (native-format units fail
         after pulls anyway — retrying only delays the UI); the default 3
         stays for post-reboot verification."""
-        if self._is_web_set_model((self.model or {}).get("base_model", "")):
+        if self._custominfo_unsupported():
             raise EngineError(self.CUSTOM_INFO_UNSUPPORTED)
         wp_ip = self.resolve_wp_ip(wp_ip)
         if work_dir is None:
@@ -2393,7 +2447,7 @@ class Engine:
         files first → patch X_HW_ProductInfo → gzip push → on-flash
         validation. Does NOT reboot — the caller reboots (flash()) and
         verifies, exactly like the profile-apply and identity flows."""
-        if self._is_web_set_model((self.model or {}).get("base_model", "")):
+        if self._custominfo_unsupported():
             raise EngineError(self.CUSTOM_INFO_UNSUPPORTED)
         wp_ip = self.resolve_wp_ip(wp_ip)
         if work_dir is None:
