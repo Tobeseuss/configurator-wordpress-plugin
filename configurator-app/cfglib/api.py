@@ -287,6 +287,35 @@ class ApiClient:
             raise ApiError("HTTP {} — {}".format(status, err or "download failed"))
         return raw
 
+    def bundle(self, model_id, timeout=60):
+        """v0.22.0 — download an experimental model's config file through the
+        AUTHENTICATED API route, returning the raw XML bytes. Field finding
+        (tpptc.ir, 2026-11-25): the direct uploads/configrator/bundles/*.xml
+        URL answers HTTP 403 from the web server itself on hosts that block
+        .xml under uploads (the telnet books work because they are .html) —
+        and a config backup should not be publicly readable anyway."""
+        headers = {
+            "X-Configrator-Key": self.api_key,
+            "Accept": "*/*",
+            "User-Agent": antibot.BROWSER_UA,
+        }
+        url = self._url("bundle/{}".format(int(model_id)))
+        cookie = self.antibot.cookie_for(url)
+        if cookie:
+            headers["Cookie"] = cookie
+        status, raw, err = self._ladder_send(url, None, "GET", headers, timeout)
+        if err is not None or status >= 400:
+            detail = ""
+            if raw:
+                try:
+                    j = json.loads(raw.decode("utf-8", "replace"))
+                    if isinstance(j, dict) and j.get("message"):
+                        detail = " — {}".format(j["message"])
+                except ValueError:
+                    pass
+            raise ApiError("HTTP {}{} — bundle download failed".format(status, detail))
+        return raw
+
     @classmethod
     def from_connection_code(cls, code, timeout=30):
         base, key = parse_connection_code(code)

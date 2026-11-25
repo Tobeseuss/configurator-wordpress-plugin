@@ -405,6 +405,31 @@ class XmlMod:
             log.extend(changed)
         return changed
 
+    def set_device_custom_info(self, text):
+        """v0.22.0 — write the profile's Custom Info (default TPPTC from the
+        Yara profile, editable per profile) onto the X_HW_ProductInfo node of
+        the tree being applied. Empty text = leave the modem's value alone.
+        Returns the change log (non-fatal when the node/attrs are absent)."""
+        text = " ".join(str(text or "").split())
+        changes = []
+        if not text:
+            return changes
+        node = None
+        for n in self.root.iter("X_HW_ProductInfo"):
+            node = n
+            break
+        if node is None or "customInfo" not in node.attrib:
+            changes.append("Device: Custom Info skipped — no X_HW_ProductInfo/customInfo on this tree")
+            return changes
+        if node.get("customInfo") == text:
+            changes.append("Device: Custom Info already {} — nothing to change".format(text))
+            return changes
+        node.set("customInfo", text)
+        if "customInfoDetail" in node.attrib:
+            node.set("customInfoDetail", text.lower())
+        changes.append("Device: Custom Info → {} (from the profile)".format(text))
+        return changes
+
     def neutralize_captured_voice(self, v):
         """v0.21.0 — Yara-captured SIP defaults must not ride along (field
         report 2026-11-25: every Yara apply landed ProxyServer=10.123.101.84 /

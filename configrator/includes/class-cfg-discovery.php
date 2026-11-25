@@ -380,6 +380,21 @@ class Configrator_Discovery {
                         ),
                 );
 
+                // ---- اطلاعات دستگاه (v0.22.0) ----
+                // Custom Info مودم از پروفایل: پیشفرض TPPTC؛ در اعمال پروفایل روی
+                // درخت مودم نوشته می‌شود و بعد از ریبوت در Device Information دیده می‌شود.
+                $groups[] = array(
+                        'id'          => 'device',
+                        'title'       => 'اطلاعات دستگاه (Custom Info)',
+                        'description' => 'متن Custom Info مودم — هنگام اعمال پروفایل روی مودم نوشته می‌شود (پیشفرض: TPPTC). خالی = بدون تغییر.',
+                        'field_types' => array(),
+                        'map'         => array( 'custom_info' => 'custom_info' ),
+                        'fields'      => array(
+                                array( 'id' => 'custom_info', 'label' => 'متن Custom Info', 'type' => 'text', 'value' => 'TPPTC',
+                                       'hint' => 'حداکثر ۶۳ نویسه؛ فارسی پذیرفته می‌شود؛ خالی = بدون تغییر' ),
+                        ),
+                );
+
                 return $groups;
         }
 
@@ -507,6 +522,9 @@ class Configrator_Discovery {
                         // مهاجرت v0.16.1 — پالایش پروفایل‌های «یارا (پیش‌فرض)»: حذف بقایای
                         // voice/lan/time/system (تنظیمات یارایی پیش‌فرض فقط دو WAN + TR-069 است).
                         self::migrate_v017_yara_purge();
+                        // مهاجرت v0.22.0 — گروه device (Custom Info، پیشفرض TPPTC) به
+                        // اسکیمای همهٔ مدل‌های موجود + پرشدن کلید غایب در پروفایل یارا.
+                        self::migrate_v022_device();
                         return;
                 }
 
@@ -655,8 +673,62 @@ class Configrator_Discovery {
          * هر مدل موجود که هنوز آن‌ها را ندارد. گروه‌های قبلی و دادهٔ پروفایل‌ها
          * دست‌نخورده می‌مانند؛ پروفایل یارا سپس کلیدهای تازه را پر می‌کند.
          */
-        public static function migrate_v012_groups() {
+        /**
+         * مهاجرت v0.22.0: گروه «device» (Custom Info — پیشفرض TPPTC) به اسکیمای
+         * همهٔ مدل‌های موجود اضافه می‌شود و پروفایل یارا کلید غایبش را می‌گیرد.
+         * دقت: بازذخیرهٔ مدل بدون bundle_file — فایل کانفیگ مدل‌های آزمایشی
+         * باقی می‌ماند (save_model فقط کلید صریح را می‌نویسد).
+         */
+        public static function migrate_v022_device() {
                 $changed = 0;
+                $group  = array(
+                        'id'          => 'device',
+                        'title'       => 'اطلاعات دستگاه (Custom Info)',
+                        'description' => 'متن Custom Info مودم — هنگام اعمال پروفایل روی مودم نوشته می‌شود (پیشفرض: TPPTC). خالی = بدون تغییر.',
+                        'field_types' => array(),
+                        'map'         => array( 'custom_info' => 'custom_info' ),
+                        'fields'      => array(
+                                array( 'id' => 'custom_info', 'label' => 'متن Custom Info', 'type' => 'text', 'value' => 'TPPTC',
+                                       'hint' => 'حداکثر ۶۳ نویسه؛ فارسی پذیرفته می‌شود؛ خالی = بدون تغییر' ),
+                        ),
+                );
+                foreach ( (array) Configrator_DB::get_models() as $m ) {
+                        $schema = json_decode( (string) ( $m['schema_json'] ?? '' ), true );
+                        if ( ! is_array( $schema ) ) {
+                                continue;
+                        }
+                        $have = array();
+                        foreach ( ( $schema['groups'] ?? array() ) as $g ) {
+                                $have[ $g['id'] ?? '' ] = true;
+                        }
+                        if ( isset( $have['device'] ) ) {
+                                continue; // اسکیما تازه است.
+                        }
+                        $schema['groups'][] = $group;
+                        Configrator_DB::save_model( array(
+                                'id'            => (int) $m['id'],
+                                'slug'          => $m['slug'],
+                                'brand'         => $m['brand'],
+                                'base_model'    => $m['base_model'],
+                                'display_name'  => $m['display_name'],
+                                'wifi'          => $m['wifi'],
+                                'engine'        => $m['engine'],
+                                'config_main'   => $m['config_main'],
+                                'config_backup' => $m['config_backup'],
+                                'sw_hint'       => $m['sw_hint'],
+                                'schema_json'   => $schema,
+                                'docs'          => $m['docs'],
+                        ) );
+                        // پروفایل یارا فقط کلیدهای «غایب» را پر می‌کند — device.custom_info=TPPTC.
+                        Configrator_Yara::ensure_default_profile( (int) $m['id'] );
+                        $changed++;
+                }
+                if ( $changed ) {
+                        Configrator_Plugin::log( "v0.22.0 schema migration: device (Custom Info) group added to {$changed} model(s)" );
+                }
+        }
+
+        public static function migrate_v012_groups() {                $changed = 0;
                 foreach ( (array) Configrator_DB::get_models() as $m ) {
                         $schema = json_decode( (string) ( $m['schema_json'] ?? '' ), true );
                         if ( ! is_array( $schema ) ) {

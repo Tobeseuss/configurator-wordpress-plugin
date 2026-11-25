@@ -652,6 +652,13 @@ class Engine:
                 ch = getattr(mod, "set_" + grp)(recipe[grp])
                 steps.extend(ch or ["{}: nothing to change".format(grp.title())])
 
+        # v0.22.0 — Custom Info از پروفایل: در مسیر web-set درخت push نمی‌شود؛
+        # نوشتن آن به پنجرهٔ هویت (Custom Info مستقل) واگذار می‌شود.
+        _dev_ci_w = str((recipe.get("device") or {}).get("custom_info") or "").strip()
+        if _dev_ci_w:
+            steps.append("⚠ Device: Custom Info '{}' NOT applied on this web-set firmware — "
+                         "use the identity window's Custom Info box (it works on any model)".format(_dev_ci_w))
+
         wifi_info = None
         if recipe.get("wifi_apply"):
             import random
@@ -1149,6 +1156,17 @@ class Engine:
                 steps.extend(changes)
             else:
                 steps.append("{}: nothing to change (empty/unsupported fields)".format(grp.title()))
+
+        # v0.22.0 — Custom Info از پروفایل (گروه device؛ پیشفرض TPPTC): روی
+        # درختِ اعمالی نوشته می‌شود و بعد از ریبوت در Device Information دیده
+        # می‌شود. خالی = دست‌نخورد (same rule as everywhere).
+        _dev_ci = str((recipe.get("device") or {}).get("custom_info") or "").strip()
+        if _dev_ci:
+            if len(_dev_ci) > self.CUSTOM_INFO_MAX:
+                raise EngineError(
+                    "custom info from the profile is too long ({} > {} characters)".format(
+                        len(_dev_ci), self.CUSTOM_INFO_MAX))
+            steps.extend(mod.set_device_custom_info(_dev_ci))
 
         # v0.21.0 — Yara-captured voice defaults (field report 2026-11-25):
         # voice keys the profile does not set land FACTORY-NEUTRAL on the

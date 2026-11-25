@@ -75,6 +75,15 @@ class Configrator_Api {
                         'callback'            => array( __CLASS__, 'route_sync' ),
                         'permission_callback' => array( __CLASS__, 'auth' ),
                 ) );
+                /* v0.22.0 — دانلود فایل کانفیگ مدل‌های آزمایشی از مسیر API با کلید
+                 * (دسترسی مستقیم به uploads/configrator/bundles/*.xml روی برخی
+                 * هاست‌ها ۴۰۳ می‌شود — یافتهٔ زندهٔ tpptc.ir؛ علاوه بر آن فایل کانفیگ
+                 * نباید عمومی باشد). */
+                register_rest_route( self::NAMESPACE_V1, '/bundle/(?P<model_id>\d+)', array(
+                        'methods'             => 'GET',
+                        'callback'            => array( __CLASS__, 'route_bundle_download' ),
+                        'permission_callback' => array( __CLASS__, 'auth' ),
+                ) );
                 /* اصل ۸ — چک‌این سبک لایسنس (تمدید ماهانه بدون sync کامل). */
                 register_rest_route( self::NAMESPACE_V1, '/license', array(
                         'methods'             => array( 'GET', 'POST' ),
@@ -327,6 +336,32 @@ class Configrator_Api {
                 $payload = self::build_sync_payload( (int) $row['user_id'] );
                 $payload['sync_hash'] = md5( wp_json_encode( $payload ) );
                 return rest_ensure_response( array( 'ok' => true, 'sync' => $payload ) );
+        }
+
+        /**
+         * v0.22.0 — دانلود فایل کانفیگ یک مدل آزمایشی (#آزمایشی) از مسیر API
+         * با کلید. پاسخ خودِ فایل XML است (نه JSON).
+         */
+        public static function route_bundle_download( WP_REST_Request $req ) {
+                $model_id = (int) $req->get_param( 'model_id' );
+                $m        = Configrator_DB::get_model( $model_id );
+                if ( ! $m ) {
+                        return new WP_Error( 'configrator_bundle', 'مدل یافت نشد', array( 'status' => 404 ) );
+                }
+                if ( ( $m['engine'] ?? '' ) !== Configrator_Bundles::ENGINE || empty( $m['bundle_file'] ) ) {
+                        return new WP_Error( 'configrator_bundle', 'این مدل فایل کانفیگ ثبت‌شده ندارد', array( 'status' => 404 ) );
+                }
+                $slug = preg_replace( '/[^a-z0-9\-]/i', '', (string) $m['slug'] );
+                $path = Configrator_Bundles::dir() . '/' . $slug . '.xml';
+                if ( '' === $slug || ! is_readable( $path ) ) {
+                        return new WP_Error( 'configrator_bundle', 'فایل کانفیگ روی سرور یافت نشد — دوباره از پنل آپلود کنید', array( 'status' => 404 ) );
+                }
+                Configrator_Plugin::log( "bundle downloaded: model_id={$model_id} ({$slug}.xml)" );
+                header( 'Content-Type: application/octet-stream' );
+                header( 'Content-Length: ' . (string) filesize( $path ) );
+                header( 'Content-Disposition: attachment; filename="' . $slug . '.xml"' );
+                readfile( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
+                exit;
         }
 
         /* ------------- v0.10.0 — پروفایل کاربر از برنامه دسکتاپ ------------- */

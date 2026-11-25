@@ -184,12 +184,17 @@ class Configrator_DB {
                         'engine'        => sanitize_text_field( $data['engine'] ?? 'huawei_igd_xml' ),
                         'config_main'   => sanitize_text_field( $data['config_main'] ?? '' ),
                         'config_backup' => sanitize_text_field( $data['config_backup'] ?? '' ),
-                        'bundle_file'   => sanitize_text_field( $data['bundle_file'] ?? '' ),
                         'sw_hint'       => sanitize_text_field( $data['sw_hint'] ?? '' ),
                         'schema_json'   => isset( $data['schema_json'] ) ? wp_json_encode( $data['schema_json'], JSON_UNESCAPED_UNICODE ) : '',
                         'docs'          => isset( $data['docs'] ) ? (string) $data['docs'] : '',
                         'updated_at'    => $now,
                 );
+                // v0.22.0 — bundle_file فقط وقتی caller صریحاً فرستاده باشد در
+                // رکورد می‌نشیند؛ مهاجرت‌های قدیمی (بازذخیرهٔ اسکیما) نباید فایل
+                // کانفیگ مدل‌های #آزمایشی را پاک کنند.
+                if ( array_key_exists( 'bundle_file', $data ) ) {
+                        $row['bundle_file'] = sanitize_text_field( $data['bundle_file'] );
+                }
                 if ( empty( $row['slug'] ) ) {
                         $row['slug'] = sanitize_title( $row['base_model'] . ( $row['brand'] ? '-' . $row['brand'] : '' ) );
                 }

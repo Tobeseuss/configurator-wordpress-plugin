@@ -152,6 +152,13 @@ class Configrator_Yara {
                         return array();
                 }
 
+                // v0.22.0 — Custom Info پیش‌فرض TPPTC (درخواست مالک ۲۰۲۶-۱۱-۲۵):
+                // همراه اعمال پروفایل روی مودم نوشته می‌شود؛ در هر پروفایل قابل
+                // ویرایش است (گروه device در اسکیمای همهٔ مدل‌ها).
+                if ( 'device' === $gid ) {
+                        return $has( 'custom_info' ) ? array( 'custom_info' => 'TPPTC' ) : array();
+                }
+
                 if ( 0 !== strpos( $gid, 'wan_' ) ) {
                         return array();
                 }

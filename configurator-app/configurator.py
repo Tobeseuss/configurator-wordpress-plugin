@@ -2428,14 +2428,24 @@ class App:
             if not self.creds:
                 raise RuntimeError(cfg_i18n.I18n.t("err_key"))
             host = self.host_entry.get().strip()
-            url = (model.get("bundle_url") or "").strip()
-            if not url:
-                raise RuntimeError(t("bundle_no_url"))
             name = model.get("display_name") or model.get("base_model") or "?"
             self.set_progress(5)
             self.log("⬇ " + t("bundle_downloading_fmt").format(name=name))
             client = cfg_api.ApiClient(self.creds["api_base"], self.creds["api_key"], timeout=30)
-            data = client.download(url, timeout=60)
+            # v0.22.0 — the file comes through the AUTHENTICATED API route
+            # (the direct uploads .xml URL answers 403 from the web server on
+            # hosts that block .xml under uploads — live finding on tpptc.ir;
+            # a config backup should not be public anyway). The direct URL
+            # stays as a fallback for older plugins / permissive hosts.
+            data = None
+            try:
+                data = client.bundle(int(model.get("id") or 0))
+            except Exception as e_api:  # noqa: BLE001
+                url = (model.get("bundle_url") or "").strip()
+                if not url:
+                    raise RuntimeError(t("bundle_no_url"))
+                self.log("ℹ API route failed ({}) — trying the direct file URL…".format(e_api))
+                data = client.download(url, timeout=60)
             head = data[:400].lstrip()
             if b"<InternetGatewayDevice" not in head:
                 raise RuntimeError(t("bundle_invalid"))
@@ -2628,6 +2638,20 @@ class App:
                 b = ver["checks"]["binding"]
                 self.log("✓ binding: {} → {}".format(
                     b.get("wan"), ", ".join(b.get("ports") or [])))
+            # v0.22.0 — Custom Info از پروفایل (پیشفرض TPPTC): وریفایِ
+            # best-effort بعد از ریبوت (شکستش اعمال را باطل نمی‌کند).
+            _ci_r = str((recipe.get("device") or {}).get("custom_info") or "").strip()
+            if _ci_r:
+                try:
+                    ok_ci, _d_ci = self.engine.verify_custom_info(
+                        _ci_r, work_dir=str(self.storage.base / "tmp"))
+                    if ok_ci:
+                        self.log("✔ Custom Info (profile): {}".format(_ci_r))
+                    else:
+                        self.log("⚠ Custom Info (profile) not verified on the modem — got {!r}".format(
+                            (_d_ci or {}).get("custom_info")))
+                except Exception as e_ci:  # noqa: BLE001 — non-fatal
+                    self.log("⚠ Custom Info (profile) verify skipped: {}".format(e_ci))
             self.set_progress(100)
             self.log("✔ " + cfg_i18n.I18n.t("done"))
             self._play("apply_success")

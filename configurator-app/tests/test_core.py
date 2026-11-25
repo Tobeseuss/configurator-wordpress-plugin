@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.21.0", "app version is 0.21.0 (shown in the window title)")
+check(APP_VERSION == "0.22.0", "app version is 0.22.0 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.21.0", "نسخهٔ برنامه ۰.۲۱.۰ است")
+check(_ver21 == "0.22.0", "نسخهٔ برنامه ۰.۲۲.۰ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2911,9 +2911,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.21.0 (custom info fix + neutral voice + bundle models)
-check(APP_VERSION_32 == "0.21.0",
-      "v0.21.0: app version is 0.21.0 (custom info fix + neutral voice + bundle models)")
+# 32-g: version discipline — this build is 0.22.0 (bundle 403 fix + TPPTC custom info)
+check(APP_VERSION_32 == "0.22.0",
+      "v0.22.0: app version is 0.22.0 (bundle 403 fix + TPPTC custom info)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2966,7 +2966,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.21.0" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.22.0" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3758,8 +3758,8 @@ check("Configrator_Discovery::ensure_seed_current();" in _php39["api"]
       and "function ensure_seed_current" in _php39["disc"],
       "plugin: seed مدل‌ها در مسیر sync نسخه‌گیت اجرا می‌شود (رفع RMD-11H مفقود)")
 check("ADD COLUMN bundle_file" in _php39["db"]
-      and "'bundle_file'   => sanitize_text_field( $data['bundle_file'] ?? '' )" in _php39["db"],
-      "plugin: ستون bundle_file مهاجرت و save_model دارد")
+      and "array_key_exists( 'bundle_file', $data )" in _php39["db"],
+      "plugin: ستون bundle_file مهاجرت دارد؛ save_model فقط کلید صریح را می‌نویسد (v0.22.0)")
 check("'/models/bundle'" in _php39["ajax"] and "route_models_bundle" in _php39["ajax"],
       "plugin: مسیر REST آپلود فایل کانفیگ ثبت شده")
 check("huawei_config_bundle" in _app39 and "def _apply_bundle_model" in _app39
@@ -3770,6 +3770,67 @@ check("def backup_configs_raw" in _engsrc39,
 for _k39b in ("bundle_no_url", "bundle_downloading_fmt", "bundle_invalid",
               "bundle_backup_fmt", "bundle_backup_failed", "bundle_applied_fmt"):
     check(_k39b in _i18n39, "i18n[en]: key '{}' defined".format(_k39b))
+
+# ------------------------------------------------------------- v0.22.0 ---
+# === 40) v0.22.0 — bundle 403 fix (API route) + Custom Info TPPTC از پروفایل ===
+print("=== 40) v0.22.0 — bundle download via API route + profile Custom Info (TPPTC) ===")
+_api40 = (APP / "cfglib" / "api.py").read_text(encoding="utf-8")
+_apisrc40 = (APP.parent / "configrator" / "includes" / "class-cfg-api.php").read_text(encoding="utf-8")
+_dsrc40 = (APP.parent / "configrator" / "includes" / "class-cfg-discovery.php").read_text(encoding="utf-8")
+_ysrc40 = (APP.parent / "configrator" / "includes" / "class-cfg-yara.php").read_text(encoding="utf-8")
+_dbsrc40 = (APP.parent / "configrator" / "includes" / "class-cfg-db.php").read_text(encoding="utf-8")
+
+# 40-a: bundle download through the AUTHENTICATED API route (the live 403
+# finding on tpptc.ir: the web server itself blocks uploads/*.xml)
+check("def bundle(self, model_id" in _api40 and 'self._url("bundle/{}".format(int(model_id)))' in _api40
+      and '"X-Configrator-Key": self.api_key' in _api40,
+      "api: دانلود باندل از مسیر API با کلید (مستقیم .xml روی هاست ۴۰۳ می‌شود)")
+check("'/bundle/(?P<model_id>\\d+)'" in _apisrc40 and "route_bundle_download" in _apisrc40
+      and "readfile( $path )" in _apisrc40,
+      "plugin: مسیر REST /bundle/<id> فایل کانفیگ را با احراز کلید serve می‌کند")
+check("data = client.bundle(int(model.get(\"id\") or 0))" in _app39
+      and "trying the direct file URL" in _app39,
+      "app: اعمال مدل آزمایشی اول از مسیر API می‌گیرد؛ URL مستقیم فقط fallback")
+check("if ( array_key_exists( 'bundle_file', $data ) )" in _dbsrc40,
+      "db: بازذخیرهٔ مدل بدون bundle_file فایل کانفیگ را پاک نمی‌کند (مهاجرت‌ها امن‌اند)")
+
+# 40-b: Custom Info from the profile — plugin side
+check("'id'          => 'device'" in _dsrc40 and "'custom_info' => 'TPPTC'" not in _dsrc40.replace("'value' => 'TPPTC'", ""),
+      "plugin: گروه device (Custom Info) در اسکیمای مدل‌ها")
+check("if ( 'device' === $gid )" in _ysrc40 and "array( 'custom_info' => 'TPPTC' )" in _ysrc40,
+      "yara: مقدار پیش‌فرض Custom Info = TPPTC (قابل ویرایش در هر پروفایل)")
+check("migrate_v022_device" in _dsrc40 and "self::migrate_v022_device();" in _dsrc40,
+      "plugin: مهاجرت v0.22.0 گروه device را به مدل‌های موجود می‌افزاید")
+check("in_array( $gid, array( 'voice', 'lan', 'time', 'system' ), true )" in _ysrc40,
+      "yara: پالایش گروه‌های غیر یارایی؛ device در لیست پاک‌شدنی نیست")
+
+# 40-c: Custom Info from the profile — app side (recipe → tree → verify)
+_schema40 = {"groups": [{"id": "device", "map": {"custom_info": "custom_info"},
+                         "field_types": {}}]}
+_rec40 = cfg_engine.recipe_from_profile({"schema": _schema40}, {"device.custom_info": "TPPTC"})
+check(_rec40.get("device", {}).get("custom_info") == "TPPTC",
+      "recipe: device.custom_info از پروفایل به رِسیپی می‌رسد")
+_bl40 = gzip.decompress((APP / "cfglib" / "baselines" / "hg8585l_v3r017.xml.gz").read_bytes()).decode("utf-8")
+_mod40 = XmlMod().load(_bl40)
+_ch40 = _mod40.set_device_custom_info("TPPTC")
+_out40 = _mod40.save()
+check('customInfo="TPPTC"' in _out40 and 'customInfoDetail="tpptc"' in _out40 and _ch40,
+      "xmlmod: درخت اعمالی customInfo=TPPTC + customInfoDetail می‌گیرد")
+check(XmlMod().load(_bl40).set_device_custom_info("") == [],
+      "xmlmod: Custom Info خالی = بدون تغییر")
+check("_dev_ci = str((recipe.get(\"device\") or {}).get(\"custom_info\") or \"\").strip()" in _engsrc39
+      and "steps.extend(mod.set_device_custom_info(_dev_ci))" in _engsrc39
+      and "CUSTOM_INFO_MAX" in _engsrc39,
+      "engine: prepare درخت اعمالی Custom Info پروفایل را می‌نویسد (+ سقف ۶۳)")
+check("use the identity window's Custom Info box" in _engsrc39,
+      "engine: مسیر web-set Custom Info پروفایل را با هشدار رد می‌کند")
+check("verify_custom_info(\n                        _ci_r" in _app39,
+      "app: بعد از ریبوت Custom Info پروفایل (best-effort) وریفای می‌شود")
+# فارسی از مسیر پروفایل هم
+_mod40f = XmlMod().load(_bl40)
+_mod40f.set_device_custom_info("سلام TPPTC")
+check('customInfo="سلام TPPTC"' in _mod40f.save(),
+      "xmlmod: Custom Info فارسی از مسیر پروفایل هم می‌نشیند")
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
