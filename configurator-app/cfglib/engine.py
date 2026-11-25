@@ -86,7 +86,7 @@ WEB_LAYER_DOWN_FA = (
     "\u0628\u0647\u200c\u0645\u062d\u0636 \u0632\u0646\u062f\u0647 \u0634\u062f\u0646 \u0648\u0628\u060c \u062e\u0648\u062f\u0634 \u0647\u0645\u0647\u0654 \u062a\u0646\u0638\u06cc\u0645\u0627\u062a \u0631\u0627 \u0627\u0639\u0645\u0627\u0644 \u0645\u06cc\u200c\u06a9\u0646\u062f. "
     "(\u0631\u06cc\u0628\u0648\u062a \u0646\u0631\u0645 \u06a9\u0627\u0641\u06cc \u0646\u06cc\u0633\u062a\u061b \u0628\u0627\u06cc\u062f \u0628\u0631\u0642 \u0628\u0631\u0648\u062f)")
 
-from .lanip import is_ipv4, resolve_lan_ip
+from .lanip import is_ipv4, list_local_ips, resolve_lan_ip
 from .telnet import TelnetClient, TelnetError
 from .tftp import TftpServer
 from .xmlmod import XmlMod
@@ -195,9 +195,25 @@ class Engine:
 
         Priority: an explicit valid override (GUI combobox / caller) wins;
         otherwise the interface that routes to self.host — NOT the default
-        route (which is the WiFi adapter on dual-NIC machines)."""
+        route (which is the WiFi adapter on dual-NIC machines).
+
+        v0.20.2 — a manual override that is not one of this PC's current
+        addresses is announced as a DEAD pick (field-proven 2026-11-25: a
+        stale saved 192.168.100.56 vs the real NIC 192.168.100.53 made every
+        transfer time out while the error blamed the firewall). The pick is
+        still honored — the operator typed it — but the log now says the
+        modem cannot reach it BEFORE the 60 s timeout burns."""
         if wp_ip and is_ipv4(wp_ip):
-            if announce:
+            try:
+                mine = [ip for ip in list_local_ips(self.host) if ip != "127.0.0.1"]
+            except Exception:  # noqa: BLE001 — probing must never kill the pick
+                mine = []
+            if mine and wp_ip not in mine:
+                self.log("⚠⚠ manual TFTP IP {} is NOT one of this PC's addresses ({}); "
+                         "the modem cannot reach it — choose 'auto' (resolves {}) "
+                         "or fix the LAN IP box".format(wp_ip, ", ".join(mine[:4]),
+                                                        resolve_lan_ip(self.host)))
+            elif announce:
                 self.log("⚠ manual IP for TFTP: {}".format(wp_ip))
             return wp_ip
         ip = resolve_lan_ip(self.host)

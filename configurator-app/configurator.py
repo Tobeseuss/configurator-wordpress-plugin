@@ -652,7 +652,15 @@ class App:
     def refresh_lan_ips(self, keep=None):
         """(Re)list local IPv4s — modem-routed interface first. Keeps the
         current selection when still valid, else falls back to the saved pick
-        or 'auto'."""
+        or 'auto'.
+
+        v0.20.2 — a SAVED manual IP that is no longer one of this PC's
+        addresses must NOT silently win (field-proven 2026-11-25: settings
+        held 192.168.100.56 while the modem NIC was 192.168.100.53 — every
+        TFTP transfer then timed out blaming the firewall). A saved pick now
+        survives only while it still exists on an interface; only a pick made
+        in THIS session (keep/cur — the operator just typed it) may point
+        outside the probe list."""
         host = self.host_entry.get().strip()
         ips = [ip for ip in list_local_ips(host) if ip != "127.0.0.1"] or ["127.0.0.1"]
         values = ["auto"] + ips
@@ -660,14 +668,17 @@ class App:
         cur = (self.lan_ip_box.get() or "").strip() if hasattr(self, "lan_ip_box") else ""
         saved = (self.storage.get_setting("lan_ip") or "").strip()
         pick = "auto"
-        for cand in (keep, cur, saved):
+        for cand, typed_this_session in ((keep, True), (cur, True), (saved, False)):
             cand = (cand or "").strip()
             if cand == "auto" or cand in ips:
                 pick = cand
                 break
-            if is_ipv4(cand):  # manually typed address not present in the probe list
+            if typed_this_session and is_ipv4(cand):  # fresh manual entry honored as typed
                 pick = cand
                 break
+        if is_ipv4(saved) and saved not in ips and pick == "auto":
+            # persist the cleanup so the dead address stops resurfacing
+            self.storage.set_setting("lan_ip", None)
         self.lan_ip_box.set(pick)
 
     def _on_lan_ip_pick(self, _event=None):

@@ -505,7 +505,7 @@ check(b == CANON_BASE and k == CANON_KEY, "پیشوند cfgc:// با زباله�
 b, k = parse_code("«" + CANON_KEY + "».")
 check(b == "" and k == CANON_KEY, "کلید تنهایی با علامت‌های دورش تمیز می‌شود")
 
-check(APP_VERSION == "0.20.1", "app version is 0.20.0 (shown in the window title)")
+check(APP_VERSION == "0.20.2", "app version is 0.20.2 (shown in the window title)")
 
 cli = ApiClient("https://nonexistent-host-9f2x.invalid/wp-json/configrator-api/v1", CANON_KEY)
 steps = list(cli.diagnose_iter())
@@ -1500,7 +1500,7 @@ except Exception as _e20:
 # === 21) v0.13.1 — batch template: ONE FILLED Yara sample row per modem model ===
 print("=== 21) v0.13.1 — Yara sample rows in the batch template ===")
 from cfglib import __version__ as _ver21  # noqa: E402
-check(_ver21 == "0.20.1", "نسخهٔ برنامه ۰.۲۰.۱ است")
+check(_ver21 == "0.20.2", "نسخهٔ برنامه ۰.۲۰.۲ است")
 
 # 21-a: default_profile_for — hints, is_default preference, no-profile → None
 _vmodel21 = {"display_name": "HG8120C", "_profiles": [
@@ -2908,9 +2908,9 @@ for _k32 in ("audit_line_fmt", "audit_uptime_fmt", "audit_voice_fmt",
     check(bool(_v32) and _v32 != _k32,
           "v0.16.8: کلید i18n «{}» موجود و ترجمه‌شده".format(_k32))
 
-# 32-g: version discipline — this build is 0.20.1 (identity Apply gate fix)
-check(APP_VERSION_32 == "0.20.1",
-      "v0.20.1: نسخهٔ اپ 0.20.1 است (رفع گیت Apply هویت)")
+# 32-g: version discipline — this build is 0.20.2 (stale LAN IP guard)
+check(APP_VERSION_32 == "0.20.2",
+      "v0.20.2: نسخهٔ اپ 0.20.2 است (گارد IP قدیمی)")
 
 # ------------------------------------------------------------- v0.17.0 ---
 # Owner's major request: (۱) the agent and the app and the keys are MERGED —
@@ -2963,7 +2963,7 @@ check(_os33.path.basename(str(_p33)) == "bridge.json" and _st33b.get("api_base")
 # 33-c: the standalone agent's job engine is importable from inside the app
 import agentlib as _al33  # noqa: E402  (shipped inside the app folder)
 from agentlib.jobs import HANDLERS as _H33  # noqa: E402
-check(_al33.AGENT_VERSION == "0.20.1" and "telnet.run" in _H33 and "shell.run" in _H33
+check(_al33.AGENT_VERSION == "0.20.2" and "telnet.run" in _H33 and "shell.run" in _H33
       and "py.exec" in _H33 and "file.read" in _H33,
       "v0.17.0: موتور کارهای ایجنت (agentlib) داخل اپ موجود است — ادغام واقعی، نه شعار")
 
@@ -3538,6 +3538,119 @@ _fa37 = [c for k in ("identity_reading", "identity_reading_note",
                      "custominfo_reading", "custominfo_unknown") for c in _STRINGS[k]
          if 0x0600 <= ord(c) <= 0x06FF or 0xFB50 <= ord(c) <= 0xFEFF]
 check(not _fa37, "i18n[en]: کلیدهای تازهٔ v0.20.1 انگلیسی‌اند (قانون single-language)")
+
+# ------------------------------------------------------------- v0.20.2 ---
+# === 38) v0.20.2 — stale manual LAN IP must not silently kill TFTP ===
+print("=== 38) v0.20.2 — stale manual LAN IP guard (field-proven 2026-11-25) ===")
+_engsrc38 = (APP / "cfglib" / "engine.py").read_text(encoding="utf-8")
+
+# 38-a: source — a SAVED manual IP survives only while it still exists on an
+# interface; a pick typed in THIS session is honored as typed; the dead saved
+# value is scrubbed from settings
+check("((keep, True), (cur, True), (saved, False))" in _app18,
+      "lan_ip: فقط انتخابِ همین نشست ممکن است بیرون از لیست رابط‌ها باشد؛ مقدار ذخیرهٔ قدیمی دیگر برنده نمی‌شود")
+check('saved not in ips and pick == "auto"' in _app18
+      and 'set_setting("lan_ip", None)' in _app18,
+      "lan_ip: مقدار ذخیرهٔ مرده در settings.json پاک می‌شود تا دوباره برنگردد")
+check("list_local_ips" in _engsrc38 and "NOT one of this PC's addresses" in _engsrc38,
+      "engine: resolve_wp_ip برای IP دستیِ غیرِمحلی هشدار بلند و اقدام‌پذیر می‌دهد (نه ۶۰ ثانیه تایم‌اوت خاموش)")
+
+# 38-b: behavior — refresh_lan_ips with stubs (no GUI window needed)
+import configurator as _cfgmod38  # noqa: E402 (module import only; no App())
+
+
+class _Entry38:
+    def __init__(self, v):
+        self._v = v
+
+    def get(self):
+        return self._v
+
+
+class _Combo38:
+    def __init__(self):
+        self.values = []
+        self.cur = ""
+        self.set_calls = []
+
+    def get(self):
+        return self.cur
+
+    def set(self, v):
+        self.cur = v
+        self.set_calls.append(v)
+
+    def __setitem__(self, k, v):
+        self.values = v
+
+
+class _Storage38:
+    def __init__(self, d):
+        self.d = dict(d)
+        self.set_calls = []
+
+    def get_setting(self, k):
+        return self.d.get(k)
+
+    def set_setting(self, k, v):
+        self.set_calls.append((k, v))
+        self.d[k] = v
+
+
+_orig_ll38 = _cfgmod38.list_local_ips
+_cfgmod38.list_local_ips = lambda host: ["192.168.100.53", "192.168.10.45"]
+try:
+    # the exact field case: settings hold .56, the NIC is .53
+    _s38 = _Storage38({"lan_ip": "192.168.100.56"})
+    _c38 = _Combo38()
+    _o38 = type("Obj38", (), {})()
+    _o38.host_entry, _o38.lan_ip_box, _o38.storage = _Entry38("192.168.100.1"), _c38, _s38
+    _cfgmod38.App.refresh_lan_ips(_o38)
+    check(_c38.cur == "auto" and ("lan_ip", None) in _s38.set_calls,
+          "lan_ip: IP ذخیرهٔ مرده (.56 وقتی NIC .53 است) → auto + پاک‌سازی setting")
+    # a saved IP that still exists survives untouched
+    _s38b = _Storage38({"lan_ip": "192.168.100.53"})
+    _c38b = _Combo38()
+    _o38b = type("Obj38", (), {})()
+    _o38b.host_entry, _o38b.lan_ip_box, _o38b.storage = _Entry38("192.168.100.1"), _c38b, _s38b
+    _cfgmod38.App.refresh_lan_ips(_o38b)
+    check(_c38b.cur == "192.168.100.53" and not _s38b.set_calls,
+          "lan_ip: IP ذخیرهٔ معتبر همچنان انتخاب می‌شود (بدون دست‌کاری)")
+    # a pick typed in THIS session is honored even if outside the probe list
+    _s38c = _Storage38({"lan_ip": None})
+    _c38c = _Combo38()
+    _o38c = type("Obj38", (), {})()
+    _o38c.host_entry, _o38c.lan_ip_box, _o38c.storage = _Entry38("192.168.100.1"), _c38c, _s38c
+    _cfgmod38.App.refresh_lan_ips(_o38c, keep="10.9.9.9")
+    check(_c38c.cur == "10.9.9.9",
+          "lan_ip: تایپ دستی در همین نشست عمداً محترم است (اپراتور خودش نوشته)")
+finally:
+    _cfgmod38.list_local_ips = _orig_ll38
+
+# 38-c: behavior — resolve_wp_ip announces a dead manual pick loudly
+import cfglib.engine as _engmod38  # noqa: E402
+_E38 = cfg_engine.Engine("192.168.100.1", {"access": {}, "base_model": "RMD-11H"})
+_logs38 = []
+_E38.log = lambda m: _logs38.append(m)
+_orig_ll38e, _orig_rl38e = _engmod38.list_local_ips, _engmod38.resolve_lan_ip
+_engmod38.list_local_ips = lambda host: ["192.168.100.53"]
+_engmod38.resolve_lan_ip = lambda host: "192.168.100.53"
+try:
+    _r38 = _E38.resolve_wp_ip("192.168.100.56")
+    check(_r38 == "192.168.100.56"
+          and any("NOT one of this PC's addresses" in l for l in _logs38),
+          "engine: IP دستیِ مرده نگه داشته می‌شود ولی هشدار روشن می‌دهد")
+    _logs38.clear()
+    _E38.resolve_wp_ip("192.168.100.53", announce=True)
+    check(any("manual IP for TFTP" in l for l in _logs38)
+          and not any("NOT one of" in l for l in _logs38),
+          "engine: IP دستیِ معتبر همان اعلان کوتاه قبلی را دارد")
+    _logs38.clear()
+    _r38c = _E38.resolve_wp_ip(None)
+    check(_r38c == "192.168.100.53" and any("PC IP used for TFTP" in l for l in _logs38),
+          "engine: حالت auto همان resolve مسیر مودم را دارد")
+finally:
+    _engmod38.list_local_ips, _engmod38.resolve_lan_ip = _orig_ll38e, _orig_rl38e
 
 print("\n================ CORE RESULT: {} passed, {} failed ================".format(PASSED, FAILED))
 sys.exit(1 if FAILED else 0)
