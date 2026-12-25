@@ -38,3 +38,6 @@ configurator-agent-v*.zip
 # runtime state (never commit)
 configurator-agent/agent_runtime.json
 _tmp_*.zip
+
+# فایل قفل آفیس (هرگز کامیت نشود)
+~$*

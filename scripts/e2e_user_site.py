@@ -16,7 +16,7 @@ sys.path.insert(0, str(APP))
 from cfglib.api import ApiClient, parse_connection_code  # noqa: E402
 
 RAW_CODE = ("6https://aakavortex.freedev.app/wp-json/configrator-api/v1"
-            "#cfgk_bd0eaa6e345dd8d6d6c0819226e10155b65c48c6")
+            "#cfgk_REDACTED_OLD_KEY_ROTATED")
 
 print("--- 1) tolerant parse of the user's pasted code ---")
 base, key = parse_connection_code(RAW_CODE)

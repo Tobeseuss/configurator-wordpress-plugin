@@ -26,7 +26,7 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 LOG = logging.getLogger("e2e")
 
 RAW_CODE = ("6https://aakavortex.freedev.app/wp-json/configrator-api/v1"
-            "#cfgk_bd0eaa6e345dd8d6d6c0819226e10155b65c48c6")
+            "#cfgk_REDACTED_OLD_KEY_ROTATED")
 
 # separator URL#key with tolerant split (the app's own parser)
 from cfglib.api import parse_connection_code as parse_code  # noqa: E402

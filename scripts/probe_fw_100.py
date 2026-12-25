@@ -3,7 +3,7 @@ import json, sys, time
 sys.path.insert(0, "scripts"); sys.path.insert(0, "configurator-app")
 from cfgctl import BridgeClient
 
-c = BridgeClient("https://tpptc.ir/wp-json/configrator-api/v1#cfgk_de847c72e4758655e47c960afcca60f09e538dec")
+c = BridgeClient("https://tpptc.ir/wp-json/configrator-api/v1#cfgk_REDACTED_OLD_KEY_ROTATED")
 out = c.enqueue("telnet.run", {"commands": ["cat /proc/mtd", "display swm bootstate"], "su": True, "enter_shell": True}, timeout=120)
 jid = out.get("id")
 print("job #", jid)

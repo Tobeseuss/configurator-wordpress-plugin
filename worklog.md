@@ -621,23 +621,186 @@ Stage Summary:
 - دست کاربر: بستن/بازکردن اپ (0.16.7 دیپلوی‌شده)؛ مودم فعلی یک ریبوت سرد می‌خواهد (برق ۱۰ ثانیه) سپس اعمال؛ نصب zip پلاگین 0.16.7 روی tpptc.ir (bump-only).
 
 ---
-Task ID: 33
+Task ID: 32
 Agent: main (Super Z)
-Task: درخواست کاربر — «چطور می‌توان آدرس MAC مودم را تغییر داد؟ دو گزینه اضافه کن: تغییر MAC و تغییر شمارهٔ سریال ONT AUTHENTICATION» — قابلیت هویت مودم + کالیبراسیون زندهٔ چیدمان MAC — v0.18.0
+Task: کاربر: «نسخه 1.6.8 را نمی بینم در release ها» — کار v0.16.8 در working tree مانده بود (کامیت/پوش/ریلیس انجام نشده)؛ انتشار کامل Release v0.16.8
 
 Work Log:
-- منبع هویت: `/mnt/jffs2/hw_boardinfo` متنی ساده (فایل واقعی دو مودم میدانی قبلاً در research/*/hw_boardinfo): obj 0x2=سریال ONT خام ۱۶hex، 0xa=MAC پایه، 0xc..0x13=استخر ۸ MAC، 0x3=رمز GPON رمزشده (دست نمی‌خورد).
-- کالیبراسیون زندهٔ چیدمان MAC با پروب پل روی واحد کارخانه‌ای 485754437E3A9A6C (ماشین M-MS7XZ8USUW): pool=base+1…+8 و obj0x25=base+9 — چیدمان دو واحد قبلی (NZT/HG8585L) بازسوخته بود (OUI پایه ≠ OUI استخر) و ملاک قرار نگرفت.
-- موتور (engine.py): parse/build_boardinfo (بازنویسی بایت‌به‌بایت فقط خطوط هدف)، normalize_sn (فرم برچسب HWTC… و خام)، normalize_mac (۴ قالب + قفل مالتی‌کست)، mac_plus، identity_mode (ماتریس قابلیت)، read_identity (full با cat boardinfo / read-only با display sn + ifconfig br0)، build_identity_changes، write_identity (مسیر خانوادگی tftp -g → /var → cp → sync با گیت دوتایی md5: ناهمخوانی /var = abort بی‌خط، ناهمخوانی فلش = «ریبوت نکن!»)، verify_identity (بازخوانی boardinfo + چک متقاطع CLI).
-- استثنا: HG8245H (V3R016) شل whitelist (بدون cat/tftp/cp) → حالت read-only با پیام صریح ابزار burn هوآوا؛ write روی این مدل از توی برنامه مسدود است.
-- GUI (configurator.py): دکمهٔ «Identity (MAC / ONT SN)» + پنجرهٔ هویت — خواندن هویت فعلی (سریال خام+برچسب، MAC پایه+استخر، سریال برد/CBU، وضعیت رمز GPON)، ورودی سریال/MAC جدید با اعتبارسنجی، گزینهٔ بازنویسی استخر، تأیید old→new با هشدار سرویس GPON، بکاپ باندل identity-*.zip (محلی + آپلود آنلاین note=identity)، ریبوت نردبانی + وریفای پس از بوت، «Restore a saved identity…» برای بازگردانی (حتی وقتی سرویس بعد از تغییر سریال قطع شده — مسیر لن/تلنت باز است).
-- storage.py: save_identity_bundle/list_identity_bundles (خارج از پنجرهٔ Backups کانفیگ‌ها).
-- تست‌ها: core 625/625 (بخش ۳۴ — ۴۰+ چک: فیکسچر واقعی NZT، گیت‌های md5 با مسیر شکست، ماتریس قابلیت، باندل‌ها، i18n، سیم‌کشی GUI)؛ agent 75/75؛ php -l سبز.
-- دیپلوی اتمی به PC مالک (DESKTOP-ENF56CA / M-MS7XZ8USUW) از طریق پل REST: ۶ فایل + py_compile ریموت + تطبیق md5 + نسخهٔ 0.18.0 + بازنویسی app_manifest.json (۲۲ فایل بدون مشکل).
-- اثبات میدانی زنده: LIVE-IDENTITY از خود موتور 0.18.0 روی PC مالک — سریال 485754437E3A9A6C (HWTC7E3A9A6C)، MAC پایه 88:A0:BE:8F:FC:68 (برابر br0)، سریال برد/CBU و وضعیت رمز GPON — mode=full.
-- انتشار: RELEASE-NOTES-0.18.0 + readme.txt changelog + bump سه‌گانه 0.18.0 → زیپ‌ها (plugin 168KB / app 365KB / agent 48KB) → Release v0.18.0 (assets پس از کالیبراسیون جایگزین شدند).
+- ریشه‌یابی: هدر پلاگین/readme/اپ همگی 0.16.8 بودند ولی آخرین کامیت v0.16.7 و ۱۰ فایل تغییرکرده + RELEASE-NOTES-0.16.8.md آنکامیت شده بودند — ریلیس هرگز ساخته نشده بود.
+- راستی‌آزمایی کامل قبل از انتشار: php -l سبز (tools/php/php)؛ py_compile سبز؛ core **519/519** (pytest؛ خروجی «CORE RESULT: 519 passed, 0 failed»)؛ agent **73/73** (اجرای مستقیم scripts — فایل pytest نیست و sys.exit در سطح ماژول دارد).
+- ساخت سه zip با scripts/build_zips_0168.py + ZIP SANITY OK (WebLayerDownError/_dead_web_audit/web_write_alive/WEB_DOWN_ESCALATE/_webdown_field_mode/_arm_web_recovery + نسخه‌ها داخل zipها).
+- کامیت 446ab13 (۱۱ فایل، +466/−16) → push به main.
+- انتشار با scripts/release_0168.py: Release v0.16.8 (عنوان/متن فارسی از RELEASE-NOTES-0.16.8.md) + سه asset آپلود شد.
+- وریفای نهایی: releases API → v0.16.8 draft:false با هر سه zip، بالای v0.16.7.
 
 Stage Summary:
-- هر دو گزینهٔ خواسته‌شده (تغییر MAC + تغییر سریال ONT AUTHENTICATION) در اپ دسکتاپ پیاده، روی واحد کارخانه‌ای کالیبره و تا مرز «پیش از نوشتن» اثبات میدانی شد؛ نوشتن واقعی هویت عمداً به تصمیم اپراتور واگذار شد (ریسک قطع سرویس تا ثبت OLT).
-- دانش ماندگار: نقشهٔ obj های hw_boardinfo + چیدمان کارخانه‌ای MAC (base+1..+8، 0x25=+9) + امضای واحدهای بازسوخته (ناهم‌OUIیی پایه/استخر) + مسدودیت نرم‌افزاری HG8245H.
-- دست کاربر: بستن/بازکردن اپ روی هر دو سیستم (فایل‌های 0.18.0 روی PC مالک از قبل دیپلوی شده؛ لپ‌تاپ از zip نصب کند) → «Identity (MAC / ONT SN)» → Read → تغییر → بازگردانی در صورت نیاز.
+- Release v0.16.8 اکنون عمومی است: https://github.com/Tobeseuss/configurator-wordpress-plugin/releases/tag/v0.16.8 — سه zip (پلاگین 165KB / اپ 317KB / ایجنت 47KB).
+- محتوای 0.16.8: حالت میدانی وب-مرده (ممیزی تلنت + نردبان ۱۵ثانیه/ریست + خودتکمیلی ۳۰ثانیه‌ای)؛ پلاگین bump-only.
+- دست کاربر: اپ را ببندید/باز کنید (0.16.8 از قبل روی PC دیپلوی شده)؛ برق ۱۵ ثانیه؛ در صورت تکرار با بوت تازه: ریست فیزیکی ۱۰ ثانیه — اپ خودش اعمال و وریفای می‌کند. نصب zip پلاگین روی tpptc.ir bump-only اختیاری.
+
+---
+Task ID: 34
+Agent: main (Super Z)
+Task: درخواست major کاربر — «اپ+پل روی سیستم جدید خطا می‌دهد؛ agent و configrator و کلیدها ادغام شوند؛ با یک کلید چند سیستم؛ شناسه برای هدف‌گیری؛ ارتقای major» — v0.17.0
+
+Work Log:
+- تشخیص از پل: لپ‌تاپ Kamali (ایجنت 0.16.4)؛ لاگ نشستش: اپ «0.16.8» مخلوط/ناقص (integrity 0 files) + مودم NZT-8120C با کانفیگ AES-native (هدر 01 00 00 00) → بن‌بست prepare.
+- ادغام: cfglib/bridgesvc.py (سرویس پل درون GUI با agentlib شناور داخل اپ + همان credentials.json) + منوی Dev bridge و machine ID + برچسب وضعیت زنده؛ ایجنت مستقل 0.17.0 همان machine_id.json را می‌خواند.
+- machine.py: M-+۱۰ نویسهٔ بدون متشابه؛ در عنوان پنجره/لاگ نشست/تنظیمات (کپی).
+- پلاگین: رجیستری ماشین‌ها (option) + ستون target (dbDelta + مهاجرت DESCRIBE/ALTER در ensure) + فیلتر claim (target=''OR=target) + جدول ماشین‌ها و انتخاب مقصد در پنل + ارتقای 0.17.0 + i18n fa/en.
+- فیکس میدانی ۱ (هنگام اثبات پیدا شد): reload_models انتخاب اپراتور را بعد از سینک به مدل اول ریست می‌کرد → اپلی بی‌صدای درایور اشتباه (اثبات زنده: NZT انتخاب، HG8245H اعمال!). فیکس: حفظ انتخاب بر اساس نام + تطبیق متنی current_model.
+- فیکس میدانی ۲: _read_config_xml حالا NativeConfigError تایپ‌دار پرتاب می‌کند (وریفای AES-native محترمانه افت می‌کند).
+- دیپلوی اتمی ۳۱فایلی روی لپ‌تاپ (گارد هاست داخل هر job؛ متن‌ها با file.write — سقف 32K خط فرمان ویندوز py.exec را شکست و راه عوض شد) → MACHINE M-GUHCDGPS9B، integrity 31/0.
+- اثبات میدانی با App.apply_profile واقعی روی NZT-8120C لپ‌تاپ: دوی اول با شکست (باگ انتخاب مدل را بیرون کشید) → بعد از فیکس: PROOF-RESULT ok:true هر ۹ نشانگر (پل ادغام‌شده از credentials.json، native با baseline، push+ریبوت+وریفای+done، بکاپ محلی+آنلاین، machine ID+integrity 31/0+بدون EVIDENCE).
+- تست‌ها: core 548/548 (بخش ۳۳: ۲۱ چک)؛ agent 75/75؛ php -l ۵ فایل؛ سموک سندباکس (target PRESENT، هدف‌گیری OK).
+- انتشار: کامیت bd03c9e → Release v0.17.0 با سه zip (ZIP SANITY OK).
+
+Stage Summary:
+- v0.17.0 منتشر شد: https://github.com/Tobeseuss/configurator-wordpress-plugin/releases/tag/v0.17.0
+- لپ‌تاپ Kamali (M-GUHCDGPS9B) کامل 0.17.0 + اثبات میدانی سبز؛ اصلی PC هنوز آفلاین بوده — اپ 0.17.0 آن موقعیت دیپلوی/نصب zip لازم دارد.
+- دست کاربر: نصب پلاگین 0.17.0 روی tpptc.ir (فعال‌سازی ماشین‌ها/هدف‌گیری سمت سرور)، بازکردن اپ روی اصلی PC، بستن پنجرهٔ ایجنت جدا، و گفتن شناسهٔ سیستم در درخواست‌ها.
+
+---
+Task ID: 35
+Agent: main (Super Z)
+Task: کاربر — «یک مدل مودم دیگر هوآوی به سیستم متصل کرده‌ام؛ تمام عملکردها را بررسی کن — تغییر سریال، تغییر MAC و… همه را روی این مودم تست کن» — اولین اجرای کامل زندهٔ مسیر نوشتن هویت + دو فیکس میدانی + انتشار v0.18.1
+
+Work Log:
+- پروب زندهٔ پل: مودم متصل = **EchoLife RMD-11H** (از display deviceInfo خود مودم — هوآوا GPON/EPON، OUI 00259E، hw 1746.A، sw V3R017C10S120)، سریال 485754437E3A9A6C / HWTC7E3A9A6C، MAC پایه 88:A0:BE:8F:FC:68 + استخر FC:69…FC:70؛ baseline خام boardinfo روی PC ذخیره شد (identity_baseline_raw.txt).
+- ماتریس قابلیت: **full** (V3R017 — شل باز tftp/cp؛ برخلاف HG8245H V3R016 read-only).
+- **فیکس میدانی ۱:** اولین اجرای واقعی مسیر نوشتن هویت نشان داد `wp_ip=None` (گزینهٔ auto GUI) هرگز resolve نمی‌شود — فرمان مودم به `tftp … None` می‌رسید («bad address 'None'»). فیکس engine.write_identity: resolve_wp_ip مثل بقیهٔ مسیرها (اثبات زنده: PC IP 192.168.100.53 از روت مودم).
+- **فیکس میدانی ۲:** busybox این خانواده **md5sum ندارد** — گیت md5 روی مودم هر نوشتن را با «md5sum: not found» می‌کشت (v0.18.0 فقط خواندن را زنده اثبات کرده بود). فیکس: **وریفای رفت‌وبرگشت TFTP با md5 سمت PC** — pull دوبارهٔ /var/hw_boardinfo_new و بعد از cp از خود /mnt/jffs2/hw_boardinfo؛ هارنس تست 34-g بازنویسی شد (انتقال خراب /var و فلش پوشش داده می‌شود).
+- **اثبات میدانی کامل ۵-مرحله‌ای** (اپ واقعی روی PC مالک، از مسیر engine خود اپ): baseline → نوشتن هویت آزمایشی SN 48575443A11CE5E5 + MAC 88:A0:BE:8F:A1:5E + استخر A1:5F…A1:66 (رفت‌وبرگشت /var و فلش ✓، md5 فلش e47dfd17f049) → ریبوت → وریفای: `display sn` خود مودم = سریال آزمایشی ✓ و MAC/استخر دقیقاً طبق چیدمان کارخانه‌ای ✓ → بازگردانی boardinfo اصلی (md5 فلش c2cb99aba086) → ریبوت → وریفای: SN/MAC/استخر برابر پایه با pool_ok=true ✓. نکته: در حالت سریال آزمایشی تلنت/شل روی LAN پاسخ‌گو ماند (مسیر نجات پس از قطع احتمالی OLT تأیید شد).
+- نسخه‌ها به **0.18.1** (app/agentlib/plugin/readme/تست‌ها) + RELEASE-NOTES-0.18.1.md + readme.txt changelog؛ دیپلوی اتمی فایل‌های نسخه به PC → app 0.18.1 + integrity 22/0.
+- تست‌ها: core **629/629**؛ agent **75/75**؛ php -l ×۴ سبز؛ ZIP SANITY OK (assert فیکس‌های تازه + نبود گیت md5sum قدیمی).
+- انتشار: Release v0.18.1 با سه zip.
+
+Stage Summary:
+- تغییر سریال و MAC روی RMD-11H (V3R017) به‌صورت کامل زنده اثبات شد: نوشتن → بوت → CLI خود مودم تأیید می‌کند → بازگردانی دقیق. دو باگ فقط-در-میدان (wp_ip، نبود md5sum) کشف، فیکس و در ریلیس مستند شد.
+- دانش ماندگار: busybox خانوادهٔ V3R017 (RMD-11H) md5sum ندارد — وریفای فلش همیشه رفت‌وبرگشت TFTP + md5 سمت PC؛ wp_ip=None در هر مسیر نوشتن باید resolve_wp_ip شود؛ در قطع OLT پس از تغییر سریال، تلنت LAN برای بازگردانی باز می‌ماند.
+- دست کاربر: اپ را ببندید/باز کنید (0.18.1 دیپلوی‌شده)؛ zip پلاگین 0.18.1 روی tpptc.ir اختیاری (bump-only).
+
+---
+Task ID: 36
+Agent: main (Super Z)
+Task: کاربر — «در قسمت تغییر سریال و مک برای هرکدام یک دکمه به نام تغییر سریال به یک سریال رندوم مجاز و تغییر مک به یک مک رندوم مجاز تعریف کن؛ همچنین مدل مودم متصل فعلی را در لیست مدل‌ها تعریف کن تا پروفایل‌ها روی آن اعمال شود» — دو قابلیت + مدل ششم + انتشار v0.19.0
+
+Work Log:
+- پروب زندهٔ قابلیت‌های مودم متصل (RMD-11H، واحد 485754437E3A9A6C): **بدون وایفای** (ifconfig -a بدون ath0، بدون دیمن وایفای، display wlan basic → ERROR::Command is not right) + **پورت صوت POTS** (دیمن voice فعال)؛ hw 1746.A / sw V3R017C10S120 = دقیقاً سخت‌افزار HG8585L → تعریف مدل بر پایهٔ خانوادهٔ HG8585L.
+- **دکمه‌های رندوم** (app): Engine.random_sn() — پیشوند واقعی HWTC (48575443) + ۸ هگز تصادفی؛ Engine.random_mac() — unicast + locally-administered (بیت multicast صفر، هرگز تصادم با OUI واقعی IEEE). دو دکمهٔ «Random valid serial / Random valid MAC» کنار فیلدهای پنجرهٔ هویت (configurator.py _identity_set_entry) — فقط فیلد را پر می‌کنند؛ نوشتن همیشه از زنجیرهٔ Apply + تأیید old→new + بکاپ + وریفای می‌گذرد. i18n: identity_random_sn/identity_random_mac.
+- **مدل ششم RMD-11H** (پلاگین): upsert_rmd11h_model + مهاجرت v0.19.0 در seed_default_models + درایور Configrator_Driver_RMD11H extends HG8585L (includes/class-cfg-driver-rmd11h.php) + require + مسیریابی factory (RMD-11H/RMD11H) + کتابچهٔ تلنت telnet-books/rmd11h.html (خروجی‌های واقعی امروز: شناسنامه، زنجیرهٔ دسترسی، فرمان‌ها، مسیر تغییر هویت، نکتهٔ نبود md5sum) + پروفایل پیش‌فرض یارا.
+- اپ: BASELINES["RMD-11H"] = hg8585l_v3r017.xml.gz؛ identity_mode → full؛ watcher فرم «RMD 11H» را با شناسایی «RMD-11H» یکسان می‌گیرد (تست شد).
+- تست‌ها: core **644/644** (بخش ۳۵: ۱۳ چک رندوم/RMD)؛ agent **75/75**؛ php e2e جدید **34/34** (seed/schema/yara/driver/book/idempotency/recipe) + رگرسیون‌ها سبز (HG8585L 32، v0161 27، NZT 29، v0120 58)؛ php -l ×۴؛ ZIP SANITY OK (assert دکمه‌ها + BASELINES + seed/driver/book).
+- نسخه‌ها به **0.19.0** (app/agent/plugin/readme/tests) + RELEASE-NOTES-0.19.0.md + readme.txt changelog؛ دیپلوی ۶ فایل اپ به PC → app 0.19.0 + integrity 22/0.
+- انتشار: Release v0.19.0 با سه zip. دست کاربر: نصب zip پلاگین روی tpptc.ir (مهاجرت مدل خودکار است) → بعد در اپ «Update from server».
+
+Stage Summary:
+- تغییر سریال/MAC به مقادیر رندومِ مجاز با یک کلیک ممکن شد (سریال با پیشوند HWTC سازنده، MAC بدون تصادم با OUI واقعی) — زنجیرهٔ ایمنی کامل حفظ شد.
+- RMD-11H رسماً در لیست مدل‌هاست: پروفایل یارا و سایر پروفایل‌ها روی آن مثل بقیهٔ مدل‌های V3R017 اعمال می‌شود؛ تغییر هویت هم روی آن (اثبات v0.18.1) کامل کار می‌کند.
+- دانش ماندگار: RMD-11H = بازبرند HG8585L (بدون وایفای، تک‌POTS، hw 1746.A)؛ الگوی افزودن مدل ششم: upsert + مهاجرت seed + درایور + کتابچه + BASELINES + e2e.
+
+---
+Task ID: 37
+Agent: main (Super Z)
+Task: کاربر — «در بخش Device info تمام مودم‌ها امکان تعریف Custom Info هست که پیش‌فرض COMMON است؛ می‌خواهم با متن دلخواه برای هر مودم تغییرش بدهم» — قابلیت جدید + اثبات میدانی + انتشار v0.20.0
+
+Work Log:
+- کشف دقیق: Custom Info در **درخت کانفیگ** است — `<X_HW_ProductInfo ... customInfo="COMMON" customInfoDetail="common"/>` (یک گرهٔ یکتا، در هر ۵ baseline خانواده)؛ نه boardinfo → مسیر نوشتن = همان مسیر apply پروفایل (پچ → push gzip → ریبوت).
+- engine: `_parse_custom_info` (با XML-unescape) + `_patch_custom_info` (escape، سقف ۶۳ کاراکتر، متن خالی=COMMON، خطای شفاف برای نبود گره) + `read_custom_info` / `set_custom_info` / `verify_custom_info` — gate مدل‌های web-set (HG8245H) با پیام شفاف؛ soft-pass قانون v0.11.0 برای درخت native پس از بوت؛ **کنترل محتوایی روی خود مودم** (zcat|grep مقدار تازه — اگر نرود ریبوت نمی‌زند).
+- GUI: بخش «Custom Info» در پنجرهٔ هویت (label+entry+Apply)؛ نمایش مقدار فعلی در Read current identity؛ confirm old→new؛ worker با نردبان ریبوت + وریفای پس از بوت؛ ۱۰ کلید i18n انگلیسی.
+- تست‌ها دو باگ واقعی را زودتر گرفتند (unescape نکردن parser + گارد اشتباه reset به COMMON) — اصلاح شد. core **669/669** (بخش ۳۶: ۲۵ چک)، agent **75/75**.
+- کشف میدانی مهم: روی RMD-11H هر دو فایل کانفیگ بعد از بوت به فرمت native برمی‌گردند → خواندن در بوت تازه ممکن نیست؛ نوشتن روی درخت مرجع همان دستگاه پچ می‌شود (همان معناشناسی apply؛ بکاپ خام) و بعد از push درخت قابل وریفای کامل است.
+- **اثبات میدانی کامل روی مودم واقعی** (485754437E3A9A6C): set `Z-TEST-0200` → content check OK → ریبوت → **خواندن واقعی بعد از بوت = Z-TEST-0200** ✔؛ بازگردانی → ریبوت → خواندن = `COMMON/common` ✔ (مودم تمیز ماند).
+- نسخه‌ها به **0.20.0** (app/agent/plugin/readme/tests) + RELEASE-NOTES-0.20.0.md + readme changelog + ZIP SANITY OK؛ دیپلوی ۶ فایل به PC → app 0.20.0 + integrity 22/0.
+
+Stage Summary:
+- Custom Info (متن بخش Device Info) حالا از داخل اپ برای هر مودم قابل تغییر است — با متن دلخواه فارسی/انگلیسی، سقف ۶۳ کاراکتر، و بازگشت به COMMON با متن خالی.
+- دانش ماندگار: X_HW_ProductInfo.customInfo محل فیلد است؛ قانون native-after-boot خانواده V3R017 (هر دو فایل) دوباره تأیید شد؛ مسیر «پچ baseline + push» برای واحدهای native معادل همان apply پذیرفته‌شده است.
+
+---
+Task ID: 38
+Agent: main (Super Z)
+Task: کاربر — «روی دکمهٔ اعمال تغییر MAC با وجود خواندنِ انجام‌شده همواره پیام می‌دهد اول بخوان و اعمال نمی‌کند» — عیب‌یابی استاتیک (bridge قطع بود؛ تست زنده ممکن نبود) + اصلاح + انتشار v0.20.1
+
+Work Log:
+- تحلیل ایستای گیت `_identity_apply`: شرط `not cur or not cur.get("raw_text")` دو حالتِ متفاوت را با یک پیام «اول بخوان» قاطی می‌کرد: (۱) خواندنِ موفق روی فریمور read-only (خانوادهٔ HG8245H — برچسب‌ها از CLI پر می‌شوند ولی raw_text خالی است) → محتمل‌ترین علتِ گزارشِ «همواره»؛ (۲) رِیس/کندی v0.20.0: نمایش مقدارها تا پایان خواندن Custom Info (تا ۶۰-۱۲۰ ثانیه روی درخت native) عقب می‌افتاد و Applyِ زودهنگام به همان پیام می‌خورد. عامل سوم: `_idstate` با هر باز شدن پنجره ریست می‌شود (عمدی — پیامش فقط دقیق‌تر شد).
+- اصلاحات: تفکیک گیت به سه پیام واقعی (reading / read-first / read-only=identity_unsupported)؛ خواندن دومرحله‌ای (مقدارهای هویت فوراً؛ خط Custom Info جداگانه با placeholder)؛ `read_custom_info(attempts=1)` برای مسیر نمایش (پارامتر attempts به _read_config_xml پاس می‌شود؛ مسیر وریفای همان ۳ تلاش)؛ گیت Custom Info هم روی درخت native به‌جای «اول بخوان» با «unknown» ادامه می‌دهد (مسیر نوشتن fallback دارد).
+- تست‌ها: بخش ۳۷ با ۱۲ چک (تفکیک گیت، دومرحله‌ای، attempts رفتاری با monkeypatch، i18n) — core 681/681، agent 75/75. دیپلوی/تست زنده انجام نشد (bridge قطع) — نصب دستی از Release.
+- انتشار: v0.20.1 (app/agent/plugin هم‌تراز) + RELEASE-NOTES + readme changelog + ZIP SANITY OK + Release GitHub با سه asset.
+
+Stage Summary:
+- پیام‌های گیتِ Apply حالا حقیقت را می‌گویند؛ مقادیر هویت بی‌وقفه ظاهر می‌شوند؛ Custom Info روی مودم‌های native هم قابل اعمال است.
+- دانش ماندگار: الگوی «یک پیام برای چند علت» در گیت‌ها گمراه‌کننده است — هر علت باید پیام خودش را داشته باشد؛ روی فریمورهای web-set (HG8245H) تغییر MAC/SN ذاتاً از نرم‌افزار ممکن نیست و نیاز به راند پژوهش مسیر وب دارد.
+
+---
+Task ID: 39
+Agent: main (Super Z)
+Task: کاربر — «پل و مودم به کامپیوتر متصل هستند و اتصال برقرار است؛ همه چیز را چک کن و یکبار تغییر سریال و MAC را به صورت عملی تست کن» — چک کامل + تست عملی زنده + باگ میدانی جدید + انتشار v0.20.2
+
+Work Log:
+- چک همه‌چیز (لایوچک #1008): پل آنلاین (plugin 0.20.1)، ایجنت M-MS7XZ8USUW v0.20.1 با هارت‌بیث تازه، اپ روی PC = 0.20.1 با md5 هشت فایل دقیقاً برابر سندباکس (کاربر zip را دستی نصب کرده بود)، مودم RMD-11H/V3R017C10S120 با identity mode=full و خواندن هویت سالم.
+- درایور GUI واقعی (gui_identity_0201.py + run_gui_identity_0201.py): مسیر دقیق کلیک کاربر — دکمهٔ Read → دکمه‌های Random serial/MAC → دکمهٔ Apply (گیت → تأیید → worker: snapshot → write → flash → ریبوت → وریفای) → دکمهٔ Restore (picker واقعی) → وریفای نهایی مستقل با fresh_read. فیکس باگ خودم: tick بدون reschedule می‌مرد (بار اول اجرای متوقف شد، بسته شد و اصلاح شد).
+- اجرای ۱: گیت v0.20.1 در عمل تأیید شد (فقط confirm؛ بدون پیام «اول بخوان»)؛ اما TFTP شکست خورد: «modem sent no request». مودم دست‌نخورده ماند (اثبات ایمنی مسیر شکست). ریشه‌یابی: settings.json دارای lan_ip=192.168.100.56 دستیِ مرده در حالی که NIC فعلی 192.168.100.53 است (اینترنت PC از Wi-Fi جداست)؛ قانون فایروال Configurator-TFTP-1069 از قبل فعال بود — پیام قبلی مقصر اشتباه بود. فیکس میدانی: پاک‌سازی lan_ip → auto.
+- اجرای ۲ (کامل و موفق، ۲۷۷.۶s): Read ۱۶s → رندوم SN 48575443B07646E4 + MAC 06:11:05:23:E3:31 → Apply: ریبوت و خواندن واقعی = مقادیر جدید + استخر E3:32…E3:39 دقیق ✔ (اپ هم «Identity applied and verified») → Restore با باندل → هویت اصلی برابر به‌برگر بازگشت (SN/MAC/FC:69…FC:70، pool_ok) ✔. مودم تمیز ماند. (نشان verified:false فقط باگ مقایسهٔ قالب در درایور تست من بود — دونقطه‌ای در برابر نرمال؛ داده‌ها تطابق کامل را اثبات می‌کنند.)
+- فیکس کد 0.20.2 از باگ میدانی: refresh_lan_ips — مقدار ذخیره فقط تا وقتی روی رابط فعلی هست معتبر است (وگرنه auto + پاک‌سازی setting)؛ تایپ همین نشست محترم. engine.resolve_wp_ip — IP دستیِ غیرمحلی هشدار بلند قبل از تایم‌اوت می‌دهد. نسخه‌ها (app/agentlib/agent/plugin/readme/تست‌ها) → 0.20.2.
+- تست‌ها: core **690/690** (بخش ۳۸: ۹ چک — گارد/پاک‌سازی/هشدار با رفتار واقعی روی stub)؛ agent **75/75**؛ php -l؛ py_compile؛ ZIP SANITY OK.
+- دیپلوی ۴ فایل اپ به PC (فایل-به-فایل md5) → app 0.20.2 + manifest 22/22. انتشار: کامیت a5a4cc8 → Release v0.20.2 با سه asset (وریفای API: draft:false، سه zip).
+
+Stage Summary:
+- تغییر سریال و MAC روی مودم متصل از مسیر GUI واقعی به‌صورت کامل زنده اثبات شد: خواندن → رندوم مجاز → اعمال+ریبوت+خواندن واقعی → بازگردانی+وریفای؛ مودم در وضعیت اصلی ماند.
+- دانش ماندگار: IP دستیِ ذخیره‌شده در settings.json می‌تواند بعد از تغییر NIC/DHCP مرده باشد و همهٔ TFTPها را با پیام گمراه‌کنندهٔ فایروال بکشد — گارد «ذخیره فقط تا وقتی روی رابط هست» + هشدار بلند engine الان این کلاس خطا را حذف کرد؛ اپ 0.20.2 روی PC دیپلوی شده و Release v0.20.2 عمومی است.
+- دست کاربر: بازکردن اپ (0.20.2 روی PC)؛ اگر IP دستی قدیمی دارید اپ خودش به auto برمی‌گردد؛ zip پلاگین روی tpptc.ir اختیاری (bump-only).
+
+---
+Task ID: 40
+Agent: main (Super Z)
+Task: کاربر — سه درخواست: (۱) Custom Info همیشه COMMON می‌ماند + فارسی + اعمال همراه هویت؛ (۲) مقادیر پراکسی یارا (84/79) و تیک Enable User در اعمال پروفایل‌ها؛ (۳) آپلود فایل بکاپ کانفیگ از پنل → مدل آزمایشی با هشتگ → اعمال همان فایل در اپ
+
+Work Log:
+- بررسی ۵ بکاپ ارسالی (EG8145X6/HG8245W5-2/HG8346M-2/Q2/Renso-RMD11H): همگی XML درخت هوآوی، پراکسی‌ها خالی، بدون خط SIP فعال؛ HG8245W5-2 نمونهٔ واقعی customInfo=CHILEENTEL. بایگانی: research/bundles/ + README.
+- ریشه‌یابی زندهٔ T1 (آزمایش کامل روی مودم متصل): چرخهٔ موتور Custom Info سالم است (COMMON → نوشتن → ریبوت → خواندن واقعی Z-TEST-0203؛ مودم فایل را load و re-encrypt می‌کند)؛ علت واقعی: RMD-11H در لیست مدل‌های sync نبود (seed فقط admin_init) → مدل پیش‌فرض HG8245H → ساط «web-set unsupported» → COMMON همیشگی.
+- فیکس T1: engine._custominfo_unsupported() بر پایهٔ مدلِ تشخیص‌داده‌شده؛ پلاگین ensure_seed_current() نسخه‌گیت + اجرا در build_sync_payload؛ فارسی (UTF-8 در XML + تلنت)؛ همراهی Custom Info با Apply هویت (_identity_apply_worker: set_custom_info قبل از فلش، وریفای هر دو، شکست CI هویت را دود نمی‌کند).
+- فیکس T2: neutralize_captured_voice (xmlmod) — کلیدهای تنظیم‌نشدهٔ پروفایل → پراکسی‌ها خالی + خط ۱ Disabled؛ در prepare (XML) و وب-پلن (نوشتن‌های اختیاری). ریشه: baselines از مودم یارا ضبط شده بودند.
+- فیکس T3: کلاس Configrator_Bundles (آپلود/اعتبارسنجی/ذخیره در uploads/configrator/bundles) + ستون bundle_file (مهاجرت) + مسیر REST /models/bundle + فرم پنل + JS + فیلدهای bundle_url/experimental در sync + اپ: _apply_bundle_model (دانلود → gzip → بکاپ خام → restore_only → ریبوت).
+- تست‌ها: core **723/723** (بخش ۳۹: ۳۳ چک)؛ agent **75/75**؛ php -l؛ ZIP SANITY OK. به‌روزرسانی دو چک قدیمی به قانون v0.21.0 (نسخه + «فیلدهای خالی رها می‌شوند» با استثنای خنثی‌سازی صوت).
+- دیپلوی اپ 0.21.0 به PC (۶ فایل، md5+manifest 22/22). تست زندهٔ GUI (درایور gui_custominfo_0210): مدل پیش‌فرض HG8245H دست‌نخورده — Read ۲۸s → کادر CI = «سلام دنیا» → دکمهٔ Apply Custom Info → **اپ خودش: «✔ Custom Info applied and verified — سلام دنیا»** → خواندن مستقل: ۹ نویسه = دقیقاً «سلام دنیا» ✔ (تنها خطای درایور: آرگومان info اضافی در read مستقل — بدون اثر).
+- انتشار: کامیت 851ee88 → Release v0.21.0 (سه asset، وریفای API) + RELEASE-NOTES + readme.
+
+Stage Summary:
+- علت واقعی «همیشه COMMON» کشف و رفع شد (لیست مدل + سنجش قابلیت از مدل اشتباه)؛ فارسی روی مودم واقعی اثبات شد؛ Custom Info حالا با همان دکمهٔ Apply هویت هم اعمال می‌شود.
+- مقادیر صوتی یارا دیگر به‌عنوان پیش‌فرض سوار نمی‌شوند؛ مدل‌های آزمایشی #آزمایشی با فایل کانفیگ از پنل تعریف و در اپ به‌صورت فایل-کامل اعمال می‌شوند.
+- دست کاربر: نصب zip پلاگین 0.21.0 روی tpptc.ir (sync بعدی RMD-11H را می‌آورد + فرم آپلود فعال)؛ اپ 0.21.0 روی PC از قبل دیپلوی شده؛ مودم الان customInfo=«سلام دنیا» دارد (همان اثبات زنده — قابل تغییر از خود اپ).
+
+---
+Task ID: 41
+Agent: main (Super Z)
+Task: کاربر — (۱) خطای «HTTP 403 — download failed» هنگام اعمال فایل کانفیگ مدل‌های آزمایشی؛ (۲) Custom Info پیشفرض TPPTC قابل ویرایش از پروفایل‌ها، اعمال‌شونده هنگام اعمال پروفایل برای هر مدل
+
+Work Log:
+- بازتولید زندهٔ ۴۰۳: GET مستقیم https://tpptc.ir/wp-content/uploads/configrator/bundles/rmd-11h.xml → ۴۰۳ از خود وب‌سرور (هاست دانلود .xml از uploads را مسدود می‌کند؛ کتابچه‌ها .html هستند و کار می‌کنند). مشخص شد کاربر پلاگین 0.21.0 را نصب و باندل RMD-11H #آزمایشی را آپلود کرده (sync زنده تأیید شد).
+- رفع: مسیر REST با کلید GET /wp-json/configrator-api/v1/bundle/<model_id> (readfile + octet-stream)؛ ApiClient.bundle() با نردبان SSL + هدر X-Configrator-Key؛ _apply_bundle_model اول API بعد fallback آدرس مستقیم. ایمنی مهاجرت: save_model فقط کلید صریح bundle_file می‌نویسد (بازذخیره‌های اسکیما فایل را پاک نمی‌کنند).
+- ویژگی TPPTC: گروه device (فیلد custom_info، پیشفرض TPPTC، hint فارسی/۶۳ نویسه) در build_schema + migrate_v022_device برای همهٔ مدل‌های موجود + values_for_group یارا device→TPPTC (پالایش voice/lan/time/system دست نمی‌خورد) + recipe_from_profile مسیر عمومی recipe['device'] را می‌سازد + prepare: mod.set_device_custom_info (درخت اعمالی، سقف ۶۳، خالی=دست‌نخورد) + وریفای best-effort بعد از ریبوت در GUI + یادداشت web-set.
+- تست‌ها: core **738/738** (بخش ۴۰: ۱۳ چک؛ دو چک قدیمی به قانون v0.22.0 به‌روز شد)؛ agent 75/75؛ php -l؛ ZIP SANITY؛ دیپلوی اپ 0.22.0 به PC (۷ فایل، manifest 22/22).
+- اثبات زنده (job 1137 + readback): prepare(device.custom_info=TPPTC) → push → ریبوت → خواندن واقعی: custom_info=TPPTC + detail=tpptc؛ درخت روی فلش: ProxyServer="" (هر ۴) و LineInstance 1 Enable="Disabled" — هر دو قانون v0.21/0.22 همزمان زنده. (باگ کوچک درایور: Match در json — فقط خروجی اسکریپت؛ بدون اثر.)
+- انتشار: کامیت 38922ac → Release v0.22.0 (سه asset) + RELEASE-NOTES + readme.
+
+Stage Summary:
+- ۴۰۳ ریشه‌یابی و رفع شد (دانلود باندل از مسیر کلیددار؛ عمومی‌بودن فایل هم بسته شد).
+- TPPTC از هر پروفایل قابل ویرایش است و با اعمال پروفایل روی مودم می‌نشیند (زنده اثبات شد: مودم الان TPPTC دارد، پراکسی‌ها خالی، خط ۱ خاموش).
+- دست کاربر: نصب zip پلاگین 0.22.0 روی tpptc.ir؛ اپ 0.22.0 روی PC فعال است.
+
+---
+Task ID: 42
+Agent: main (Super Z)
+Task: کاربر — انتقال پروژه به مدل هوش مصنوعی دیگر: بررسی کل مخزن/مستندات/تاریخچه، ساخت بستهٔ کامل انتقال (قوانین دائمی + وضعیت + تصمیم‌ها + گوارش چت‌ها + پرامپت مدل بعدی) و انتشار در گیت‌هاب
+
+Work Log:
+- بررسی کامل: ساختار ریپو (۲۶۹ فایل track شده) + README/project.md/projecthistory/docs + worklog کامل ۴۱ تسک + بررسی محیط سندباکس (مخزن بیرونی پلتفرمی بدون ریموت؛ ریپوی واقعی همین پوشه است).
+- اصل صفر به دستور کاربر ثبت و در AGENTS.md دائمی شد: «مستندسازی مداوم و آمادگی دائمی برای مهاجرت به مدل دیگر» — هیچ تغییری تمام‌شده نیست مگر مستندات هم‌زمان به‌روز شود و در پاسخ اعلام شود کدام فایل‌ها عوض شدند.
+- ساخت بستهٔ انتقال: AGENTS.md (ریشه؛ قوانین/خط قرمزها/دستورات/چک‌لیست) + docs/handoff/STATE.md (ماتریس نسخه‌ها/استقرار — شامل هشدار «پلاگین سایت هنوز 0.21.0 است») + DECISIONS.md (۲۲ تصمیم با گزینه‌های رد‌شده) + CHAT_DIGEST.md (سبک کاربر، خط زمانی عصرها، الگوهای تکرارشونده) + NEXT_MODEL_PROMPT.md (پرامپت آمادهٔ کپی).
+- همگام‌سازی worklog.md ریپو (۶۴۳→۷۹۰+ خط؛ نسخهٔ ریپو در تسک ۳۳ مانده بود) و پاک‌سازی امنیتی: سه کلید API قدیمی cfgk_ در اسکریپت‌های e2e → REDACTED؛ فایل قفل آفیس ~$ حذف + gitignore؛ سند نیازمندی‌های اصلی کاربر (docx) حفظ شد.
+- اسکن امنیتی نهایی روی کل diff (cfgk_/github_pat_/کد پل/.env) سبز؛ ریپو private است و PAT فقط در .git/config محلی.
+
+Stage Summary:
+- بستهٔ انتقال کامل در شاخهٔ main منتشر شد؛ مدل بعدی با AGENTS.md + docs/handoff/ + worklog می‌تواند بدون تحقیق مجدد ادامه دهد.
+- اولین گام بعدی مدونی‌شده: پیگیری نصب zip پلاگین 0.22.0 روی tpptc.ir و آزمون GUI باندل/TPPTC (STATE.md §۱ و §۷).
